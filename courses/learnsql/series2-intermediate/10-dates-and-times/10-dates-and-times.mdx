@@ -1,6 +1,6 @@
 ---
 title: "Dates & Times — Getting Ranges and Boundaries Right"
-description: "Group by month without folding the years together, spot partial periods, write date ranges that never count a day twice, anchor recent on the data, subtract dates correctly, and fill the months that have no rows."
+description: "Group by month and keep the year, so June 2023 and June 2024 stay two separate months. Spot partial periods, write date ranges that never count a day twice, anchor recent on the data, subtract dates correctly, and fill the months that have no rows."
 topic: "learn-sql"
 tags: ["sql", "intermediate", "dates", "date_trunc", "interval", "date-ranges", "generate_series"]
 level: "intermediate"
@@ -71,42 +71,42 @@ ORDER BY "Month";
 
 <Say who="leo" pose="smiling">
 
-**Twelve months, twelve bars.** Ordered one to twelve.
+**One row per month** — ready for the manager's chart.
 
 </Say>
 
-<ResultCard spec={{"columns":["Month","Orders"],"rows":[[1,805],[2,809],[3,825],[4,786],[5,774],[6,739],[7,828],[8,653],[9,751],[10,821],[11,1104],[12,1105]],"highlight":{"row":5,"tone":"fault"}}} />
+<ResultCard spec={{"columns":["Month","Orders"],"rows":[[1,805],[2,809],[3,825],[4,786],[5,774],[6,739],[7,828],[8,653],[9,751],[10,821],[11,1104],[12,1105]],"highlight":{"row":5,"rows":[5,10,11],"tone":"fault"}}} />
 
 <Say who="leo" pose="surprised">
 
-**June: 739 orders.** And November and December are the busiest. Looks right.
+**June had 739 orders.** November and December, the busiest. Looks right.
 
 </Say>
 
 <Say who="mnemosyne" pose="questioning">
 
-**Which June is the 739?** Our orders run from January 2020 to December 2024.
+**Which June, Leo?** We've traded five years, January 2020 to December 2024 — **sixty months. Your chart has twelve.**
 
 </Say>
 
-*one bar per month name — five years deep*
+*the June bar — five Junes stacked*
 
-| Year | Orders |
+| Month | Orders |
 | --- | --- |
-| 2020 | 120 |
-| 2021 | 130 |
-| 2022 | 144 |
-| 2023 | 168 |
-| 2024 | 177 |
-| **In one bar** | **739** |
+| June 2020 | 120 |
+| June 2021 | 130 |
+| June 2022 | 144 |
+| June 2023 | 168 |
+| June 2024 | 177 |
+| **The June bar** | **739** |
 
-> 277 — the biggest month that ever happened
+> 177 — June 2024 on its own
 >
-> **Every bar is five months added up.** No real month ever passed 277.
+> **Every bar is five months added up.** Next to it, June 2024 looks like a crash.
 
 <Say who="leo" pose="surprised">
 
-…**All five of them.** June 2020 to June 2024, in one bar.
+…**Twelve? So my June is every June** — 2020 to 2024, added into one bar.
 
 </Say>
 
@@ -120,7 +120,13 @@ ORDER BY "Month";
 
 <Say who="mnemosyne" pose="questioning">
 
-**EXTRACT kept the month and threw the year away.** The shape looks right — **but every bar is five months added up, and no real month ever had 739 orders.**
+**Exactly. EXTRACT kept the month and threw the year away.** The manager will read 739 as one June. **June 2024 had 177 — next to 739, it looks like a crash that never happened.**
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**So the crash is in my chart, not in the shop.** Every bar needs its year — June 2024, not just June.
 
 </Say>
 
@@ -136,7 +142,7 @@ ORDER BY "Month";
 
 <Say who="mnemosyne" pose="questioning">
 
-`date_trunc('month', …)` **cuts every date back to the first of its month — and keeps the year.** The 5th of June 2024 becomes the 1st of June 2024.
+**Then use** `date_trunc`. `date_trunc('month', …)` **cuts every date back to the first of its month — and keeps the year.** The 5th of June 2024 becomes the 1st of June 2024.
 
 </Say>
 
@@ -155,13 +161,37 @@ ORDER BY "Month";
 
 </Say>
 
-<ResultCard label={"60 rows — January 2020 to December 2024"} spec={{"columns":["Month","Orders"],"rows":[["2020-01-01 00:00:00.000",138],["2020-02-01 00:00:00.000",128],["2020-03-01 00:00:00.000",126],["…","…"],["2024-09-01 00:00:00.000",168],["2024-10-01 00:00:00.000",205],["2024-11-01 00:00:00.000",277],["2024-12-01 00:00:00.000",254]]}} />
+<ResultCard label={"60 rows — January 2020 to December 2024"} spec={{"columns":["Month","Orders"],"rowNumbers":[1,2,3,null,57,58,59,60],"rows":[["2020-01-01 00:00:00.000",138],["2020-02-01 00:00:00.000",128],["2020-03-01 00:00:00.000",126],["…","…"],["2024-09-01 00:00:00.000",168],["2024-10-01 00:00:00.000",205],["2024-11-01 00:00:00.000",277],["2024-12-01 00:00:00.000",254]]}} />
+
+{/* keep:sixty-months:0 */}
+<Point title="SQL point" side="left">
+
+On DuckDB, `date_trunc` hands back a DATE, not a TIMESTAMP: the same sixty months, printed `2020-01-01` instead of `2020-01-01 00:00:00.000`.
+
+</Point>
+{/* /keep */}
 
 <Say who="mnemosyne" pose="proud">
 
-**Sixty months, from 90 to 277 orders each.** June 2024 on its own is 177, not 739.
+**Sixty real months — every June back in its own year.**
 
 </Say>
+
+{/* keep:sixty-months:1 */}
+
+{/* The video's growth chart on Leo's turn (GrowthChart): the sixty monthly counts DatesAndTimesSpec pins
+    on both engines (the video's COUNTS), the five Junes lit, a line through each year's average month and
+    the year totals under it (owner 2026-11-30: the page gap "now I can see the company growing" with
+    nothing on the page that grows; then, on the year table, "wound a graph make like 1000 pictures
+    here?"). */}
+
+*the same 60 months, as a chart — the five Junes lit, the line through each year's average month*
+
+<MonthBars firstYear={2020} lit={5} values={[138,128,126,129,135,120,153,90,130,134,179,176,148,138,155,155,129,130,136,131,134,143,202,201,139,162,160,148,167,144,159,123,151,164,225,240,191,199,180,159,162,168,185,138,168,175,221,234,189,182,204,195,181,177,195,171,168,205,277,254]} />
+
+> **About 10% more orders every year.**
+
+{/* /keep */}
 
 <Say who="leo" pose="excited">
 
@@ -202,7 +232,7 @@ Is the count per week enough on its own? Read the first and last date of the las
 
 </Say>
 
-<ResultCard label={"262 rows — the first two weeks and the last two"} spec={{"columns":["Week","Orders","First order","Last order"],"rows":[["2019-12-30 00:00:00.000",21,"2020-01-01 00:00:00.000","2020-01-05 00:00:00.000"],["2020-01-06 00:00:00.000",35,"2020-01-06 00:00:00.000","2020-01-12 00:00:00.000"],["…","…","…","…"],["2024-12-23 00:00:00.000",60,"2024-12-23 00:00:00.000","2024-12-29 00:00:00.000"],["2024-12-30 00:00:00.000",20,"2024-12-30 00:00:00.000","2024-12-31 00:00:00.000"]],"highlight":{"row":0,"rows":[0,4],"tone":"neutral"}}} />
+<ResultCard label={"262 week rows — the first two weeks and the last two"} spec={{"columns":["Week","Orders","First order","Last order"],"rows":[["2019-12-30 00:00:00.000",21,"2020-01-01 00:00:00.000","2020-01-05 00:00:00.000"],["2020-01-06 00:00:00.000",35,"2020-01-06 00:00:00.000","2020-01-12 00:00:00.000"],["…","…","…","…"],["2024-12-23 00:00:00.000",60,"2024-12-23 00:00:00.000","2024-12-29 00:00:00.000"],["2024-12-30 00:00:00.000",20,"2024-12-30 00:00:00.000","2024-12-31 00:00:00.000"]],"highlight":{"row":0,"rows":[0,4],"tone":"neutral"}}} />
 
 <Say who="leo" pose="surprised">
 
@@ -212,13 +242,13 @@ Is the count per week enough on its own? Read the first and last date of the las
 
 <Say who="mnemosyne" pose="questioning">
 
-**Read its last order.** The 31st of December — the data ends there. **That week has two days in it.**
+**Before you call it a crash, read its last order.** The 31st of December — the data ends there. **That week has two days in it.**
 
 </Say>
 
 <Say who="leo" pose="surprised">
 
-And the first row says **2019**. A week starts on a Monday, the data starts on a Wednesday — **five days.**
+Wait — and the first row says **2019**. A week starts on a Monday, the data starts on a Wednesday — **five days.**
 
 </Say>
 
@@ -232,7 +262,7 @@ Next to a count per period, ask for `min()` and `max()` of the date in each grou
 
 <Say who="mnemosyne" pose="questioning">
 
-**Both are partial.** A partial period can look like a crash or a record — **so ask for the edges, and say so on the report.**
+**Right, both are partial.** A partial period can look like a crash or a record — **so ask for the edges, and say so on the report.**
 
 </Say>
 
@@ -268,7 +298,7 @@ WHERE "ShippedDate" BETWEEN DATE '2024-11-01'
 
 <Say who="leo" pose="surprised">
 
-**The 1st of December.** That isn't November.
+**The 1st of December?** Mnemo, that isn't November.
 
 </Say>
 
@@ -282,7 +312,7 @@ WHERE "ShippedDate" BETWEEN DATE '2024-11-01'
 
 <Say who="mnemosyne" pose="questioning">
 
-**BETWEEN includes both ends — and the end you wrote was the 1st of December.** So every order shipped that day is in November's report.
+**It isn't. BETWEEN includes both ends — and the end you wrote was the 1st of December.** So every order shipped that day is in November's report.
 
 </Say>
 
@@ -315,7 +345,7 @@ WHERE "ShippedDate" BETWEEN DATE '2024-12-01'
 
 <Say who="leo" pose="confused">
 
-**The 1st of December again.** Those shipments are in November's report and in December's — **counted twice.**
+**Wait — the 1st of December again?** Then those shipments are in November's report and in December's — **counted twice.**
 
 </Say>
 
@@ -345,7 +375,7 @@ WHERE "ShippedDate" >= DATE '2024-11-01'
 
 <ResultCard spec={{"columns":["Shipments","Last shipped"],"rows":[[263,"2024-11-30 00:00:00.000"]],"highlight":{"row":0,"tone":"good"}}} />
 
-*the same axis — cut once*
+*the same days — cut once*
 
 | | Range | Count |
 | --- | --- | --- |
@@ -358,7 +388,7 @@ WHERE "ShippedDate" >= DATE '2024-11-01'
 
 <Say who="leo" pose="excited">
 
-**263 — fourteen fewer, and the last one shipped on the 30th.** The 1st of December belongs to December alone.
+There — **263. Fourteen fewer, and the last one shipped on the 30th.** The 1st of December belongs to December alone.
 
 </Say>
 
@@ -370,7 +400,7 @@ WHERE "ShippedDate" >= DATE '2024-11-01'
 
 </Say>
 
-```sql {1-2}#err stampdown
+```sql {1-2,4-5} stampdown
 SELECT SUM(CASE WHEN "CreatedAt" BETWEEN DATE '2024-11-01'
                                      AND DATE '2024-11-30'
            THEN 1 ELSE 0 END) AS "Ends on the 30th",
@@ -382,7 +412,7 @@ FROM "Orders";
 
 <Say who="mnemosyne" pose="questioning">
 
-**Try it on** `CreatedAt` — when each order was keyed in. **Unlike the ship date, it has a time of day.**
+**Try it — count it both ways on** `CreatedAt`**: your range next to the half-open one.** It's when each order was keyed in — **unlike the ship date, it has a time of day.**
 
 </Say>
 
@@ -407,13 +437,13 @@ Against a timestamp, `DATE '2024-11-30'` means midnight at the start of the 30th
 
 <Say who="leo" pose="thinking">
 
-**271 against 278.** Ending on the 30th means **midnight at the start of the 30th** — the 7 orders keyed in that day are gone.
+**271 against 278?** So ending on the 30th means **midnight at the start of the 30th** — the 7 orders keyed in that day are gone.
 
 </Say>
 
 <Say who="mnemosyne" pose="questioning">
 
-**Same trap with** `=`: `"CreatedAt" = DATE '2024-11-30'` **finds none.** Nobody keys an order in at midnight.
+**Exactly — and it's the same trap with** `=`: `"CreatedAt" = DATE '2024-11-30'` **finds none.** Nobody keys an order in at midnight.
 
 </Say>
 
@@ -473,7 +503,7 @@ Zero? **Mnemosyne, we have ten thousand orders.**
 
 <Say who="mnemosyne" pose="shrugging">
 
-`CURRENT_DATE` **is today — and this data stops at the end of 2024.** The query is right. There just aren't any orders in the 30 days before today.
+We do — but `CURRENT_DATE` **is today, and this data stops at the end of 2024.** The query is right. There just aren't any orders in the 30 days before today.
 
 </Say>
 
@@ -519,7 +549,7 @@ WHERE "OrderDate" >=
 
 <Say who="leo" pose="smiling">
 
-**A timestamp minus an INTERVAL is still a timestamp:** midnight on the 1st. **And** `>=` **keeps that whole day.**
+**So it starts at midnight on the 1st:** a timestamp minus an INTERVAL is still a timestamp. **And** `>=` **keeps that whole day.**
 
 </Say>
 
@@ -570,7 +600,7 @@ A timestamp minus a timestamp is an `INTERVAL`, a length of time such as `4 days
 
 <Say who="mnemosyne" pose="questioning">
 
-**Cast both sides to DATE first.** A date minus a date is a whole number of days — the reason the lesson on missing values cast both sides.
+**Cast both sides to DATE first.** A date minus a date is a whole number of days — that's why the lesson on missing values cast both sides.
 
 </Say>
 
@@ -625,7 +655,7 @@ ORDER BY "ShippedDate", "OrderID";
 
 <Say who="leo" pose="thinking">
 
-**Three.** Order 9696 was needed on the 10th and shipped on the 20th.
+**Just three.** Order 9696 was needed on the 10th and shipped on the 20th.
 
 </Say>
 
@@ -652,7 +682,7 @@ ORDER BY "Month";
 
 <Say who="leo" pose="thinking">
 
-**Four rows** — January, May, October and November.
+Easy. **Four rows** — January, May, October and November.
 
 </Say>
 
@@ -661,8 +691,6 @@ ORDER BY "Month";
 | Jan | Feb | Mar | Apr | May | Jun | Jul | Aug | Sep | Oct | Nov | Dec |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2 | — | — | — | 1 | — | — | — | — | 1 | 2 | — |
-
-> **Eight months have no row at all.** A chart cannot draw a month it was never handed.
 
 <Say who="mnemosyne" pose="questioning">
 
@@ -673,7 +701,7 @@ ORDER BY "Month";
 {/* keep:missing-months:3 */}
 <Point title="SQL point" side="right">
 
-`GROUP BY` returns only the groups that have rows. A month with no orders has no row at all, not a row with 0, and a chart drawn from the result skips it.
+`GROUP BY` returns only the groups that have rows. A month with no orders has no row at all, not a row with 0, and a chart drawn from the result skips it. A line chart drawn from these 4 rows joins January's 2 straight to May's 1 — as if February had 1.75 orders.
 
 </Point>
 {/* /keep */}
@@ -724,7 +752,7 @@ ORDER BY s.month;
 
 <Say who="leo" pose="thinking">
 
-**In a WHERE it would drop the empty months again** — the LEFT JOIN trap from the lesson on JOINs.
+In the ON — **because in a WHERE it would drop the empty months again.** The LEFT JOIN trap from the lesson on JOINs.
 
 </Say>
 
@@ -750,7 +778,7 @@ ORDER BY s.month;
 
 </Say>
 
-```sql {1}#err
+```sql {1-2}
 SELECT count(*) AS "count(*)",
        count(o."OrderID") AS "count(OrderID)"
 FROM generate_series(
@@ -764,11 +792,11 @@ LEFT JOIN "Orders" o
 
 <Say who="mnemosyne" pose="questioning">
 
-**Run both.** `count(*)` next to `count(o."OrderID")`.
+Is it? **Run both** — `count(*)` next to `count(o."OrderID")`.
 
 </Say>
 
-<ResultCard spec={{"columns":["count(*)","count(OrderID)"],"rows":[[14,6]],"highlight":{"row":0,"col":1,"tone":"good"}}} />
+<ResultCard spec={{"columns":["count(*)","count(OrderID)"],"rows":[[14,6]],"highlight":{"row":0,"col":1,"tone":"good","alsoColumns":[{"col":0,"tone":"fault"}]}}} />
 
 {/* keep:count-star-trap:2 */}
 <Point title="SQL habit" side="right">
@@ -780,7 +808,7 @@ Over a spine, count a column of the joined table, such as `count(o."OrderID")`. 
 
 <Say who="leo" pose="surprised">
 
-**Fourteen against six.** `count(*)` counted the 6 order rows **and a row for each empty month.** The order ID is NULL there, so only the real 6 get counted.
+**Fourteen against six?** So `count(*)` counted the 6 order rows **and a row for each empty month.** The order ID is NULL there, so only the real 6 get counted.
 
 </Say>
 
@@ -788,7 +816,7 @@ Over a spine, count a column of the joined table, such as `count(o."OrderID")`. 
 
 <Say who="leo" pose="thinking">
 
-**Before the habits, Mnemosyne — can I go back to the courier?** Last lesson ended with one courier and no explanation, and it has been bothering me since. **What I want to know is since when.** If it has always been like that, it's how they work. **If it started on a particular day, something changed.**
+**Mnemosyne, can I go back to Speedy Express** — the courier with the orders marked Shipped but no ship date? **Last lesson found them and ended with no explanation,** and it has been bothering me since. **What I want to know is since when.** If it has always been like that, it's how they work. **If it started on a particular day, something changed.**
 
 </Say>
 
@@ -807,7 +835,7 @@ ORDER BY "Week";
 
 <Say who="mnemosyne" pose="smiling">
 
-**Nobody asked you for that one, Leo.** Your manager asked why invoicing fell — **since when is your question.** It's also the one I would have asked next. **How would you count it?**
+**Your manager asked why invoicing fell. Asking when the trouble at Speedy Express started was your own idea** — and a good one: **when it started is how you trace what caused it.** How would you count it?
 
 </Say>
 
@@ -817,7 +845,7 @@ ORDER BY "Week";
 
 </Say>
 
-<ResultCard label={"53 rows — the weeks around the start and the stop"} spec={{"columns":["Week","Orders","No ship date"],"rows":[["2024-02-19 00:00:00.000",50,0],["2024-02-26 00:00:00.000",52,0],["2024-03-04 00:00:00.000",44,8],["2024-03-11 00:00:00.000",53,8],["…","…","…"],["2024-08-19 00:00:00.000",35,7],["2024-08-26 00:00:00.000",33,4],["2024-09-02 00:00:00.000",35,0],["2024-09-09 00:00:00.000",38,0]],"highlight":{"row":2,"rows":[2,6],"col":2,"tone":"grey"}}} />
+<ResultCard label={"53 rows — the weeks around the start and the stop"} spec={{"columns":["Week","Orders","No ship date"],"rows":[["2024-02-19 00:00:00.000",50,0],["2024-02-26 00:00:00.000",52,0],["2024-03-04 00:00:00.000",44,8],["2024-03-11 00:00:00.000",53,8],["…","…","…"],["2024-08-19 00:00:00.000",35,7],["2024-08-26 00:00:00.000",33,4],["2024-09-02 00:00:00.000",35,0],["2024-09-09 00:00:00.000",38,0]],"highlight":{"row":2,"rows":[2,3,4,5,6],"tone":"fault"}}} />
 
 <Say who="leo" pose="thinking">
 
@@ -833,19 +861,25 @@ ORDER BY "Week";
 
 <Say who="leo" pose="thinking">
 
-**So it didn't creep in or build up like a busy season.** It started in one week and stopped in another.
+**So it didn't creep in or build up like a busy season.** It started in one week and lasted **26 weeks in a row — six months, March to August.**
 
 </Say>
 
 <Say who="mnemosyne" pose="pointing-right">
 
-**That's since when, in Northwind Company** — outside those weeks, never more than one a week. **What the weeks can't tell you is what it cost.**
+**So that's since when: the week of the 4th of March.** Outside those 26 weeks, Northwind Company's whole year has just one more order like that, in October — 178 in all. **What we don't know yet is how much this cost.**
 
 </Say>
 
 <Say who="leo" pose="thinking">
 
-**Then that's the next one.** Those orders have a value, and it's sitting in another table. **I'll bring a number.**
+**Then the next question is what those 178 orders are worth.** Their prices aren't in `"Orders"` — they're in `"Order Details"`, one row per product ordered. **I'll work out how much money that is.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**That's the next lesson, Leo: several tables at once** — joining `"Orders"` to `"Order Details"`. **You'll work out that total there.**
 
 </Say>
 
@@ -853,13 +887,13 @@ ORDER BY "Week";
 
 <Say who="mnemosyne" pose="questioning">
 
-**Four habits, Leo.** Truncate the date, keep the year, and check the first and last date. Make every range half-open. Anchor 'recent' on the data. **And cast before you subtract — then count the orders, not the rows.**
+**Before we stop — four habits, Leo.** Truncate the date, keep the year, and check the first and last date. Make every range half-open. Anchor 'recent' on the data. **And cast before you subtract — then count the orders, not the rows.**
 
 </Say>
 
 <Say who="leo" pose="smiling">
 
-**Every one of those gave me a number that looked fine.** Five Junes, a double count, a zero, and fourteen orders that were really six.
+**Each habit fixes a wrong number I got today — and every one of them looked right.** June at 739 when that was five Junes, the 1st of December counted in two months, zero orders in the last 30 days, and 14 orders that were really 6.
 
 </Say>
 
@@ -889,11 +923,11 @@ cd c:/DataPallas/db/datazeus
 
 <Say who="leo" pose="excited">
 
-**And the dates in that report will already be right.** On or after the first day — **and strictly before the next.**
+**That's what I want to find out: what the 178 orders with no ship date are worth.**
 
 </Say>
 
-**Half-open, always!**
+**That's all, folks!**
 
 1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
 2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)

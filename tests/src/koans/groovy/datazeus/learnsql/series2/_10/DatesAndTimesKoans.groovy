@@ -31,9 +31,9 @@ import spock.lang.Stepwise
  *      afternoon of the last day.
  *   3. ANCHOR "RECENT" ON THE DATA when the data is not live. This dataset ends on
  *      31 December 2024, so CURRENT_DATE - INTERVAL '7 days' finds nothing.
- *   4. CAST TO DATE BEFORE YOU SUBTRACT. A timestamp minus a timestamp is an
- *      INTERVAL — a length of time, which you cannot compare with a plain number.
- *      A DATE minus a DATE is a whole number of days.
+ *   4. CAST TO DATE BEFORE YOU SUBTRACT; COUNT THE ORDERS, NOT THE ROWS. A
+ *      timestamp minus a timestamp is an INTERVAL, which you cannot compare with
+ *      a number; a DATE minus a DATE is whole days. count(*) counts empty rows too.
  *
  * ── THESE ARE NOT THE LESSON'S QUERIES ──────────────────────────────────────
  *
@@ -86,8 +86,8 @@ class DatesAndTimesKoans extends NorthwindCoKoanBase {
     // 1) date_trunc KEEPS THE YEAR. Group the invoices by month and count the groups.
     //    Fill in which part of the date to truncate to.
     //    (Predict: invoices run from January 2020 to December 2024. With
-    //     EXTRACT(MONTH FROM "InvoiceDate") you would get 12 — month numbers, every year
-    //     folded together. How many real months is that?)
+    //     EXTRACT(MONTH FROM "InvoiceDate") you would get 12 — one group per month number,
+    //     so March 2020 and March 2024 share a group. How many real months is that?)
     def "date_trunc keeps the year: how many months had an invoice"() {
         expect:
         shouldReturn 60, '''
