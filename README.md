@@ -20,11 +20,11 @@ Everything runs on your own machine.
      The URL is https://datapallas.com/academy/<course>/<slug> and the title is the
      one in that course's curriculum.yaml — a wrong one here is a dead link in the most
      visible part of the page. -->
+- **2026-12-01** — [Dates & Times — Getting Ranges and Boundaries Right](https://datapallas.com/academy/learn-sql/dates-and-times)  ·  *Intermediate SQL*
+- **2026-11-26** — [CASE — SQL's If/Then for Labels & Buckets](https://datapallas.com/academy/learn-sql/case-expressions)  ·  *Intermediate SQL*
+- **2026-11-25** — [Subqueries — Using One Query's Result Inside Another](https://datapallas.com/academy/learn-sql/subqueries)  ·  *Intermediate SQL*
 - **2026-09-14** — [SELECT + JOIN + GROUP BY — Building Your First Real Report](https://datapallas.com/academy/learn-sql/select-sum-join-group-by-order-by-limit-project)  ·  *SQL Fundamentals*
 - **2026-09-09** — [NULL & Three-Valued Logic — How Missing Values Change Your Results](https://datapallas.com/academy/learn-sql/null-and-three-valued-logic)  ·  *SQL Fundamentals*
-- **2026-09-08** — [JOINs: INNER, LEFT, RIGHT, FULL — Combining Rows From Two Tables](https://datapallas.com/academy/learn-sql/joins)  ·  *SQL Fundamentals*
-- **2026-09-07** — [HAVING vs WHERE — Filtering Groups and Filtering Rows](https://datapallas.com/academy/learn-sql/having-vs-where)  ·  *SQL Fundamentals*
-- **2026-09-05** — [GROUP BY — One Number per Customer, per Month, per Anything](https://datapallas.com/academy/learn-sql/group-by)  ·  *SQL Fundamentals*
 
 ⭐ **Star this repo** so you don't miss new lessons.
 
