@@ -10,6 +10,14 @@ green when you get it right.
 
 <a href="https://datapallas.com/docs/learn-data" target="_blank">Start Learning Data →</a>
 
+<a href="https://datapallas.com/docs/learn-data#learn-with-mnemosyne-ai-tutor" target="_blank">
+  <img src=".github/learn-mnemosyne-sql-tutor.gif" alt="Finding Mnemo in action: Leo asks Mnemosyne which lesson his query comes from. He runs it (53 weekly rows), she asks for the same numbers per month, his first try fails because line 9 still groups by week, she explains why, he fixes it (12 monthly rows) and she congratulates him">
+</a>
+
+Stuck on a koan, or not sure what a query from an episode does? Ask **Mnemosyne**, the DataPallas
+data tutor. She knows every lesson and koan — you write and run the SQL, she explains and reviews
+it. Optional: the lessons and koans work without her.
+
 Clone this repo and you have it all: the lessons, the sample data and the koans. The koans run on
 DuckDB, a database in a single file, so there is no server to install and nothing to sign up for.
 Everything runs on your own machine.
