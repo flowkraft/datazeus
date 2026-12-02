@@ -14,11 +14,17 @@
 # states it, and the card tests the REASONING. No card names a Northwind table as something to
 # remember, and none asks for a figure from the dataset.
 #
+# THE CARDS ARE THE VIDEO'S POINTS, AND ONLY THOSE. NUMBERS FROM THE DATASET APPEAR ONLY AS A
+# STATED PREMISE: 10 products in and 7 rows out (the video's Dairy report), an employee's 530 orders
+# (koan 1's Jonas Novak) and between 1 and 6 lines per order. Each is asserted in
+# tests/src/verify/groovy/datazeus/learnsql/series2/_15/MultiTableJoinsDuplicateRowsSpec.groovy.
+#
 # FILE ORDER IS THE CURRICULUM, in the lesson's order: counting rows, the inner join after a left
-# join, the left-join "repair", narrowing first, freight multiplied by a join, SUM(DISTINCT), grain
-# and aggregating first, the bridge table, the case file's report (one row per order, then LEFT JOIN
-# the invoices), and last the production card.
-# 14 basic, 4 cloze — about the 3:1 the existing decks run.
+# join, the left-join "repair", narrowing first, freight multiplied by a join and the ranking it
+# reorders, SUM(DISTINCT), grain and aggregating first, the bridge table, the case file's report (the
+# lines joined directly, DISTINCT orders counted, then LEFT JOIN the invoices), the four rules the
+# video ends on, and last the production card.
+# 16 basic, 4 cloze.
 #
 # WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
 #   - Series 1 · 40 owns LEFT JOIN and ON versus WHERE; the card here is the inner join placed AFTER
@@ -37,7 +43,7 @@ cards:
   - cloze: "Before trusting a query with joins, count the rows {{c1::before}} and {{c2::after}} every join."
 
   - basic:
-      front: "An employee took 530 orders, and every order has between 1 and 6 lines. You join the orders to their order lines and <code>count(*)</code>. Will you get 27?"
+      front: "An employee took 530 orders, and every order has between 1 and 6 lines. You join the orders to their order lines and <code>count(*)</code>. Will you get 530?"
       back: "No, more (unless every order has exactly one line). After the join one row is one order LINE, so count(*) counts lines. To count orders, use <code>count(DISTINCT o.order_id)</code>."
 
   # ── 2. AN INNER JOIN AFTER A LEFT JOIN ──
@@ -67,6 +73,10 @@ cards:
       back: "Freight. Sales belong to the lines, so summing over the joined lines is correct. Freight belongs to the order and is repeated on every line, so it is multiplied by the number of lines."
 
   - basic:
+      front: "Customer A placed 1 order: freight 100.00, 6 order lines. Customer B placed 3 orders: freight 60.00 each, 1 line each. You rank the customers by <code>SUM(o.freight)</code> after joining the order lines. Who comes first, and who really paid more freight?"
+      back: "A comes first with 600.00, because its one freight is copied onto 6 lines; B shows 180.00. Over the orders alone, A paid 100.00 and B 180.00, so B is the real number one. A multiplied SUM does not only inflate a total: it can reorder a ranking and push the real number one down."
+
+  - basic:
       front: "How do you check a freight total that was calculated after joining the order lines?"
       back: "Calculate it a second way: SUM the freight over the orders table alone, without the order lines. If the two totals differ, the join multiplied it."
 
@@ -86,7 +96,7 @@ cards:
       front: "What is the rule for a report that needs one measure from orders (freight) and one from order lines (sales)?"
       back: "Aggregate each measure at its own grain first, then join the results: sum freight per customer over orders alone, sum sales per customer over the lines, and join both to the customers."
 
-  - cloze: "Before any SUM after a join, ask: one row here is one {{c1::what}}? A column may only be summed where one row is one of {{c2::its own}}."
+  - cloze: "Before any SUM after a join, ask what one row stands for: SUM each column only at its own {{c1::grain}}. DISTINCT fixes a {{c2::count}}, never a sum."
 
   # ── 8. THE BRIDGE TABLE ──
   - basic:
@@ -97,12 +107,17 @@ cards:
       front: "A product sold on 10 order lines. Can it have fewer than 10 customers?"
       back: "Yes. One customer can buy it on several orders, so the number of different customers (count DISTINCT customer_id) can be smaller than the number of lines."
 
-  # ── 9. ONE ROW PER ORDER, THEN THE REPORT (the case file's shape, with no dataset figures) ──
+  # ── 9. THE CASE FILE'S REPORT: WHAT TO COUNT, WHAT TO SUM (its shape, with no dataset figures) ──
   - basic:
-      front: "A report needs the number of shipped orders that have no invoice, and their total value. Order value comes from <code>order_lines</code>; <code>invoices</code> has at most one row per order. In what order do you build it?"
-      back: "First each order's value, summed from its lines in a subquery: one row per order. Join the orders to that, LEFT JOIN the invoices, and keep the shipped orders WHERE the invoice id IS NULL. Every row is one order, so count(*) counts orders. Joining the lines directly would give the same value but make count(*) count lines."
+      front: "A report needs the number of shipped orders that have no invoice, and their total value. The prices are on <code>order_lines</code>; <code>invoices</code> has at most one row per order. You join the orders to their lines, then LEFT JOIN the invoices. What do you count, and what do you sum?"
+      back: "Count DISTINCT order ids: after joining the lines, one row is one line, so count(*) would count lines. Sum the line values as they are: each price is stored on its own line, so the SUM adds each line once. Keep the shipped orders WHERE the invoice id IS NULL."
 
-  # ── 10. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+  # ── 10. THE FOUR RULES (the video's last word) ──
+  - basic:
+      front: "What are the four rules for a query with joins?"
+      back: "<b>1.</b> Count the rows before and after every join.<br><b>2.</b> An INNER JOIN after a LEFT JOIN drops what the LEFT JOIN kept.<br><b>3.</b> Narrow or aggregate before the join, not after.<br><b>4.</b> SUM a column only at its own grain. DISTINCT fixes a count, never a sum.<br><br>None of these mistakes gives an error: the report comes back with the wrong rows or the wrong numbers."
+
+  # ── 11. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
   - basic:
       front: "Write the query. <code>orders</code> has <code>order_id</code>, <code>customer_id</code>, <code>freight</code>; <code>order_lines</code> has <code>order_id</code> and <code>amount</code>. Return each <code>customer_id</code> with its total freight and total amount, both correct."
       back: "<code>SELECT f.customer_id, f.freight, a.amount<br>FROM (SELECT customer_id, SUM(freight) AS freight<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;FROM orders GROUP BY customer_id) AS f<br>JOIN (SELECT o.customer_id, SUM(l.amount) AS amount<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;FROM orders o<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;JOIN order_lines l ON l.order_id = o.order_id<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;GROUP BY o.customer_id) AS a<br>&nbsp;&nbsp;ON a.customer_id = f.customer_id;</code><br><br>Freight is summed over orders alone; the amount over the lines; then the two are joined."

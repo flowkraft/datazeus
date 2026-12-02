@@ -9,6 +9,7 @@ order: 15
 date: "2026-09-15"
 published: false
 videoId: "learnsql-series2-15-multi-table-joins-duplicate-rows"
+dataset: "northwind_co_s"
 ---
 
 {/* HANDS-ON (from curriculum.yaml): koan:predict, koan:diagnose — the koans in
@@ -16,24 +17,51 @@ videoId: "learnsql-series2-15-multi-table-joins-duplicate-rows"
     CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
     published (curriculum status: published, front matter published: true). Invisible on the page. */}
 
-## Two things a join does without a word
+{/* dialogue:begin all */}
 
-In the <a href="/academy/learn-sql/select-sum-join-group-by-order-by-limit-project" target="_blank" rel="noopener" className="font-medium underline underline-offset-4">last lesson of Series 1</a>, a join multiplied the rows of a report, and `count(DISTINCT …)` put the count right. This lesson is about the two cases that lesson left out, because they are harder to see:
+{/* keep:intro */}
+<Point title="The data model">
 
-1. **A join that drops rows** that a `LEFT JOIN` was supposed to keep.
-2. **A join that multiplies money**: a total that is too big, with nothing in the result to show it.
+Five tables carry this lesson. **Orders** has one row per order, and the order's `Freight` is stored there, once. **Order Details** has one row per order line: it joins the orders to **Products**, many to many. **Customers** placed the orders, and **Invoices** holds at most one invoice per order.
 
-Neither one produces an error. Both are about the same question: **one row of this result is one what?** At the end, the same tool answers the next question of this series' case: how much money is on the orders that were marked shipped and never invoiced.
+<DataModel tables={[{"name":"Customers","x":10,"y":20,"cols":["CustomerID","CompanyName"],"keys":["CustomerID"]},{"name":"Orders","x":277,"y":20,"cols":["OrderID","CustomerID","OrderDate","Freight","Status"],"keys":["OrderID"]},{"name":"Order Details","x":543,"y":20,"cols":["OrderID","ProductID","UnitPrice","Quantity","Discount"]},{"name":"Products","x":810,"y":20,"cols":["ProductID","ProductName","CategoryID"],"keys":["ProductID"]},{"name":"Invoices","x":543,"y":208,"cols":["OrderID","InvoiceID"],"keys":["InvoiceID"]}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]},{"from":["Orders","OrderID"],"to":["Order Details","OrderID"]},{"from":["Products","ProductID"],"to":["Order Details","ProductID"]},{"from":["Orders","OrderID"],"to":["Invoices","OrderID"],"toLabel":"0 or 1"}]} notes={[{"x":277,"y":226,"text":"Freight: one value per order."},{"x":740,"y":261,"text":"At most one invoice per order."}]} label="Tables used in this lesson: Customers, Orders, Order Details, Products and Invoices, related by id; an order has at most one invoice" />
 
-Every query below runs on Northwind Company, the dataset installed in the <a href="/academy/learn-sql/subqueries" target="_blank" rel="noopener" className="font-medium underline underline-offset-4">first lesson of this series</a>, and assumes `SET search_path TO northwind_co_s;` has been run in the CloudBeaver editor. Write each query and compare the result with the table under it.
+</Point>
 
-## Every Dairy product, and its May units
+<Point title="The questions this lesson answers">
 
-The first report comes from the manager of the Dairy Products category (category 4): **every Dairy product, with the units it sold in May 2024**, including the products that sold nothing, because those are the ones she wants to talk about. "Every product" means a `LEFT JOIN` from `"Products"`, as in the <a href="/academy/learn-sql/joins" target="_blank" rel="noopener" className="font-medium underline underline-offset-4">JOINs lesson</a>, and May is a half-open range, as in the <a href="/academy/learn-sql/dates-and-times" target="_blank" rel="noopener" className="font-medium underline underline-offset-4">dates lesson</a>. The May test goes in the `ON`:
+- Which Dairy products sold nothing in May, listed next to the units of the ones that did?
+- Which customers paid the most freight in May, and what did they buy?
+- How much freight has the company paid in all, and why does one more join make it three times bigger?
+- How many order lines did one product sell on, and to how many different customers?
+- **How much money is on the orders marked shipped with no invoice?** (series mystery)
 
-{/* The same highlight as the video: the two joins, in grey. */}
+</Point>
+{/* /keep */}
 
-```sql file=./scripts/dairy-units-left-then-inner.sql {4,6}
+<Beat title="LEFT JOIN, then JOIN: 7 rows of 10" />
+
+<Say who="mnemosyne" pose="questioning">
+
+Leo, in the last lesson of Series 1, the beginner series, **you built your top ten customers report.** There, joining the order lines repeated each order once for every line: **Alfreds showed 11 orders instead of 5,** and count(DISTINCT) on the order ID put it right. Today, two more things a join can do to a report **with no error at all**: drop rows, and multiply money. First, **Dairy**: butter, cheese and yoghurt, one of the eight product categories the company has always sold. **Every month the Dairy manager checks how many units each of her ten products sold; this time, May 2024.** She wants **the ones that sold nothing** on the list too: those are the products she may stop buying.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**All ten, even the ones that sold nothing? Then it's a LEFT JOIN** — from our first lesson on JOINs, in Series 1. **And May is from 1 May up to, not including, 1 June:** the half-open range from our last lesson, on dates and times.
+
+</Say>
+
+<Beat />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Go on.**
+
+</Say>
+
+```sql {4,6}
 SELECT p."ProductName",
        sum(d."Quantity") AS "May units"
 FROM "Products" p
@@ -48,29 +76,63 @@ GROUP BY p."ProductName"
 ORDER BY p."ProductName";
 ```
 
-| ProductName      | May units |
-| ---------------- | --------- |
-| Coastal Parmesan | 10        |
-| Harvest Butter   | 408       |
-| Heritage Butter  | 836       |
-| Heritage Gouda   | 58        |
-| Highland Yoghurt | 52        |
-| Rustic Butter    | 471       |
-| Smoked Feta      | 56        |
+<Say who="leo" pose="smiling-eyes-open">
 
-**Count the rows before and after.** Ten Dairy products went in; seven rows came out. The query still says `LEFT JOIN`, and three products are missing, which are exactly the three the manager asked about.
+Products, LEFT JOIN the order lines, then join the orders — **the month of May in the ON, and category four, Dairy, in the WHERE.** LEFT JOIN at the top, so every product stays. **I'm expecting ten rows.**
 
-The `LEFT JOIN` to `"Order Details"` kept every product. Then the plain `JOIN` to `"Orders"` kept only the rows that matched a May order, and removed every other row, including the ones the `LEFT JOIN` had kept. **An inner join after a left join drops what the left join kept.** It is the ON-versus-WHERE problem from the JOINs lesson, one table further along.
+</Say>
 
-Here the rows went missing because the match was narrowed to one month: over five years, every product in Northwind Company has sold. Rows with no match at all go the same way. One customer, Yarrow Supermarket, has never placed an order, and 20 of the 29 people in `"Employees"` take no orders (the chief executive, the two sales managers and everyone outside sales), so an inner join to `"Orders"` leaves them out of any customer or employee report.
+<ResultCard spec={{"columns":["ProductName","May units"],"rows":[["Coastal Parmesan",10],["Harvest Butter",408],["Heritage Butter",836],["Heritage Gouda",58],["Highland Yoghurt",52],["Rustic Butter",471],["Smoked Feta",56]]}} />
 
-## LEFT all the way: it looks repaired
+{/* keep:seven-rows:0 */}
+<Point title="SQL habit" side="right">
 
-The obvious fix is to make the second join a `LEFT JOIN` too:
+Count the rows before and after every join. Ten products in and seven rows out is the only warning a dropped row gives: no error, and every row that is left looks right.
 
-{/* The same highlight as the video: the second LEFT JOIN, in grey. */}
+</Point>
+{/* /keep */}
 
-```sql file=./scripts/dairy-units-left-all-the-way.sql {6}
+<Say who="leo" pose="surprised">
+
+**Seven rows? I expected ten** — ten products went in.
+
+</Say>
+
+{/* keep:seven-rows:1 */}
+<Point title="SQL point" side="left">
+
+A plain `JOIN` keeps only the rows that find a match. Placed after a `LEFT JOIN`, it removes the rows the `LEFT JOIN` kept because they had none, so the left join is undone.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Right, Leo — your LEFT JOIN kept all ten.** Then the plain JOIN to the orders kept only rows that found a May order — **and threw the other three away.**
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+So the second join **undid the first one** — and those three are exactly the products the manager asked about. **Is that every inner join after a LEFT JOIN, or did I just get unlucky?**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Every one of them.** It's the ON-versus-WHERE trap from our first lesson on JOINs, in Series 1, now with a third table: an inner join after a left join drops what the left join kept. **And a report like this passes for months** — until the month a product sells nothing.
+
+</Say>
+
+<Beat title="LEFT all the way: ten rows, wrong numbers" />
+
+<Say who="leo" pose="proud">
+
+**Then I'll try making the second join a LEFT JOIN too** — if both joins are LEFT, no product can fall out.
+
+</Say>
+
+```sql {6}
 SELECT p."ProductName",
        sum(d."Quantity") AS "May units"
 FROM "Products" p
@@ -85,36 +147,57 @@ GROUP BY p."ProductName"
 ORDER BY p."ProductName";
 ```
 
-{/* The same highlight as the video: Heritage Butter in terracotta. */}
+<ResultCard label={"10 rows — and the units add up to 109446"} spec={{"columns":["ProductName","May units"],"rows":[["Alpine Butter",1819],["Classic Feta",2991],["Coastal Parmesan",1759],["Harvest Butter",20002],["Heritage Butter",47743],["Heritage Gouda",1562],["Highland Yoghurt",2107],["Island Cheddar",3436],["Rustic Butter",26813],["Smoked Feta",1214]],"highlight":{"row":4,"tone":"fault"}}} />
 
-<div className="[&_tbody_tr:nth-child(5)]:bg-[rgb(var(--hl-fault)/var(--hl-row))] [&_tbody_tr:nth-child(5)_td]:font-bold [&_tbody_tr:nth-child(5)_td]:text-[rgb(var(--hl-fault-ink))]">
+<Say who="mnemosyne" pose="questioning">
 
-| ProductName      | May units |
-| ---------------- | --------- |
-| Alpine Butter    | 1819      |
-| Classic Feta     | 2991      |
-| Coastal Parmesan | 1759      |
-| Harvest Butter   | 20002     |
-| Heritage Butter  | 47743     |
-| Heritage Gouda   | 1562      |
-| Highland Yoghurt | 2107      |
-| Island Cheddar   | 3436      |
-| Rustic Butter    | 26813     |
-| Smoked Feta      | 1214      |
+**All ten products are back. Now read Heritage Butter.**
 
-</div>
+</Say>
 
-All ten products are back, which makes the report look repaired. But Heritage Butter now shows 47743 units for May, where the previous query showed 836, and the column adds up to 109446: every Dairy unit sold in five years. May's real total is 1891.
+<Say who="leo" pose="surprised">
 
-The May test sits in the `ON` of a `LEFT JOIN`, so it only decides whether an order gets attached to a line. The order lines, and their quantities, are kept either way. **Every number in this result is wrong**, and the row count gives no warning.
+**Wait — 47743 units in May?** Two minutes ago it was 836.
 
-## Narrow first, then join
+</Say>
 
-The fix is to answer the May question first, in brackets, and then join the products to the answer. The brackets add up May's lines per product — a table in `FROM`, from the <a href="/academy/learn-sql/subqueries" target="_blank" rel="noopener" className="font-medium underline underline-offset-4">subqueries lesson</a> — and the products are `LEFT JOIN`ed to that table:
+{/* keep:looks-repaired:2 */}
+<Point title="SQL point" side="left">
 
-{/* The same highlight as the video: the May range, in green. */}
+A condition in the `ON` of a `LEFT JOIN` only decides which rows of the right-hand table get attached. It never removes a row: the rows it was meant to leave out stay in, with their numbers.
 
-```sql file=./scripts/dairy-units-narrowed-first.sql {10-11}#good
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**It isn't May — it's five years.** The May test only decides whether an order gets attached; every order line is still there with its quantity. **So 47743 is all of Heritage Butter's units, and the ten add up to 109446, against May's real 1891.**
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**With both joins LEFT, I got all ten rows back, Mnemosyne, and I thought I'd fixed it.** But now every number in it is wrong: **it counts five years of units, not just the month of May.**
+
+</Say>
+
+<Beat title="Narrow first, then join" />
+
+{/* keep:narrowed-first:0 */}
+<Point title="SQL technique" side="left">
+
+Narrow first: filter and sum the right-hand side in a subquery in `FROM`, one row per key, then `LEFT JOIN` to it. Every row on the left stays, and a row with no match gets NULL.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Narrow first.** Add up each product's lines for the month of May in brackets — **a table in FROM, from our first lesson of this series, on subqueries** — then LEFT JOIN the Dairy products to that.
+
+</Say>
+
+```sql {10-11}#good
 SELECT p."ProductName",
        m."May units"
 FROM "Products" p
@@ -132,61 +215,54 @@ WHERE p."CategoryID" = 4
 ORDER BY p."ProductName";
 ```
 
-{/* The same highlight as the video: Heritage Butter in green. */}
+<Say who="leo" pose="thinking">
 
-<div className="[&_tbody_tr:nth-child(5)]:bg-[rgb(var(--hl-good)/var(--hl-row))] [&_tbody_tr:nth-child(5)_td]:font-bold [&_tbody_tr:nth-child(5)_td]:text-[rgb(var(--hl-good-ink))]">
+**So the month of May is filtered inside the brackets, before the join** — and the join can't drop any product.
 
-| ProductName      | May units |
-| ---------------- | --------- |
-| Alpine Butter    | `[NULL]`  |
-| Classic Feta     | `[NULL]`  |
-| Coastal Parmesan | 10        |
-| Harvest Butter   | 408       |
-| Heritage Butter  | 836       |
-| Heritage Gouda   | 58        |
-| Highland Yoghurt | 52        |
-| Island Cheddar   | `[NULL]`  |
-| Rustic Butter    | 471       |
-| Smoked Feta      | 56        |
+</Say>
 
-</div>
+<ResultCard spec={{"columns":["ProductName","May units"],"rows":[["Alpine Butter","[NULL]"],["Classic Feta","[NULL]"],["Coastal Parmesan",10],["Harvest Butter",408],["Heritage Butter",836],["Heritage Gouda",58],["Highland Yoghurt",52],["Island Cheddar","[NULL]"],["Rustic Butter",471],["Smoked Feta",56]],"highlight":{"row":4,"tone":"good"}}} />
 
-Ten rows, seven of them with May units that add up to 1891, and three NULLs for the products with no sale in May. The May filter runs inside the brackets, before the join, where it cannot remove a product. The category filter stays outside, in the `WHERE`: it narrows the products, which is what the report is about.
+<Say who="mnemosyne" pose="proud">
 
-The manager now has her three names. One of them, Classic Feta, is a discontinued product; Alpine Butter and Island Cheddar are not, and those are the conversations to have.
+**It didn't drop any, Leo: ten rows.** Seven sold units in May, adding up to 1891; **the other three are NULL — no sale in May.**
 
-### Your turn
+</Say>
 
-How many Dairy products had no sale in May? Keep the narrowed-first query and count the rows where the May units are NULL. Predict the answer first:
+<Say who="leo" pose="excited">
 
-```sql file=./scripts/dairy-products-without-may-sale.sql
+**Those three are the ones the manager wanted to see.** And Heritage Butter is back to 836.
+
+</Say>
+
+<Beat />
+
+> Your turn, Leo.
+>
+> **How many Dairy products had no sale in May?**
+>
+> Count the NULLs the narrowed-first query leaves. You should get 3.
+>
+> ▶ Continue once you've run it.
+
+```sql
 SELECT count(*) AS "No May sale"
 FROM "Products" p
-LEFT JOIN (SELECT d."ProductID",
-                  sum(d."Quantity")
-                    AS "May units"
-           FROM "Order Details" d
-           JOIN "Orders" o
-             ON o."OrderID" = d."OrderID"
-           WHERE o."OrderDate" >= DATE '2024-05-01'
-             AND o."OrderDate" <  DATE '2024-06-01'
-           GROUP BY d."ProductID") AS m
+LEFT JOIN ( … May's lines per product … ) AS m
   ON m."ProductID" = p."ProductID"
 WHERE p."CategoryID" = 4
-  AND m."May units" IS NULL;
+  AND ___;
 ```
 
-| No May sale |
-| ----------- |
-| 3           |
+<Beat title="Sales and freight per customer" />
 
-## A join that multiplies money
+<Say who="mnemosyne" pose="questioning">
 
-The next request: **sales and freight per customer for May 2024**, on one report, top five by freight. It is the customer report from the end of Series 1 with one more `SUM`:
+**Now the join that multiplies money.** The next request: sales **and freight** per customer for May, on one report.
 
-{/* The same highlight as the video: the freight line, in grey. */}
+</Say>
 
-```sql file=./scripts/sales-and-freight-per-customer.sql {4}
+```sql {4}
 SELECT c."CompanyName",
        ROUND(SUM(d."UnitPrice" * d."Quantity"
          * (1 - d."Discount")), 2) AS "Total sales",
@@ -203,25 +279,43 @@ ORDER BY "Freight" DESC
 LIMIT 5;
 ```
 
-{/* The same highlight as the video: Quayside Wholefoods' freight in terracotta. */}
+<Say who="leo" pose="excited">
 
-<div className="[&_tbody_tr:nth-child(1)]:bg-[rgb(var(--hl-fault)/var(--hl-row))] [&_tbody_tr:nth-child(1)_td]:font-bold [&_tbody_tr:nth-child(1)_td]:text-[rgb(var(--hl-fault-ink))]">
+**So it's my top ten customers report from Series 1, with one more SUM:** I join customers, orders and order lines, keep May, and sort by freight for the top five.
 
-| CompanyName         | Total sales | Freight |
-| ------------------- | ----------- | ------- |
-| Quayside Wholefoods | 3102.87     | 3409.7  |
-| Nordic Foods        | 11322.73    | 3295.76 |
-| Golden Pantry       | 18342.33    | 2414.54 |
-| Emerald Grocers     | 2744.71     | 1951.72 |
-| Alpine Provisions   | 15686.56    | 1814.54 |
+</Say>
 
-</div>
+<ResultCard spec={{"columns":["CompanyName","Total sales","Freight"],"rows":[["Quayside Wholefoods","3102.87","3409.7"],["Nordic Foods","11322.73","3295.76"],["Golden Pantry","18342.33","2414.54"],["Emerald Grocers","2744.71","1951.72"],["Alpine Provisions","15686.56","1814.54"]],"highlight":{"row":0,"col":2,"tone":"fault"}}} />
 
-Quayside Wholefoods appears to pay the most freight: 3409.7 — on 3102.87 of sales. **Read those two numbers again.** A customer who paid more to ship the goods than the goods were worth is possible, but it is not likely, and a report that says so is asking to be checked. Check it the way Series 1 taught, with a second query. Freight is stored on the order, so sum it over `"Orders"` alone, without the order lines:
+<Say who="leo" pose="proud">
 
-{/* The same highlight as the video: the freight line, in green. */}
+**Quayside Wholefoods pays the most freight: 3409.7.**
 
-```sql file=./scripts/freight-per-customer.sql {2}#good
+</Say>
+
+{/* keep:freight-top:1 */}
+<Point title="SQL habit" side="left">
+
+When a total looks odd, calculate it a second way, from the table the column is stored in. If the two totals differ, the join changed it.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**On 3102.87 of sales, Leo. Read the row again.** They paid more to ship the goods than the goods were worth.
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="thinking">
+
+**Hmm... that can't be right. Let me try it another way.** Freight is stored on the order, so I'll leave out the order lines: just customers and their orders in May, and the same SUM of freight. **One row is one order, so each order's freight is added only once.**
+
+</Say>
+
+```sql {2}#good
 SELECT c."CompanyName",
        SUM(o."Freight") AS "Freight"
 FROM "Customers" c
@@ -234,21 +328,29 @@ ORDER BY "Freight" DESC
 LIMIT 5;
 ```
 
-| CompanyName         | Freight |
-| ------------------- | ------- |
-| Baltic Supermarket  | 752.27  |
-| Golden Pantry       | 744.17  |
-| Nordic Foods        | 709.59  |
-| Alpine Provisions   | 610.83  |
-| Quayside Wholefoods | 571.5   |
+<ResultCard spec={{"columns":["CompanyName","Freight"],"rows":[["Baltic Supermarket","752.27"],["Golden Pantry","744.17"],["Nordic Foods","709.59"],["Alpine Provisions","610.83"],["Quayside Wholefoods","571.5"]],"highlight":{"row":0,"rows":[0,4],"tone":"neutral"}}} />
 
-Quayside Wholefoods paid 571.5, not 3409.7, and is fifth. The customer who really pays the most freight is Baltic Supermarket, on 752.27 — **and Baltic Supermarket was not on the first report at all.** It came sixth there, on 1806.74. A wrong total does not only put the wrong name at the top: it can push the right one off the page.
+<Say who="mnemosyne" pose="questioning">
 
-### Why the freight grew
+**Compare it with the report that joined the order lines.** Which one is right?
 
-Look at Quayside Wholefoods' May orders and how many lines each one has:
+</Say>
 
-```sql file=./scripts/quayside-orders-and-lines.sql
+<Say who="leo" pose="excited">
+
+**This one — it adds each order's freight once.** The real number one is Baltic Supermarket, with 752.27, and it wasn't even in that top five. Quayside Wholefoods paid 571.5: **fifth, not first. So the join with Order Details pushed their freight up to 3409.7.**
+
+</Say>
+
+<Beat title="Why the freight grew: copied onto every line" />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Then let's see where Quayside's 3409.7 came from.** They placed two orders in May: one row per order, and count each one's lines.
+
+</Say>
+
+```sql {2}
 SELECT o."OrderID", o."Freight",
        count(*) AS "Lines"
 FROM "Orders" o
@@ -261,16 +363,63 @@ GROUP BY o."OrderID", o."Freight"
 ORDER BY o."OrderID";
 ```
 
-| OrderID | Freight | Lines |
-| ------- | ------- | ----- |
-| 8415    | 3.86    | 1     |
-| 8472    | 567.64  | 6     |
+<Say who="leo" pose="thinking">
 
-Two orders, seven lines. `"Freight"` is stored once per order. After joining `"Order Details"`, one row is one **order line**, and each line carries a copy of its order's freight. `SUM` adds every copy: 3.86 × 1 + 567.64 × 6 = 3409.7. Almost all of it is one order counted six times. An order with more lines gets its freight counted more times, so two orders overtook Baltic Supermarket's five.
+**So I group by the order,** and count star gives the number of lines in each.
 
-Across the whole company, all five years:
+</Say>
 
-```sql file=./scripts/company-freight-two-ways.sql
+<ResultCard spec={{"columns":["OrderID","Freight","Lines"],"rows":[[8415,"3.86",1],[8472,"567.64",6]]}} />
+
+<Say who="leo" pose="thinking">
+
+**Order 8415 has one line — and 8472 has six.**
+
+</Say>
+
+*"Orders" joined to "Order Details": 2 May orders, 7 lines*
+
+| Order | Row | Freight |
+| --- | --- | --- |
+| 8415 | line 1 | 3.86 |
+| 8472 | line 1 | 567.64 |
+| 8472 | line 2 | 567.64 |
+| 8472 | line 3 | 567.64 |
+| 8472 | line 4 | 567.64 |
+| 8472 | line 5 | 567.64 |
+| 8472 | line 6 | 567.64 |
+
+> **Freight in the answer: 3409.7** · each freight counted once: 571.5
+
+{/* keep:why-multiplied:1 */}
+<Point title="SQL point" side="left">
+
+A join repeats a row of the "one" side once for every matching row on the "many" side. A value stored once per order, like freight, is copied onto every line, and `SUM` adds every copy.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Freight is stored once per order. Join the lines and it's copied onto each one:** 3.86 once, and 567.64 **six times.** That's your 3409.7 — **almost all of it one order, counted six times.**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**So two orders beat Baltic Supermarket's five.** The more lines, the more freight.
+
+</Say>
+
+<Beat />
+
+<Say who="mnemosyne" pose="shrugging">
+
+**And it isn't only Quayside. The whole company, all five years: 693052.88 of freight from the orders — and 2161332.75 after joining the lines.**
+
+</Say>
+
+```sql
 SELECT (SELECT SUM("Freight")
         FROM "Orders") AS "Orders alone",
        (SELECT SUM(o."Freight")
@@ -280,21 +429,31 @@ SELECT (SELECT SUM("Freight")
          AS "After the join";
 ```
 
-| Orders alone | After the join |
-| ------------ | -------------- |
-| 693052.88    | 2161332.75     |
+<ResultCard spec={{"columns":["Orders alone","After the join"],"rows":[["693052.88","2161332.75"]],"highlight":{"row":0,"col":1,"tone":"fault"}}} />
 
-The joined total is more than three times the real freight bill, and nothing reported a problem. The sales column in the first report was correct all along: sales are calculated from the lines, and one row is one line.
+{/* keep:company-total:1 */}
+<Point title="SQL argument" side="right">
 
-## SUM(DISTINCT) is not a fix
+What catches a total that a join multiplied? Not the database: the query is valid and the result looks like a number. Only a check you run yourself.
 
-Series 1 fixed a multiplied count with `DISTINCT`, so it is tempting to write `SUM(DISTINCT o."Freight")`:
+</Point>
+{/* /keep */}
 
-{/* The same highlight as the video: SUM(DISTINCT) in amber, not red. The query runs, and its
-    answer is nearer the truth than the one it replaces — which is the whole reason it is dangerous,
-    and why it is not the colour of a broken query. */}
+<Say who="leo" pose="surprised">
 
-```sql file=./scripts/sum-distinct-freight.sql {1}#warn
+**More than three times the real bill** — and nothing errored. **In Series 1, DISTINCT fixed Alfreds' order count; I'll try it on the sum.**
+
+</Say>
+
+<Beat title="SUM(DISTINCT) is no fix" />
+
+<Say who="leo" pose="proud">
+
+**With DISTINCT, the freight comes down to 566293.15** — no more copies.
+
+</Say>
+
+```sql {1}#warn
 SELECT SUM(DISTINCT o."Freight")
          AS "SUM(DISTINCT)"
 FROM "Orders" o
@@ -302,32 +461,54 @@ JOIN "Order Details" d
   ON d."OrderID" = o."OrderID";
 ```
 
-| SUM(DISTINCT) |
-| ------------- |
-| 566293.15     |
+<ResultCard spec={{"columns":["SUM(DISTINCT)"],"rows":[["566293.15"]]}} />
 
-It is smaller than the joined total, but it is not the freight bill either: it is 126759.73 short of 693052.88. `SUM(DISTINCT …)` adds each distinct **value** once. It does not know about orders. When two orders have the same freight, it counts that value once and loses the other order. In Northwind Company that happens all the time:
+{/* keep:distinct-is-wrong:1 */}
+<Point title="SQL point" side="left">
 
-```sql file=./scripts/orders-and-freight-values.sql
+`SUM(DISTINCT x)` adds each different value of `x` once. Two orders with the same freight count as one, so the total comes out short whenever values repeat.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Careful, Leo — it's smaller, yes, but still wrong: 126759.73 short of the real 693052.88.** DISTINCT removes repeated **values**, not repeated **orders**.
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**Then I'll count them:** ten thousand orders, and only 6960 different freight values. **So two orders with the same freight counted once** — DISTINCT dropped the rest, and that's the missing 126759.73.
+
+</Say>
+
+```sql
 SELECT count(*) AS "Orders",
        count(DISTINCT "Freight")
          AS "Freight values"
 FROM "Orders";
 ```
 
-| Orders | Freight values |
-| ------ | -------------- |
-| 10000  | 6960           |
+<ResultCard spec={{"columns":["Orders","Freight values"],"rows":[[10000,6960]],"highlight":{"row":0,"col":1,"tone":"fault"}}} />
 
-Ten thousand orders share 6960 different freight values. On a smaller slice the error is smaller and harder to spot: for May 2024 alone, `SUM(DISTINCT)` returns 11678.76 against a real 11819.17, because 181 orders have 178 different values. A number that is only slightly wrong is the one nobody checks.
+<Beat title="Aggregate first, then join" />
 
-## Aggregate first, then join
+{/* keep:aggregate-first:0 */}
+<Point title="SQL technique" side="left">
 
-The correct version adds up each measure where one row is one of its own, and joins the results afterwards: sales per customer from the order lines, freight per customer from `"Orders"` alone, each in its own brackets.
+Aggregate first, then join: sum each measure in its own subquery, at its own grain, group both by the same key, and join the results.
 
-{/* The same highlight as the video: the freight brackets, in green. */}
+</Point>
+{/* /keep */}
 
-```sql file=./scripts/sales-and-freight-aggregated-first.sql {13-18}#good
+<Say who="mnemosyne" pose="talking">
+
+**So DISTINCT can't fix a sum, Leo. Aggregate first, then join.** Sales per customer from the order lines, **freight per customer from the orders alone** — two tables in brackets, each at its own grain — and only then join them to the customers.
+
+</Say>
+
+```sql {13-18}#good stampdown
 SELECT c."CompanyName", s."Total sales", f."Freight"
 FROM "Customers" c
 JOIN (SELECT o."CustomerID",
@@ -351,33 +532,65 @@ ORDER BY f."Freight" DESC
 LIMIT 5;
 ```
 
-{/* The same highlight as the video: Baltic Supermarket in green. */}
+<ResultCard spec={{"columns":["CompanyName","Total sales","Freight"],"rows":[["Baltic Supermarket","9445.2","752.27"],["Golden Pantry","18342.33","744.17"],["Nordic Foods","11322.73","709.59"],["Alpine Provisions","15686.56","610.83"],["Quayside Wholefoods","3102.87","571.5"]],"highlight":{"row":0,"tone":"good"}}} />
 
-<div className="[&_tbody_tr:nth-child(1)]:bg-[rgb(var(--hl-good)/var(--hl-row))] [&_tbody_tr:nth-child(1)_td]:font-bold [&_tbody_tr:nth-child(1)_td]:text-[rgb(var(--hl-good-ink))]">
+<Say who="mnemosyne" pose="proud">
 
-| CompanyName         | Total sales | Freight |
-| ------------------- | ----------- | ------- |
-| Baltic Supermarket  | 9445.2      | 752.27  |
-| Golden Pantry       | 18342.33    | 744.17  |
-| Nordic Foods        | 11322.73    | 709.59  |
-| Alpine Provisions   | 15686.56    | 610.83  |
-| Quayside Wholefoods | 3102.87     | 571.5   |
+**Baltic Supermarket is first again, with 752.27** — and every sales total is exactly what the joined report said. **Quayside Wholefoods' 3102.87 was right all along** — next to a freight six times too big.
 
-</div>
+</Say>
 
-Baltic Supermarket is first again, and every sales total is the same as in the joined report — including Quayside Wholefoods' 3102.87, which was right all along next to a freight that was six times too big. Both columns are now right. The query is also hard to read, and May's range is written twice, which the next lesson deals with.
+<Say who="leo" pose="smiling-eyes-open">
 
-## One row is one what?
+**Both columns right at last.** And the May dates are written twice, in a query I can barely read.
 
-Before adding up a column after a join, ask the question from the end of Series 1: **one row of this result is one what?** After joining the order lines, one row is one order line. Freight belongs to one order, so it can only be summed where one row is one order. Sales belong to one line, so they can be summed over the lines. This is called the **grain** of a table or a result, and the rule is:
+</Say>
 
-**Sum each measure at its own grain, then join the results.**
+<Beat title="Grain: one row = one order line" />
 
-### A bridge table
+{/* keep:one-row-per-what:0 */}
+<Point title="SQL point" side="left">
 
-`"Order Details"` is a **bridge** table: it connects orders and products, which have a many-to-many relationship. Through a bridge, `count(*)` counts lines. Count something else only when you say so:
+The **grain** of a table or a result is what one row is: one order, one order line, one customer. A column can be summed only where one row is one of the things it belongs to.
 
-```sql file=./scripts/heritage-butter-lines-and-customers.sql
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**It's long, Leo, but every number in it is right — each SUM ran where its column lives.** So before any SUM after a join, check what one row stands for: one order, or one order line.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**After joining the lines, one row is one order line.** But freight belongs to one **order**. **So every column at a different grain needs its own query?**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Its own step, not its own report.** Sum freight where one row is one order, sum sales where one row is one line — **and join the two results.** That's the grain of each number.
+
+</Say>
+
+<Beat />
+
+{/* keep:bridge-table:0 */}
+<Point title="SQL point" side="left">
+
+A bridge table links two tables that are many to many: one order has many products, one product is on many orders. Joined through it, `count(*)` counts the bridge's rows; count what you mean with `count(DISTINCT …)`.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**"Order Details" also sits between orders and products.** So for Heritage Butter, count star gives me the lines, **and count of DISTINCT customer IDs gives me the customers?**
+
+</Say>
+
+```sql {1-2}
 SELECT count(*) AS "Lines",
        count(DISTINCT o."CustomerID")
          AS "Customers"
@@ -387,30 +600,61 @@ JOIN "Orders" o
 WHERE d."ProductID" = 28;
 ```
 
-| Lines | Customers |
-| ----- | --------- |
-| 779   | 78        |
+<ResultCard spec={{"columns":["Lines","Customers"],"rows":[[779,78]]}} />
 
-Heritage Butter (product 28) sold on 779 order lines, to 78 different customers.
+<Say who="mnemosyne" pose="pointing-right">
 
-## Case file: how much was never invoiced?
+**Yes: 779 lines, 78 customers.** "Order Details" is a bridge table — it joins orders to products, many to many — **so always say which one you are counting.**
 
-This series follows one case through Northwind Company. In 2024 its ordered sales grew while its invoiced sales fell; the orders marked shipped with no ship date turned out to be one courier's, and they started in March and stopped at the end of August. Leo left the dates lesson owing a number, and this is where he brings it: the question still open is **how much money**. Every shipped order should have an invoice in `"Invoices"`, so the report is: the 2024 orders marked shipped that have no invoice, and what they are worth. The year belongs in the query. The case is 2024's, and without that line the report also answers for four other years, which nobody asked about.
+</Say>
 
-It is this lesson's shape again. An order's value comes from its **lines**; the invoice is at most one row per **order**. So each order's value goes first, in brackets, one row per order; then the orders `LEFT JOIN` the invoices, and `IS NULL` keeps the ones with no match, as in the JOINs lesson:
+<Beat title="Case file: how much was never invoiced?" />
 
-{/* The same highlight as the video: the brackets, in green. */}
+<Say who="leo" pose="thinking">
 
-```sql file=./scripts/shipped-orders-without-invoice.sql {4-8}#good
-SELECT count(*) AS "Orders",
-       ROUND(SUM(v."Order value"), 2) AS "Value"
+**Mnemosyne, before we finish, may I come back to my case?**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Of course.** First, remind us what we know so far.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**My manager's note said: in 2024, orders went up, but invoicing went down.** In our lesson on CASE expressions, earlier in this series, we found **178 Speedy Express orders marked Shipped, but with no ship date** — and an order is only invoiced once its ship date is recorded. The dates lesson showed **almost all of them fall between March and the end of August 2024.** **I said I'd work out how much money they are.** The prices are on the order lines, so I'll join the lines in, then the invoices.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Join the lines in, then — the money is on them.** But after that join, one row is one line, not one order. **Show me the query.**
+
+</Say>
+
+{/* keep:case-file-query:0 */}
+<Point title="SQL technique" side="right">
+
+Rows with no match: `LEFT JOIN` the other table and keep the rows `WHERE` its key `IS NULL`. Joined to the order lines, one row is one line: count the orders with `count(DISTINCT …)`, and sum the prices as they are, since each one is stored on its own line.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="thinking">
+
+**Here it is: orders, their lines, then LEFT JOIN the invoices** — and keep the 2024 orders marked shipped **where no invoice matched.** Each order now comes once per line, **so I count DISTINCT order IDs**, not rows.
+
+</Say>
+
+```sql {1}#good
+SELECT count(DISTINCT o."OrderID") AS "Orders",
+       ROUND(SUM(d."UnitPrice" * d."Quantity"
+                 * (1 - d."Discount")), 2) AS "Value"
 FROM "Orders" o
-JOIN (SELECT "OrderID",
-             SUM("UnitPrice" * "Quantity"
-               * (1 - "Discount")) AS "Order value"
-      FROM "Order Details"
-      GROUP BY "OrderID") AS v
-  ON v."OrderID" = o."OrderID"
+JOIN "Order Details" d
+  ON d."OrderID" = o."OrderID"
 LEFT JOIN "Invoices" i
   ON i."OrderID" = o."OrderID"
 WHERE o."Status" = 'Shipped'
@@ -419,50 +663,116 @@ WHERE o."Status" = 'Shipped'
   AND i."InvoiceID" IS NULL;
 ```
 
-{/* The same highlight as the video: the row, in grey — the finding, no verdict. */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
 
-<div className="[&_tbody_tr:nth-child(1)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(1)_td]:font-bold">
+**Right — no brackets needed this time.** The prices are on the order lines themselves, so the sum adds each line exactly once. **Only the count needed DISTINCT.** Run it.
 
-| Orders | Value     |
-| ------ | --------- |
-| 178    | 257319.65 |
+</Say>
 
-</div>
+<ResultCard spec={{"columns":["Orders","Value"],"rows":[[178,"257319.65"]],"highlight":{"row":0,"tone":"grey"}}} />
 
-Before the `WHERE`, one row is one order, so `count(*)` counts orders. With `"Order Details"` joined in directly instead of in brackets, the value would come out the same but `count(*)` would say 429: lines, not orders.
+<Say who="leo" pose="thinking">
 
-In Northwind Company, **178 orders placed in 2024 are marked shipped and have no invoice, worth 257319.65.** That is how much money the question is about — and 178 is the number the dates lesson ended on. These are the same orders, priced.
+**178 orders, marked shipped, with no invoice.** Worth 257319.65. **And 178 is the number our last lesson, on dates and times, ended on** — these are the same orders, priced.
 
-It is also worth saying what the number is **not**. It does not say whether those orders were delivered. Four lessons in, that limit is the sort of thing a careful analyst states about their own result before anybody thinks to ask for it — and from here on in this series, Leo is the one who states it. The data has not answered that, and no query in this lesson can.
+</Say>
 
-## Four rules for joins
+{/* keep:case-file-result:1 */}
+<Point title="SQL habit" side="left">
 
-1. **Count the rows before and after every join.**
-2. **An `INNER JOIN` after a `LEFT JOIN` drops what the `LEFT JOIN` kept.**
-3. **Narrow or aggregate before the join**, in brackets, not after it.
-4. **Sum a column only at its own grain.** `SUM(DISTINCT …)` removes repeated values, not repeated orders.
+Before you carry a count anywhere, say what one row is. After a join, `count(*)` counts rows at the finest grain in the join.
 
-## Practice
+</Point>
+{/* /keep */}
 
-There are ten koans for this lesson. They ask different questions from this page and its case file: one employee's orders, every category on one day, freight per customer country, orders per year, every employee in 2024, and a few orders you write into the query yourself, so copying a query from this page will not answer them. Some are predictions (what does one more join do to this number?) and some are diagnoses of a query somebody wrote. The koans ship with their own copy of Northwind Company, so they need no setup.
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Good, Leo — you counted DISTINCT orders.** Each row here is one line, so **count star would have said 429** — lines, not orders.
+
+</Say>
+
+{/* keep:case-file-result:2 */}
+<Point title="SQL argument" side="right">
+
+A query can say how many and how much. It cannot say whether the orders arrived: that is a question the data has not answered yet.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="thinking">
+
+**So that's 257319.65 never invoiced, in Northwind Company.** They're marked Shipped, but nothing in this data shows the goods reached the customers.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**And that decides what happens to the money.** If the goods arrived, the customers owe it: send them the invoices. If they didn't, we claim it from Speedy Express. **Which orders are which, we work out in a later lesson of this series.**
+
+</Say>
+
+<Beat title="What to take away, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Four rules.** Count the rows before and after every join. An inner join after a left join undoes it. **Narrow or aggregate before you join. And sum each column at its own grain** — DISTINCT fixes a count, never a sum.
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**Seven rows that should have been ten, Mnemosyne, and a customer who wasn't number one.** Both from joins I'd have trusted.
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
 
 ```powershell
 cd c:/DataPallas/db/datazeus
 .\zeus.bat koans learnsql series2 _15
 ```
 
-On macOS or Linux, run `./zeus.sh koans learnsql series2 _15` from the same folder.
+- [x] count the rows after the join: Jonas's orders become lines
+- [x] diagnose: an INNER JOIN after a LEFT JOIN drops categories
+- [ ] predict: LEFT all the way looks repaired
+- [ ] …and seven more, ending with two you write yourself
 
-The file to edit is:
+`…/learnsql/series2/_15/MultiTableJoinsDuplicateRowsKoans.groovy`
 
-```
-c:\DataPallas\db\datazeus\tests\src\koans\groovy\datazeus\learnsql\series2\_15\MultiTableJoinsDuplicateRowsKoans.groovy
-```
+<Beat />
 
-Each koan has a `___` where the answer belongs. Predict the answer, replace the blank, save, run the command again, and watch that koan go green.
+<Say who="mnemosyne" pose="excited">
 
-The koans follow this page: counting rows after a join, an inner join after a left join, the left-join "repair", freight multiplied by one more join, counting orders instead of lines, `SUM(DISTINCT)` on two orders with the same freight, aggregating before the join, and counting through a bridge. The last two give only the question: orders, freight and sales per year, and every employee's orders and units in 2024.
+**That was multi-table joins, Leo.** Count the rows at every join, narrow before you join, and sum each column where it lives. **Next lesson: CTEs.** `WITH` gives each step of a query **a name, so it reads top to bottom** — so the May dates are written once, not twice as in today's freight report.
 
-## What is next
+</Say>
 
-Both cures on this page work, and both are hard to read: a query in brackets inside a join, and in the freight report May's range written twice. The next lesson is **CTEs**: `WITH`, which gives each step of a query a name, so the same report reads from top to bottom, one step at a time.
+<Say who="leo" pose="excited">
+
+**So the freight report becomes named steps:** first the orders placed in May, then sales and freight per customer, then the report itself. **Right now all of it sits inside brackets, in one long query.**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. <span className="text-brand"><strong>Multi-Table JOINs & Grain — rows dropped or multiplied</strong> (this lesson)</span>
+5. CTEs (WITH) — a long query, in named steps
+6. VIEWs, CREATE TABLE AS & Temp Tables — query or answer
+7. EXISTS & Correlated Subqueries — and the NOT IN trap
+8. Self-JOINs & Hierarchies — rows in the same table
+9. Window Functions I: OVER, PARTITION BY & ROW_NUMBER
+10. String Functions, LIKE & Regex — clean up messy data
+11. Window Functions II: LAG/LEAD, Running Totals & Frames
+12. UNION, INTERSECT, EXCEPT — stack and reconcile lists
+13. GROUPING SETS, ROLLUP & CUBE — subtotals in one pass
+14. INSERT, UPDATE, DELETE & Transactions — safely
+15. UPSERT & MERGE — insert or update, safely re-run
+16. Median and Percentiles — WITHIN GROUP, not AVG
+17. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}

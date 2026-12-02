@@ -1,6 +1,7 @@
 package datazeus.learnsql.series2._15
 
 import datazeus.support.NorthwindCoGateSpec
+import org.codehaus.groovy.control.CompilerConfiguration
 import spock.lang.Unroll
 
 /**
@@ -21,13 +22,16 @@ import spock.lang.Unroll
  *    shipped-orders-without-invoice                                            §4b the case file
  *
  * §5 asserts the data facts the lesson leans on and every number the KOANS' comments state, and
- * §6 runs the koans file itself, as written, on both engines (ported from Series 1 · 50 §8).
+ * §6 runs the koans file itself, as written, on both engines (ported from Series 1 · 50 §8), and
+ * compiles it the way `zeus koans` does.
  *
  * ── THE CASE FILE (plan-academy-course-stories-artefacts.md §3.2.1, row 15; figures LOCKED in
  *    plan-academy-figures-northwind-co-s.md, column C) ─────────────────────────────────────────
- * Each order's value aggregated first, then LEFT JOIN "Invoices", 2024 orders marked shipped with
- * no invoice: 178 orders, 257319.65. The value is ROUNDed once, on the SUM (per order: 257319.74).
- * Joined to the lines directly, count(*) reads 429 — lines, not orders.
+ * The orders joined to their lines directly, then LEFT JOIN "Invoices", 2024 orders marked shipped
+ * with no invoice: count(DISTINCT o."OrderID") = 178 orders, 257319.65 (owner 2026-12-02: "go, use
+ * the direct join"; it was each order's value aggregated first). The prices live on the lines, so
+ * the SUM adds each line once and needs no brackets; only the count needs DISTINCT — count(*) reads
+ * 429, lines, not orders. The value is ROUNDed once, on the SUM (per order: 257319.74).
  *
  * THE YEAR IS PART OF THE QUESTION. Without it the report answers for all five years — 188 orders,
  * 275698.44 — and sweeps in 10 orders from 2020-2023 that belong to no case. Scoped to 2024 it
@@ -305,7 +309,7 @@ class MultiTableJoinsDuplicateRowsSpec extends NorthwindCoGateSpec {
         sqlFor(engine).firstRow('SELECT count(*) AS n, count(DISTINCT "OrderID") AS d FROM "Invoices"')
                 .with { [it.n as int, it.d as int] } == [9532, 9532]
 
-        and: "'join the lines in directly and count(*) says 429' — lines, not orders; the value is the same"
+        and: "'count star would have said 429' — lines, not orders; DISTINCT counts the 178, and the value is the same"
         def direct = sqlFor(engine).firstRow('''SELECT count(*) AS n, count(DISTINCT o."OrderID") AS o,
                                                        ROUND(SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 2) AS v
                                                 FROM "Orders" o
@@ -452,7 +456,7 @@ class MultiTableJoinsDuplicateRowsSpec extends NorthwindCoGateSpec {
                                JOIN "Order Details" d ON d."OrderID" = o."OrderID"
                                GROUP BY c."Country" ORDER BY f DESC LIMIT 2 OFFSET 13''')*.c == ["Italy", "Poland"]
 
-        and: "koan 4 and 7: 21 countries, no two with the same freight either way, so LIMIT 5 cuts in the same place on both engines"
+        and: "koan 4: 21 countries, no two with the same freight either way, so LIMIT 5 cuts in the same place on both engines"
         sqlFor(engine).firstRow('''SELECT count(*) AS n, count(DISTINCT f) AS d FROM (SELECT c."Country", SUM(o."Freight") AS f
                                    FROM "Customers" c JOIN "Orders" o ON o."CustomerID" = c."CustomerID" GROUP BY c."Country") t''')
                 .with { [it.n as int, it.d as int] } == [21, 21]
@@ -472,10 +476,22 @@ class MultiTableJoinsDuplicateRowsSpec extends NorthwindCoGateSpec {
                                        FROM (VALUES (101, 32.00), (101, 32.00), (102, 32.00), (102, 32.00),
                                                     (103, 18.40), (103, 18.40)) AS t("OrderID", "Freight")''').s) == dec("50.40")
 
-        and: "koan 9: 2024's freight summed after joining the lines is 522639.25"
+        and: "koan 7: in one query each rep's 2024 orders and territories multiply — Ravi Keller (4): 362 orders, 5 territories, both 1810"
+        sqlFor(engine).firstRow('''SELECT count(o."OrderID") AS n, count(t."TerritoryID") AS t FROM "Employees" e
+                                   JOIN "Orders" o ON o."EmployeeID" = e."EmployeeID"
+                                    AND o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+                                   JOIN "EmployeeTerritories" t ON t."EmployeeID" = e."EmployeeID"
+                                   WHERE e."EmployeeID" = 4''').with { [it.n as int, it.t as int] } == [1810, 1810]
+        sqlFor(engine).firstRow('''SELECT count(*) AS n FROM "Orders" WHERE "EmployeeID" = 4
+                                   AND "OrderDate" >= DATE '2024-01-01' AND "OrderDate" < DATE '2025-01-01' ''').n == 362
+        sqlFor(engine).firstRow('SELECT "FirstName" || \' \' || "LastName" AS n FROM "Employees" WHERE "EmployeeID" = 4').n == "Ravi Keller"
+        sqlFor(engine).firstRow('SELECT count(*) AS n, count(DISTINCT "EmployeeID") AS r FROM "EmployeeTerritories"')
+                .with { [it.n as int, it.r as int] } == [45, 9]
+
+        and: "koan 9: 2020's freight summed after joining the lines is 386324.04 (2020 is the row the hint shows)"
         dec(sqlFor(engine).firstRow('''SELECT SUM(o."Freight") AS f FROM "Orders" o
                                        JOIN "Order Details" d ON d."OrderID" = o."OrderID"
-                                       WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01' ''').f) == dec("522639.25")
+                                       WHERE o."OrderDate" >= DATE '2020-01-01' AND o."OrderDate" < DATE '2021-01-01' ''').f) == dec("386324.04")
 
         and: "koan 10: counting orders after joining the lines gives Hugo Dubois (12) 990 in 2024"
         sqlFor(engine).firstRow('''SELECT count(*) AS n FROM "Orders" o
@@ -503,6 +519,28 @@ class MultiTableJoinsDuplicateRowsSpec extends NorthwindCoGateSpec {
         [engine, title] << [ENGINES, ANSWERS.keySet() as List].combinations()
     }
 
+    def "the koans file compiles, the way zeus koans compiles it"() {
+        // The test above runs each koan's SQL out of the file's TEXT, so a koans file that does not compile
+        // still passed it: on 2026-12-02 koan 3's shouldReturn( lost its closing bracket, the spec stayed
+        // green, and only zeus koans caught it (owner: "add a compile check for the koans file to the spec").
+        // The default build does not compile src/koans/groovy (only -Pkoans does), so this compiles the file
+        // here, with that folder as the source path for NorthwindCoKoanBase and KoanBase.
+        given:
+        def config = new CompilerConfiguration()
+        config.classpathList = ["src/koans/groovy"]
+        def loader = new GroovyClassLoader(getClass().classLoader, config)
+
+        when:
+        def koans = loader.parseClass(koansSource(), "MultiTableJoinsDuplicateRowsKoans.groovy")
+
+        then:
+        koans.name == "datazeus.learnsql.series2._15.MultiTableJoinsDuplicateRowsKoans"
+        koans.superclass.name == "datazeus._internal.NorthwindCoKoanBase"
+
+        cleanup:
+        loader?.close()
+    }
+
     def "the koans file matches the video's koans slide: ten koans, its three names, two whole queries last"() {
         given:
         def titles = (koansSource() =~ /(?m)^    def "(.+?)"\(\)/).collect { it[1] }
@@ -519,13 +557,13 @@ class MultiTableJoinsDuplicateRowsSpec extends NorthwindCoGateSpec {
     }
 
     def "the video's editor mock quotes koan 1 verbatim, on the line its caret names"() {
-        // ED_CODE, ED_CARET ("Ln : 91   Col : 39") and animFill hard-code koan 1's blank line.
+        // ED_CODE, ED_CARET ("Ln : 93   Col : 39") and animFill hard-code koan 1's blank line.
         given:
         def lines = koansSource().split("\n")
 
         expect:
         koanBody("count the rows after the join: Jonas's orders become lines").contains('JOIN "Order Details" d ON ___')
-        lines[90].indexOf("___") == 38
+        lines[92].indexOf("___") == 38
     }
 
     // --- helpers ---------------------------------------------------------------------------------
@@ -558,7 +596,7 @@ class MultiTableJoinsDuplicateRowsSpec extends NorthwindCoGateSpec {
             "predict: what one more join does to freight per country"               : ['JOIN "Order Details" d ON d."OrderID" = o."OrderID"'],
             "count what you mean: orders, not lines, per year"                      : ['count(DISTINCT o."OrderID")'],
             "SUM(DISTINCT) is wrong: two orders with the same freight"              : ["DISTINCT"],
-            "aggregate first: freight and lines per country"                        : ['d."OrderID" = o."OrderID"'],
+            "aggregate first: each rep's 2024 orders and territories"              : ['GROUP BY "EmployeeID"'],
             "through the bridge: lines and customers for Smoked Fudge"              : ['o."CustomerID"'],
             "write the whole query: orders, freight and sales per year"             : ['''
                 SELECT f."Year", f."Orders", f."Freight", s."Sales"

@@ -884,13 +884,15 @@ series:
       #      WHY ONE CATEGORY IN ONE MONTH: every product sells over five years, and any whole month of
       #      2024 sells 60 to 69 of the 80 products — a result nobody reads on a card.
       #   2. A JOIN THAT MULTIPLIES THE MONEY. An order-level column summed after joining to order
-      #      lines, per customer for May 2024: Nordic Foods' 480.29 becomes 2149.26 (four big orders,
-      #      15 lines), and "number one by freight" moves from Alpine Provisions (610.83, thirteen small
-      #      orders) to Nordic Foods, fifth over "Orders" alone. Nothing errors. (Over all five years the
-      #      fan-out leaves number one where it is, so the report is a month.) Across the company,
-      #      sum("Freight") is 527429.46 over "Orders" and 1712919.25 over the joined rows.
-      #      THE TEMPTING FIX IS VISIBLY WRONG ON THIS DATA. SUM(DISTINCT "Freight") returns 391726.53,
-      #      135702.93 short, because 10000 orders share only 6689 freight values. It sums distinct
+      #      lines, per customer for May 2024: Quayside Wholefoods' 571.50 becomes 3409.70 (two orders:
+      #      3.86 on 1 line, 567.64 on 6), and "number one by freight" moves from Baltic Supermarket
+      #      (752.27, five orders) to Quayside Wholefoods, fifth over "Orders" alone; Baltic Supermarket
+      #      falls off the joined top five (sixth, 1806.74). Nothing errors. (Measured 2026-12-01: over all
+      #      five years the fan-out swaps number one as well, Yarrow Pantry 38190.87 over "Orders" against
+      #      Quayside Traders 120501.87 joined; the episode keeps May.) Across the company,
+      #      sum("Freight") is 693052.88 over "Orders" and 2161332.75 over the joined rows.
+      #      THE TEMPTING FIX IS VISIBLY WRONG ON THIS DATA. SUM(DISTINCT "Freight") returns 566293.15,
+      #      126759.73 short, because 10000 orders share only 6960 freight values. It sums distinct
       #      VALUES, not distinct ORDERS: two orders at the same freight are counted once. Series 1 · 50
       #      has just taught DISTINCT as the one-word repair, so the episode shows it failing on the
       #      real table (on May alone it is only 140.41 short — the error nobody notices), and a koan
@@ -899,7 +901,7 @@ series:
       # ONE CURE FOR BOTH: narrow or aggregate BEFORE the join — a subquery in FROM, from 00.
       # "Products" LEFT JOIN (May's lines, summed per product) returns all 10 Dairy products, 7 of them
       # with a May quantity, totalling 1891, and 3 NULL. Freight summed per customer over "Orders" alone,
-      # then joined, puts Alpine Provisions back on top, and every sales total is unchanged. The cure
+      # then joined, puts Baltic Supermarket back on top, and every sales total is unchanged. The cure
       # writes May's range twice — 20 (CTEs) writes it once.
       #
       # FRAME IT AS GRAIN — "one row per WHAT?" — never as a join gotcha. Grain is the idea behind
@@ -913,11 +915,13 @@ series:
       # has lines (1 to 6), so in the lesson rows go missing only by narrowing the match, exactly as in
       # Series 1 · 40. There ARE a few rows with no match at all — one customer who never ordered
       # (Yarrow Supermarket) and the 20 employees who take no orders (the chief executive, the two
-      # sales managers and everyone outside sales) — which the article says in one paragraph and koan 10 uses. "Invoices" is
+      # sales managers and everyone outside sales) — which koan 10 uses. "Invoices" is
       # at most one row per order. "Order Details" is the many-to-many bridge between orders and
       # products and is worth one beat (Heritage Butter: 779 lines, 78 different customers).
-      # "EmployeeTerritories", "Territories" and "Region" are populated in Northwind Company; nothing in
-      # this episode builds on them.
+      # "EmployeeTerritories" is populated in Northwind Company, and koan 7 uses it (2026-12-01): a second
+      # child table of "Employees" beside "Orders". Every sales rep has 5 territories, so joining both
+      # multiplies each rep's 2024 orders by 5 and the territories by the orders (Ravi Keller: 362 orders and
+      # 5 territories both read 1810). "Territories" and "Region" are not used.
       # A five-table chain (sales per category per country) adds nothing a Series 1 · 50 viewer
       # needs taught — use it as an exercise, not as the lesson.
       # BUILDS ON: 00 (the cure), 10 (the June boundary), Series 1 · 40 and 1 · 50.
@@ -927,9 +931,10 @@ series:
       #   end of 10. She moves to CHECKING: one question about order of operations, one real correction on the
       #   grain of count(*). He says "how much, and not whether they arrived" BEFORE she can; she confirms. From
       #   here on the limits are his to state.
-      # STORY (map 2026-09-17) — SEGMENT, written 2026-09-17: each order's value aggregated first, then a LEFT JOIN
-      #   to "Invoices" — 188 orders marked shipped with no invoice, worth 275698.44 (with the lines joined directly,
-      #   count(*) would read 460). One query, one finding, no claim about delivery. The lesson's fan-out trap keeps
+      # STORY (map 2026-09-17) — SEGMENT, written 2026-09-17: the lines joined directly, DISTINCT orders counted (video
+      #   2026-12-02; it was each order's value aggregated first), then a LEFT JOIN
+      #   to "Invoices" — 178 orders placed in 2024 marked shipped with no invoice, worth 257319.65 (with the lines
+      #   joined directly, count(*) would read 429). One query, one finding, no claim about delivery. The lesson's fan-out trap keeps
       #   its own example.
       - n: "15"
         slug: multi-table-joins-duplicate-rows
@@ -1158,6 +1163,9 @@ series:
       # ONE LINE EACH (added 2026-09-19): LATERAL — top N per group as a JOIN LATERAL (… ORDER BY … LIMIT 3), the
       #   other way to write it, on PostgreSQL and DuckDB; QUALIFY — filters on a window function without the CTE,
       #   but PostgreSQL does not have it, so it is a line and never a koan (the koans run on DuckDB, which does).
+      #   DISTINCT ON (added 2026-12-01) — SELECT DISTINCT ON ("OrderID") … ORDER BY "OrderID", "ChangedAt" DESC
+      #   keeps the first row per key in one statement, on PostgreSQL and DuckDB: the accepted answer to the
+      #   most-viewed form of this question ("select first row in each GROUP BY group"), so it gets its line.
       # THE QUERIES (every figure measured on northwind_co_s, 2026-09-22 -- none of them remembered).
       # 1. THE LATEST ROW PER KEY, and the table for it is "OrderStatusHistory", not "Orders": 19,897 rows
       #    over all 10,000 orders -- 105 orders with a single row (Open, nothing since), 9,894 with two, and
@@ -1218,6 +1226,8 @@ series:
       # "functions for data nobody cleaned", and both are reference material a working
       # person looks up rather than memorises. Ships with a cheat sheet and covers the
       # number side too — ROUND, CAST and the formatting a report actually needs.
+      # The cheat sheet has one row for a quote inside a string: it is doubled ('O''Brien'). Neither dataset
+      # has a name with an apostrophe, so it is a row there and not a beat (added 2026-12-01).
       #
       # MOVED FROM 25 TO 30 ON 2026-09-14, AND TO 40 ON 2026-09-15: the breather between the two
       # window-function episodes (35 and 45), one tool at a time. Its call sheet formats 35's call list. It collects two Series 1 promises: LIKE's
@@ -1230,11 +1240,15 @@ series:
       #    question, three times the answer, and nothing in the first result says anything is missing. That is
       #    the episode's whole argument and it fits on one card. SELECT DISTINCT "City" is 58 rows; the same
       #    DISTINCT over trim(lower(...)) is 45. 12 cities are split in two, Tampere in three.
+      #    ONE LINE (2026-12-01): TRIM only cuts the ends; "ContactName"'s 4 double-spaced values need
+      #    replace("ContactName", '  ', ' '), which is the other cleaning question people ask.
       # 2. LIKE, AND THE THREE THINGS SERIES 1 - 10 PROMISED: `_` for exactly one character, ESCAPE for a
       #    literal % or _, and case-insensitive matching (lower() both sides, or ILIKE -- which DuckDB and
       #    PostgreSQL both have and the standard does not; say that once). The phone column is the board:
       #    120 rows, 52 starting '+', 23 starting '(', 17 starting '00', 28 plain digits and spaces.
       #    LIKE '+31%' finds the Dutch ones written one way and misses the ones written the other three.
+      #    ONE LINE (2026-12-01): several patterns at once are LIKE … OR LIKE …, one per form, or a single
+      #    regular expression once 3 has shown regex.
       # 3. REGEX, ONCE, FOR THE THING LIKE CANNOT DO: regexp_replace("Phone", '[^0-9]', '', 'g') strips
       #    every phone to digits -- and the 120 digit-strings are still 120 DISTINCT values, so the numbers
       #    were never ambiguous, only the punctuation was. Normalise, then compare. No regex puzzles: this
@@ -1348,6 +1362,7 @@ series:
       #    number of columns, in the same order, with compatible types -- and the column NAMES come from the
       #    first branch, so a mis-labelled report is a set operation written back to front. ORDER BY belongs
       #    to the whole statement, once, at the very end. Three sentences, then the business question.
+      #    Half a sentence with them (2026-12-01): UNION stacks rows, a JOIN puts columns side by side.
       # 2. INTERSECT -- DELIVERED, SO INVOICE THEM: our 177 against the courier's list gives 164 orders,
       #    242,383.04.
       # 3. EXCEPT -- NEVER CONFIRMED, SO CLAIM THEM: 13 orders, 14,511.63. And the check said out loud,
@@ -1525,6 +1540,11 @@ series:
       #    reader who has rolled back a real change once stops being frightened of the keyword.
       # 7. DELETE gets the smallest beat and an honest reason: NOTHING IN THIS CASE IS DELETED. Practise it
       #    on the copy 22 made with CREATE TABLE AS, and point at 56 for the re-runnable version.
+      #    THE EXAMPLE (2026-12-01; "delete duplicate rows" is one of the most-asked SQL questions): on a
+      #    CREATE TABLE AS copy of "CourierConfirmations", DELETE the re-sent
+      #    duplicates and keep one row per order -- WHERE "ConfirmationID" IN (… ROW_NUMBER() OVER (PARTITION BY
+      #    "OrderID" ORDER BY "ReceivedDate", "ConfirmationID") … rn > 1), 35's tool. 189 rows -> 172, one per
+      #    order; measured on a copy, DuckDB, 2026-12-01. TRUNCATE in one line: every row, no WHERE.
       # WORKPLACE: change data safely — the WHERE as a SELECT first, a transaction, check, roll back;
       #   update rows from a list somebody sends.
       # STORY (map 2026-09-17) — MAIN EXAMPLE, the fix safely: record the confirmed ship dates and create the missing

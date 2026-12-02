@@ -21,7 +21,7 @@ import spock.lang.Stepwise
  * SOME OF THESE ARE DIAGNOSES: the comment shows a query somebody wrote and what it
  * returned. Say why it is wrong before you write the fix.
  *
- * ── ONE ROW IS ONE WHAT? ────────────────────────────────────────────────────
+ * ── WHAT ONE ROW STANDS FOR ─────────────────────────────────────────────────
  *
  *   "Orders"          one row = one order          "Freight" lives here
  *   "Order Details"   one row = one order line     "Quantity", "UnitPrice" live here
@@ -30,8 +30,8 @@ import spock.lang.Stepwise
  *      into as many rows as it has lines.
  *   2. AN INNER JOIN AFTER A LEFT JOIN DROPS WHAT THE LEFT JOIN KEPT.
  *   3. NARROW OR AGGREGATE BEFORE THE JOIN, in a table in brackets, not after it.
- *   4. SUM A COLUMN ONLY WHERE ONE ROW IS ONE OF ITS OWN. After joining the lines,
- *      an order's freight is copied onto every line. SUM(DISTINCT …) removes repeated
+ *   4. SUM A COLUMN ONLY AT ITS OWN GRAIN. DISTINCT IS FOR COUNTS. After joining the
+ *      lines, an order's freight is copied onto every line. SUM(DISTINCT …) removes repeated
  *      VALUES, not repeated orders — it is wrong the moment two orders share a freight.
  *
  * ── THESE ARE NOT THE LESSON'S QUERIES ──────────────────────────────────────
@@ -39,8 +39,8 @@ import spock.lang.Stepwise
  * The same ideas, in the same order, on DIFFERENT QUESTIONS. The lesson reports the Dairy
  * products in May 2024 and freight per customer, and its case file the shipped orders with
  * no invoice. Here: an employee's orders, every category on one day, freight per customer
- * country, orders per year, a few orders you write into the query yourself, and every
- * employee in 2024.
+ * country, orders, freight and sales per year, a few orders you write in yourself, each sales
+ * rep's orders and territories, one product's customers, and every employee in 2024.
  *
  * TEN KOANS, EASIEST FIRST:
  *   1    count the rows after the join: Jonas's orders become lines
@@ -49,7 +49,7 @@ import spock.lang.Stepwise
  *   4    predict: what one more join does to freight per country
  *   5    count what you mean: orders, not lines, per year
  *   6    SUM(DISTINCT) is wrong: two orders with the same freight
- *   7    aggregate first: freight and lines per country
+ *   7    aggregate first: each rep's 2024 orders and territories
  *   8    through the bridge: lines and customers for Smoked Fudge
  *   9    write the whole query: orders, freight and sales per year
  *  10    write the whole query: every employee's orders and units in 2024
@@ -75,6 +75,8 @@ import spock.lang.Stepwise
  *   "Customers" — 120 rows. "CustomerID" VARCHAR, "Country" VARCHAR (21 countries).
  *   "Employees" — 29 rows. "EmployeeID" INTEGER, "FirstName" VARCHAR, "LastName" VARCHAR.
  *     Only the nine sales reps (4 to 12) take orders; 1 to 3 and 13 to 29 take none.
+ *   "EmployeeTerritories" — 45 rows, ONE PER REP AND TERRITORY. "EmployeeID" INTEGER,
+ *     "TerritoryID" VARCHAR. Only the nine sales reps have territories.
  */
 @Stepwise // walk the koans in order — once one fails, the rest wait (the path to enlightenment)
 class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
@@ -98,9 +100,9 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
     //        FROM "Categories" c
     //        LEFT JOIN "Products" p ...  LEFT JOIN "Order Details" d ...
     //        JOIN "Orders" o ON o."OrderID" = d."OrderID" AND <30 December 2024>
-    //    and got 6 rows out of 8 categories: the plain JOIN threw away the categories with no
-    //    order that day. Narrow FIRST instead: the brackets add up that day's lines per category,
-    //    and every category is LEFT JOINed to that. Fill in the WHERE that keeps 30 December 2024,
+    //    and got 6 rows out of 8 categories. Which join threw two of them away, and why?
+    //    Narrow FIRST instead: the brackets add up that day's lines per category, and every
+    //    category is LEFT JOINed to that. Fill in the WHERE that keeps 30 December 2024,
     //    half-open ("OrderDate" is a TIMESTAMP).
     //    (Eight rows. Two categories sold nothing that day, so they come back empty.)
     def "diagnose: an INNER JOIN after a LEFT JOIN drops categories"() {
@@ -121,14 +123,14 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
     }
 
     // 3) PREDICT: LEFT ALL THE WAY LOOKS REPAIRED. The other "fix" for koan 2 is to make the
-    //    last join LEFT too. Fill in the join keyword, and predict the total before you run it.
-    //    30 December 2024's real total is 459 units.
+    //    last join LEFT too. Fill in the join keyword, and predict before you run it: how many
+    //    categories come back, and how many units? 30 December 2024's real total is 459 units.
     //    (The date test sits in the ON of a LEFT JOIN: it decides whether an ORDER is
-    //     attached, and the order lines are kept either way.)
+    //     attached, and every order line is kept, whatever its date.)
     def "predict: LEFT all the way looks repaired"() {
         expect:
-        shouldReturn 955168, '''
-            SELECT sum(d."Quantity")
+        shouldReturn([[8, 955168]], '''
+            SELECT count(DISTINCT c."CategoryID") AS "Categories", sum(d."Quantity") AS "Units"
             FROM "Categories" c
             LEFT JOIN "Products" p ON p."CategoryID" = c."CategoryID"
             LEFT JOIN "Order Details" d ON d."ProductID" = p."ProductID"
@@ -136,16 +138,17 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
               ON o."OrderID" = d."OrderID"
              AND o."OrderDate" >= DATE '2024-12-30'
              AND o."OrderDate" <  DATE '2024-12-31'
-        '''
+        ''')
     }
 
     // 4) PREDICT: WHAT ONE MORE JOIN DOES TO FREIGHT. Over "Orders" alone, the five countries
-    //    whose customers paid the most freight are Germany 88364.10, Spain 86520.02, USA
+    //    whose customers paid the most freight are Germany 88364.1, Spain 86520.02, USA
     //    82617.86, Finland 76494.89 and Brazil 65671.38 — Germany ahead of Spain by 1844.08.
     //    Add the order lines to this query — fill in the join — and predict before you run it:
     //    every number grows, but by the same multiple? Is Germany still ahead by about 1844?
-    //    (An order has between 1 and 6 lines, and "Freight" is stored once per order. These five
-    //     keep their order — but further down the list, Poland and Italy swap places.)
+    //    (An order has between 1 and 6 lines, and "Freight" is stored once per order. These
+    //     five keep their order. Take the LIMIT off afterwards, in CloudBeaver: further down,
+    //     Poland and Italy swap places.)
     def "predict: what one more join does to freight per country"() {
         expect:
         shouldReturn([["Germany", 285422.62], ["Spain", 263284.89], ["USA", 251471.90],
@@ -180,8 +183,10 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
     //    32.00, 103 costs 18.40 — after a join that gave each of them two lines.
     //    SUM(DISTINCT "Freight") returns 50.40: it keeps one 32.00 and throws the other ORDER's
     //    freight away. Make ONE ROW PER ORDER first, then sum: fill in the keyword that removes
-    //    the repeated lines.
-    //    (Predict: 32 + 32 + 18.40.)
+    //    the repeated lines. Unlike SUM(DISTINCT …), it works on whole rows — the order id AND
+    //    its freight — so it removes one order's repeated lines, not repeated freight values.
+    //    (Predict: 32 + 32 + 18.40. On real tables you sum freight over "Orders" alone, where
+    //     one row is one order, as koan 9 does.)
     def "SUM(DISTINCT) is wrong: two orders with the same freight"() {
         expect:
         shouldReturn 82.40, '''
@@ -193,30 +198,34 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
         '''
     }
 
-    // 7) AGGREGATE FIRST. Freight and order lines per country, both right, on one row: the
-    //    freight is summed over customers and "Orders" alone, the lines are counted over the join,
-    //    each in its own brackets, and only then are the two joined on the country. Fill in the
-    //    condition that joins the lines inside the second brackets.
-    //    (Koan 4's freight was wrong. Look at the lines column: Spain carries MORE lines than
-    //     Germany — 3157 against 3039 — and still grew less, 3.04 times against 3.23. The fan-out
-    //     follows WHICH orders carry the lines, not how many a country has.)
-    def "aggregate first: freight and lines per country"() {
+    // 7) AGGREGATE FIRST: TWO TABLES UNDER ONE PARENT. "Orders" and "EmployeeTerritories" both
+    //    hang off "Employees", and neither has anything to do with the other. Somebody counted each
+    //    sales rep's 2024 orders and territories in one query:
+    //        FROM "Employees" e
+    //        JOIN "Orders" o ON o."EmployeeID" = e."EmployeeID" AND <2024>
+    //        JOIN "EmployeeTerritories" t ON t."EmployeeID" = e."EmployeeID"
+    //    and Ravi Keller (4) came back with 1810 orders and 1810 territories: every one of his 362
+    //    orders was paired with every one of his 5 territories. Count each in its own brackets, one
+    //    row per rep, and only then join. Fill in what makes the territories' brackets one row per rep.
+    //    (Nine rows, one per sales rep. Predict: how many territories does each rep have?)
+    def "aggregate first: each rep's 2024 orders and territories"() {
         expect:
-        shouldReturn([["Germany", 88364.10, 3039], ["Spain", 86520.02, 3157], ["USA", 82617.86, 3003],
-                      ["Finland", 76494.89, 2790], ["Brazil", 65671.38, 2424]], '''
-            SELECT f."Country", f."Freight", l."Lines"
-            FROM (SELECT c."Country", SUM(o."Freight") AS "Freight"
-                  FROM "Customers" c
-                  JOIN "Orders" o ON o."CustomerID" = c."CustomerID"
-                  GROUP BY c."Country") AS f
-            JOIN (SELECT c."Country", count(*) AS "Lines"
-                  FROM "Customers" c
-                  JOIN "Orders" o ON o."CustomerID" = c."CustomerID"
-                  JOIN "Order Details" d ON ___
-                  GROUP BY c."Country") AS l
-              ON l."Country" = f."Country"
-            ORDER BY f."Freight" DESC
-            LIMIT 5
+        shouldReturn([[4, "Ravi", 362, 5], [5, "Sven", 60, 5], [6, "Lukas", 191, 5],
+                      [7, "Umberto", 344, 5], [8, "Lukas", 241, 5], [9, "Ines", 266, 5],
+                      [10, "Jonas", 189, 5], [11, "Yara", 366, 5], [12, "Hugo", 379, 5]], '''
+            SELECT e."EmployeeID", e."FirstName", o."Orders", t."Territories"
+            FROM "Employees" e
+            JOIN (SELECT "EmployeeID", count(*) AS "Orders"
+                  FROM "Orders"
+                  WHERE "OrderDate" >= DATE '2024-01-01'
+                    AND "OrderDate" <  DATE '2025-01-01'
+                  GROUP BY "EmployeeID") AS o
+              ON o."EmployeeID" = e."EmployeeID"
+            JOIN (SELECT "EmployeeID", count(*) AS "Territories"
+                  FROM "EmployeeTerritories"
+                  ___) AS t
+              ON t."EmployeeID" = e."EmployeeID"
+            ORDER BY e."EmployeeID"
         ''')
     }
 
@@ -242,8 +251,8 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
     //      · freight is summed where one row is one ORDER            -> "Orders" alone
     //      · sales are UnitPrice × Quantity × (1 − Discount), summed where one row is one
     //        ORDER LINE and ROUNDed to 2 decimals once, on the SUM   -> "Orders" JOIN "Order Details"
-    //    AGGREGATE EACH IN ITS OWN BRACKETS, THEN JOIN THE TWO ON THE YEAR. If 2024's freight
-    //    comes back as 522639.25, you summed it after joining the lines.
+    //    AGGREGATE EACH IN ITS OWN BRACKETS, THEN JOIN THE TWO ON THE YEAR. If 2020's freight
+    //    comes back as 386324.04, you summed it after joining the lines.
     //    (Five rows.)
     def "write the whole query: orders, freight and sales per year"() {
         expect:
@@ -261,7 +270,8 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
     //     units were on those orders?
     //       · one row per "Employees" row — ALL 29 — ordered by "EmployeeID"
     //       · four columns: "EmployeeID", "FirstName", the 2024 orders, the 2024 units
-    //       · an employee with no 2024 orders shows two empty cells
+    //       · an employee with no 2024 orders shows two empty cells — empty, not 0: count and sum
+    //         in brackets first, and the LEFT JOIN finds no row there for them, so both are NULL
     //       · 2024, half-open: on or after DATE '2024-01-01', before DATE '2025-01-01'
     //     TWO GRAINS AGAIN: orders are counted where one row is one order; units are summed over
     //     order lines. Count the orders after joining the lines and Hugo Dubois (12) has 990.
