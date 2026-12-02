@@ -1,6 +1,7 @@
 package datazeus.learnsql.series2._20
 
 import datazeus.support.NorthwindCoGateSpec
+import org.codehaus.groovy.control.CompilerConfiguration
 import spock.lang.Unroll
 
 /**
@@ -389,6 +390,28 @@ class CtesSpec extends NorthwindCoGateSpec {
         title << (ANSWERS.keySet() as List)
     }
 
+    def "the koans file compiles, the way zeus koans compiles it"() {
+        // Copied from Series 2 · 15's spec (owner 2026-12-02: "add a compile check for the koans file to
+        // the spec"). The tests above run each koan's SQL out of the file's TEXT, so a koans file that does
+        // not compile would still pass them. The default build does not compile src/koans/groovy (only
+        // -Pkoans does), so this compiles the file here, with that folder as the source path for
+        // NorthwindCoKoanBase and KoanBase.
+        given:
+        def config = new CompilerConfiguration()
+        config.classpathList = ["src/koans/groovy"]
+        def loader = new GroovyClassLoader(getClass().classLoader, config)
+
+        when:
+        def koans = loader.parseClass(koansSource(), "CtesKoans.groovy")
+
+        then:
+        koans.name == "datazeus.learnsql.series2._20.CtesKoans"
+        koans.superclass.name == "datazeus._internal.NorthwindCoKoanBase"
+
+        cleanup:
+        loader?.close()
+    }
+
     def "the koans file matches the video's koans slide: ten koans, its three names, two equivalence koans, two whole queries last"() {
         given:
         def titles = (koansSource() =~ /(?m)^    def "(.+?)"\(\)/).collect { it[1] }
@@ -451,7 +474,7 @@ class CtesSpec extends NorthwindCoGateSpec {
             "name it, then use the name: the three biggest categories"            : ["category_totals"],
             "use a step twice: categories above the average category"             : ['(SELECT AVG("Total") FROM category_totals)'],
             "one step reads another: sales per order, per sales rep"              : ["rep_totals"],
-            "a total of totals: each channel's share of all sales"                : ["channel_sales"],
+            "a total of totals: each channel's share of all sales"                : ['SUM("Sales")'],
             "equivalent: rewrite the nested product query with WITH"              : ['''SELECT d."ProductID", sum(d."Quantity") AS "Units"
               FROM "Order Details" d
               JOIN "Orders" o ON o."OrderID" = d."OrderID"
@@ -460,7 +483,8 @@ class CtesSpec extends NorthwindCoGateSpec {
             "diagnose: the step that multiplied the freight"                      : ['''SELECT "EmployeeID", sum("Freight") AS "Freight"
               FROM rep_orders
               GROUP BY "EmployeeID"'''],
-            "run one step on its own"                                             : ["day_lines"],
+            "run one step on its own"                                             : ['''SELECT count(*) AS "Lines", sum("Quantity") AS "Units"
+              FROM day_lines'''],
             "equivalent: rewrite the courier report with WITH"                    : ['''SELECT o."ShipVia", count(*) AS "Lines"
               FROM "Orders" o
               JOIN "Order Details" d ON d."OrderID" = o."OrderID"

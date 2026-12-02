@@ -52,15 +52,15 @@ cards:
       front: "A query lists the customers whose total is above the average customer total. Nested, it builds the per-customer totals twice. How does a CTE avoid that?"
       back: "Define the totals once as a named step, then use the name twice: <code>FROM customer_totals</code> for the list, and <code>(SELECT AVG(total) FROM customer_totals)</code> for the comparison."
 
-  # ── 2b. ONE FILTER, EVERY USE SEES IT (the case file: the nine re-run on delivered sales; moved from
-  #     Series 2 · 00 on 2026-09-16 with the re-run itself) ──
+  # ── 2b. THE DATES WRITTEN ONCE, EVERY USE SEES THEM (the video's may-twice / may-once slides;
+  #     replaced the shipped-filter pair, which the video does not show, on 2026-12-02) ──
   - basic:
-      front: "A report keeps only shipped orders with <code>WHERE shipped_date IS NOT NULL</code>, and its HAVING compares each customer's total with <code>(SELECT AVG(t.total) FROM (SELECT customer_id, SUM(amount) AS total FROM … GROUP BY customer_id) AS t)</code>. The shipped filter is written only in the outer query. What goes wrong?"
-      back: "The subquery is a query of its own and does not see the outer query's WHERE, so it still averages every order, shipped or not. Shipped totals get compared with an all-orders average: a plausible, wrong list with no error. Nested, the filter must be written twice."
+      front: "A report writes one month's dates twice: once in the subquery for the sales, once in the subquery for the freight. Someone moves one to June and forgets the other. What happens?"
+      back: "It still runs, with no error, and shows June's sales beside May's freight. Nothing on the screen says the two columns come from different months."
 
   - basic:
-      front: "The same report as a CTE: <code>WITH shipped_totals AS (… WHERE shipped_date IS NOT NULL GROUP BY customer_id)</code>, then the list <code>FROM shipped_totals</code> and the average <code>(SELECT AVG(total) FROM shipped_totals)</code>. How many times is the filter written, and why is that safer?"
-      back: "Once, inside the step. Both the list and the average read the step, so both see the filter, and there is no second copy to forget."
+      front: "How does a CTE stop that?"
+      back: "One step holds that month's orders, and the sales step and the freight step both read it. The dates are written once: change them there, and every use of the step sees the new month."
 
   # ── 3. STEPS THAT READ STEPS ──
   - cloze: "Several CTEs in one WITH are separated by {{c1::commas}}, and each step can read the steps {{c2::above}} it."
@@ -85,11 +85,11 @@ cards:
       front: "Two steps both end in <code>GROUP BY customer_id</code>, so you merge them into one: <code>SELECT o.customer_id, SUM(l.amount) AS sales, SUM(o.freight) AS freight FROM month_orders o JOIN order_lines l ON l.order_id = o.order_id GROUP BY o.customer_id</code>. The sales are still right to the cent and the freight is three times too big. Why?"
       back: "month_orders holds one row per ORDER. Joining it to the order lines makes one row per LINE, so SUM(l.amount) is right — a sale IS a line — while SUM(o.freight) adds each order's freight once for every line that order has. Freight needs its own step over month_orders, before the join."
 
-  - cloze: "One step, one {{c1::grain}}: a measure that belongs to the order has to be added up {{c2::before}} the join to the order lines, or the join multiplies it."
+  - cloze: "Add up an order's freight {{c1::before}} the join to its order lines, or the join {{c2::multiplies}} it."
 
   - basic:
       front: "Does giving a step a name make it safe to add up whatever is in it?"
-      back: "No. A CTE is a subquery with a name, and a name is not a guarantee — two steps can look alike and hold rows of completely different things. What the name is good for is saying the grain out loud: if you cannot finish the sentence \"one row of this step is one …\", a SUM over it is a guess."
+      back: "No. A step called totals can still hold one row per order line, and then each order's freight is added once per line. Check what one row of the step is, an order or an order line, before you add up from it."
 
   # ── 6. LOOKING INSIDE A STEP ──
   - basic:

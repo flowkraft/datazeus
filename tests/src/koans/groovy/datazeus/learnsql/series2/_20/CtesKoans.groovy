@@ -149,9 +149,10 @@ class CtesKoans extends NorthwindCoKoanBase {
         ''')
     }
 
-    // 4) A TOTAL OF TOTALS. channel_sales has one row per order channel. all_sales adds those
-    //    rows up into one number. Fill in what all_sales reads from, so the final SELECT can show
-    //    each channel's share of everything sold, as a percentage.
+    // 4) A TOTAL OF TOTALS. channel_sales has one row per order channel, with its sales.
+    //    all_sales reads that step and turns its four rows into ONE number: everything sold, on
+    //    every channel. Fill in that number, so the final SELECT can show each channel's share of
+    //    it, as a percentage.
     //    (Four rows. The sales reps bring in more than a third.)
     def "a total of totals: each channel's share of all sales"() {
         expect:
@@ -164,8 +165,8 @@ class CtesKoans extends NorthwindCoKoanBase {
               GROUP BY o."Channel"
             ),
             all_sales AS (
-              SELECT SUM("Sales") AS "All"
-              FROM ___
+              SELECT ___ AS "All"
+              FROM channel_sales
             )
             SELECT "Channel",
                    ROUND(CAST(100 * "Sales" / (SELECT "All" FROM all_sales) AS DECIMAL(12,4)), 1) AS "Share"
@@ -250,9 +251,9 @@ class CtesKoans extends NorthwindCoKoanBase {
     }
 
     // 7) RUN ONE STEP ON ITS OWN. When a query with steps looks wrong, read the steps one at a
-    //    time. Keep a step that narrows the lines to one day and look straight into it: how many
-    //    order lines on 18 February 2023, and how many units? Fill in what the final SELECT reads
-    //    from.
+    //    time. day_lines narrows the order lines to one day. Look straight into it: how many order
+    //    lines on 18 February 2023, and how many units? Write the final SELECT under the WITH — it
+    //    reads the step and nothing else.
     //    (One row: lines, then units.)
     def "run one step on its own"() {
         expect:
@@ -263,8 +264,7 @@ class CtesKoans extends NorthwindCoKoanBase {
               JOIN "Orders" o ON o."OrderID" = d."OrderID"
               WHERE o."OrderDate" >= DATE '2023-02-18' AND o."OrderDate" < DATE '2023-02-19'
             )
-            SELECT count(*) AS "Lines", sum("Quantity") AS "Units"
-            FROM ___
+            ___
         ''')
     }
 
