@@ -434,36 +434,18 @@ class MultiTableJoinsDuplicateRowsSpec extends NorthwindCoGateSpec {
                                 AND o."OrderDate" >= DATE '2024-12-30' AND o."OrderDate" < DATE '2024-12-31'
                                GROUP BY c."CategoryName"''').size() == 6
 
-        and: "koan 3: 30 December 2024's real total is 459 units, and 955168 is every unit ever sold"
+        and: "koan 3: 8 categories, 30 December 2024's real total is 459 units, and 955168 is every unit ever sold"
+        sqlFor(engine).firstRow('SELECT count(*) AS n FROM "Categories"').n as int == 8
         sqlFor(engine).firstRow('''SELECT sum(d."Quantity") AS n FROM "Order Details" d
                                    JOIN "Orders" o ON o."OrderID" = d."OrderID"
                                    WHERE o."OrderDate" >= DATE '2024-12-30' AND o."OrderDate" < DATE '2024-12-31' ''').n as int == 459
         sqlFor(engine).firstRow('SELECT sum("Quantity") AS n FROM "Order Details"').n as int == 955168
 
-        and: "koan 4: the top five countries' freight over Orders alone — Germany above Spain"
+        and: "koan 4: over Orders alone, customers in 21 countries paid freight, Germany's the most at 88364.1"
         sqlFor(engine).rows('''SELECT c."Country" AS c, SUM(o."Freight") AS f FROM "Customers" c
                                JOIN "Orders" o ON o."CustomerID" = c."CustomerID"
-                               GROUP BY c."Country" ORDER BY f DESC LIMIT 5''')
-                .collect { [it.c, dec(it.f)] } == [["Germany", dec("88364.1")], ["Spain", dec("86520.02")], ["USA", dec("82617.86")],
-                                                   ["Finland", dec("76494.89")], ["Brazil", dec("65671.38")]]
-
-        and: "koan 4's sting: the top five keep their order, but Poland (14th alone) and Italy (15th) swap after the join"
-        sqlFor(engine).rows('''SELECT c."Country" AS c, SUM(o."Freight") AS f FROM "Customers" c
-                               JOIN "Orders" o ON o."CustomerID" = c."CustomerID"
-                               GROUP BY c."Country" ORDER BY f DESC LIMIT 2 OFFSET 13''')*.c == ["Poland", "Italy"]
-        sqlFor(engine).rows('''SELECT c."Country" AS c, SUM(o."Freight") AS f FROM "Customers" c
-                               JOIN "Orders" o ON o."CustomerID" = c."CustomerID"
-                               JOIN "Order Details" d ON d."OrderID" = o."OrderID"
-                               GROUP BY c."Country" ORDER BY f DESC LIMIT 2 OFFSET 13''')*.c == ["Italy", "Poland"]
-
-        and: "koan 4: 21 countries, no two with the same freight either way, so LIMIT 5 cuts in the same place on both engines"
-        sqlFor(engine).firstRow('''SELECT count(*) AS n, count(DISTINCT f) AS d FROM (SELECT c."Country", SUM(o."Freight") AS f
-                                   FROM "Customers" c JOIN "Orders" o ON o."CustomerID" = c."CustomerID" GROUP BY c."Country") t''')
-                .with { [it.n as int, it.d as int] } == [21, 21]
-        sqlFor(engine).firstRow('''SELECT count(*) AS n, count(DISTINCT f) AS d FROM (SELECT c."Country", SUM(o."Freight") AS f
-                                   FROM "Customers" c JOIN "Orders" o ON o."CustomerID" = c."CustomerID"
-                                   JOIN "Order Details" d ON d."OrderID" = o."OrderID" GROUP BY c."Country") t''')
-                .with { [it.n as int, it.d as int] } == [21, 21]
+                               GROUP BY c."Country" ORDER BY f DESC''')
+                .with { [it.size(), it[0].c, dec(it[0].f)] } == [21, "Germany", dec("88364.1")]
 
         and: "koan 5: after joining the lines, count(*) per year is 4228, 4564, 4910, 5516 and 6015"
         sqlFor(engine).rows('''SELECT EXTRACT(YEAR FROM o."OrderDate") AS y, count(*) AS n FROM "Orders" o
@@ -476,7 +458,13 @@ class MultiTableJoinsDuplicateRowsSpec extends NorthwindCoGateSpec {
                                        FROM (VALUES (101, 32.00), (101, 32.00), (102, 32.00), (102, 32.00),
                                                     (103, 18.40), (103, 18.40)) AS t("OrderID", "Freight")''').s) == dec("50.40")
 
-        and: "koan 7: in one query each rep's 2024 orders and territories multiply — Ravi Keller (4): 362 orders, 5 territories, both 1810"
+        and: "koan 7: customer 'KESTR' is Kestrel Provisions, with 7 orders, and no order lists a product twice"
+        sqlFor(engine).firstRow('''SELECT "CompanyName" AS n FROM "Customers" WHERE "CustomerID" = 'KESTR' ''').n == "Kestrel Provisions"
+        sqlFor(engine).firstRow('''SELECT count(*) AS n FROM "Orders" WHERE "CustomerID" = 'KESTR' ''').n as int == 7
+        sqlFor(engine).firstRow('''SELECT count(*) AS n FROM (SELECT "OrderID", "ProductID" FROM "Order Details"
+                                   GROUP BY "OrderID", "ProductID" HAVING count(*) > 1) t''').n as int == 0
+
+        and: "koan 8: in one query each rep's 2024 orders and territories multiply — Ravi Keller (4): 362 orders, 5 territories, both 1810"
         sqlFor(engine).firstRow('''SELECT count(o."OrderID") AS n, count(t."TerritoryID") AS t FROM "Employees" e
                                    JOIN "Orders" o ON o."EmployeeID" = e."EmployeeID"
                                     AND o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
@@ -516,7 +504,48 @@ class MultiTableJoinsDuplicateRowsSpec extends NorthwindCoGateSpec {
         resultOf(engine, sql, expected) == expected
 
         where:
-        [engine, title] << [ENGINES, ANSWERS.keySet() as List].combinations()
+        [engine, title] << [ENGINES, ANSWERS.findAll { it.value != null }.keySet() as List].combinations()
+    }
+
+    @Unroll
+    def "[#engine] koan 3 (predict), as written: the query runs and returns the 8 and 955168 the blanks stand for"() {
+        given:
+        def title = "predict: LEFT all the way looks repaired"
+        def queries = koanQueries(title)
+
+        expect: "one query, two blanks: all 8 categories, and every unit ever sold, not 30 December's 459"
+        queries.size() == 1
+        koanBody(title).count("== ___") == 2
+        sqlFor(engine).firstRow(queries[0]).with { [it.getAt(0) as int, it.getAt(1) as int] } == [8, 955168]
+
+        where:
+        engine << ENGINES
+    }
+
+    @Unroll
+    def "[#engine] koan 4 (predict), as written: 21 countries, each grown by its own multiple — the blanks' 21 and false"() {
+        given:
+        def title = "predict: what one more join does to freight per country"
+        def queries = koanQueries(title)
+        def alone = sqlFor(engine).rows(queries[0]).collectEntries { [it.getAt(0), dec(it.getAt(1))] }
+        def withLines = sqlFor(engine).rows(queries[1])
+        def multiples = withLines.collectEntries { [it.getAt(0), dec(it.getAt(1)) / alone[it.getAt(0)]] }
+
+        expect: "two queries, two blanks"
+        queries.size() == 2
+        koanBody(title).count("== ___") == 2
+
+        and: "the join loses no country: the same 21 come back"
+        withLines.size() == 21
+        (withLines.collect { it.getAt(0) } as Set) == alone.keySet()
+
+        and: "no one multiple: Netherlands about 2.71 times, United Kingdom about 4.60, so the second blank is false"
+        (multiples.values() as List).unique().size() > 1
+        multiples.min { it.value }.with { [it.key, it.value.setScale(2, java.math.RoundingMode.HALF_UP)] } == ["Netherlands", 2.71]
+        multiples.max { it.value }.with { [it.key, it.value.setScale(2, java.math.RoundingMode.HALF_UP)] } == ["United Kingdom", 4.60]
+
+        where:
+        engine << ENGINES
     }
 
     def "the koans file compiles, the way zeus koans compiles it"() {
@@ -592,12 +621,12 @@ class MultiTableJoinsDuplicateRowsSpec extends NorthwindCoGateSpec {
     private static final Map<String, List<String>> ANSWERS = [
             "count the rows after the join: Jonas's orders become lines"            : ['d."OrderID" = o."OrderID"'],
             "diagnose: an INNER JOIN after a LEFT JOIN drops categories"            : ["o.\"OrderDate\" >= DATE '2024-12-30' AND o.\"OrderDate\" < DATE '2024-12-31'"],
-            "predict: LEFT all the way looks repaired"                              : ["LEFT"],
-            "predict: what one more join does to freight per country"               : ['JOIN "Order Details" d ON d."OrderID" = o."OrderID"'],
+            "predict: LEFT all the way looks repaired"                              : null,  // predictions: own tests above
+            "predict: what one more join does to freight per country"               : null,
             "count what you mean: orders, not lines, per year"                      : ['count(DISTINCT o."OrderID")'],
-            "SUM(DISTINCT) is wrong: two orders with the same freight"              : ["DISTINCT"],
+            "SUM(DISTINCT) is wrong: two orders with the same freight"              : ['MAX("Freight")'],
+            "through the bridge: lines and products for Kestrel Provisions"         : ['d."ProductID"'],
             "aggregate first: each rep's 2024 orders and territories"              : ['GROUP BY "EmployeeID"'],
-            "through the bridge: lines and customers for Smoked Fudge"              : ['o."CustomerID"'],
             "write the whole query: orders, freight and sales per year"             : ['''
                 SELECT f."Year", f."Orders", f."Freight", s."Sales"
                 FROM (SELECT EXTRACT(YEAR FROM "OrderDate") AS "Year",

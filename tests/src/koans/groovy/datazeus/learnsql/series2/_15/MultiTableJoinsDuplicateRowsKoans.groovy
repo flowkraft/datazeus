@@ -10,13 +10,13 @@ import spock.lang.Stepwise
  * ║                                          Multiplies Your Rows            ║
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
- * You don't fill in a number here — you WRITE THE QUERY. Each koan blanks the one
- * piece that is the lesson; replace the `___`, then run
+ * Most koans here blank the one piece of the query that is the lesson: you WRITE THE
+ * QUERY. Replace the `___`, then run
  *
  *     zeus.bat koans learnsql series2 _15  (Windows)   ./zeus.sh koans learnsql series2 _15  (macOS/Linux)
  *
- * PREDICT the answer first — if it comes back wrong, the hint shows what your query
- * returned against what it should, so you fix the SQL rather than guess a value.
+ * KOANS 3 AND 4 ARE PREDICTIONS: the query is written for you, and each `___` is your
+ * answer. Write them in BEFORE you run anything: until you have, the result stays hidden.
  *
  * SOME OF THESE ARE DIAGNOSES: the comment shows a query somebody wrote and what it
  * returned. Say why it is wrong before you write the fix.
@@ -36,11 +36,11 @@ import spock.lang.Stepwise
  *
  * ── THESE ARE NOT THE LESSON'S QUERIES ──────────────────────────────────────
  *
- * The same ideas, in the same order, on DIFFERENT QUESTIONS. The lesson reports the Dairy
- * products in May 2024 and freight per customer, and its case file the shipped orders with
- * no invoice. Here: an employee's orders, every category on one day, freight per customer
- * country, orders, freight and sales per year, a few orders you write in yourself, each sales
- * rep's orders and territories, one product's customers, and every employee in 2024.
+ * The same ideas, on DIFFERENT QUESTIONS. The lesson reports the Dairy products in May
+ * 2024 and freight per customer, and its case file the shipped orders with no invoice.
+ * Here: an employee's orders, every category on one day, freight per customer country,
+ * orders, freight and sales per year, a few orders you write in yourself, one customer's
+ * products, each sales rep's orders and territories, and every employee in 2024.
  *
  * TEN KOANS, EASIEST FIRST:
  *   1    count the rows after the join: Jonas's orders become lines
@@ -49,8 +49,8 @@ import spock.lang.Stepwise
  *   4    predict: what one more join does to freight per country
  *   5    count what you mean: orders, not lines, per year
  *   6    SUM(DISTINCT) is wrong: two orders with the same freight
- *   7    aggregate first: each rep's 2024 orders and territories
- *   8    through the bridge: lines and customers for Smoked Fudge
+ *   7    through the bridge: lines and products for Kestrel Provisions
+ *   8    aggregate first: each rep's 2024 orders and territories
  *   9    write the whole query: orders, freight and sales per year
  *  10    write the whole query: every employee's orders and units in 2024
  *
@@ -84,7 +84,7 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
     // 1) COUNT THE ROWS AFTER THE JOIN. Jonas Novak (employee 10) took 530 orders. Join each
     //    order to its order lines and count the rows. Fill in the condition that matches a line
     //    to its order.
-    //    (Predict before you run it: an order has between 1 and 6 lines. Is it still 530?)
+    //    (530 orders, yet the koan expects 1321 rows: where do the extra rows come from?)
     def "count the rows after the join: Jonas's orders become lines"() {
         expect:
         shouldReturn 1321, '''
@@ -123,44 +123,69 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
     }
 
     // 3) PREDICT: LEFT ALL THE WAY LOOKS REPAIRED. The other "fix" for koan 2 is to make the
-    //    last join LEFT too. Fill in the join keyword, and predict before you run it: how many
-    //    categories come back, and how many units? 30 December 2024's real total is 459 units.
-    //    (The date test sits in the ON of a LEFT JOIN: it decides whether an ORDER is
-    //     attached, and every order line is kept, whatever its date.)
+    //    last join LEFT too, and the query below does exactly that. The query is written for
+    //    you; the prediction is yours. The facts you need: there are 8 categories, on
+    //    30 December 2024 the company sold 459 units, and over all five years it sold 955168.
+    //    BEFORE you run anything, replace each ___ with your answer:
+    //      · how many categories does it count?
+    //      · is its units total 459 or 955168?
+    //    (Look at where the date test sits, and what a LEFT JOIN keeps.)
     def "predict: LEFT all the way looks repaired"() {
-        expect:
-        shouldReturn([[8, 955168]], '''
+        given: "koan 2's query, with every join LEFT"
+        def leftAllTheWay = rows('''
             SELECT count(DISTINCT c."CategoryID") AS "Categories", sum(d."Quantity") AS "Units"
             FROM "Categories" c
             LEFT JOIN "Products" p ON p."CategoryID" = c."CategoryID"
             LEFT JOIN "Order Details" d ON d."ProductID" = p."ProductID"
-            ___ JOIN "Orders" o
+            LEFT JOIN "Orders" o
               ON o."OrderID" = d."OrderID"
              AND o."OrderDate" >= DATE '2024-12-30'
              AND o."OrderDate" <  DATE '2024-12-31'
-        ''')
+        ''')[0]
+        def categories = leftAllTheWay[0]
+        def units = leftAllTheWay[1]
+
+        expect:
+        categories == ___
+        units == ___
     }
 
-    // 4) PREDICT: WHAT ONE MORE JOIN DOES TO FREIGHT. Over "Orders" alone, the five countries
-    //    whose customers paid the most freight are Germany 88364.1, Spain 86520.02, USA
-    //    82617.86, Finland 76494.89 and Brazil 65671.38 — Germany ahead of Spain by 1844.08.
-    //    Add the order lines to this query — fill in the join — and predict before you run it:
-    //    every number grows, but by the same multiple? Is Germany still ahead by about 1844?
-    //    (An order has between 1 and 6 lines, and "Freight" is stored once per order. These
-    //     five keep their order. Take the LIMIT off afterwards, in CloudBeaver: further down,
-    //     Poland and Italy swap places.)
+    // 4) PREDICT: WHAT ONE MORE JOIN DOES TO FREIGHT. The two queries below add up the freight
+    //    per customer country: the first over "Orders" alone, the second with the order lines
+    //    joined. The queries are written for you; the predictions are yours. The facts you
+    //    need: over "Orders" alone, customers in 21 countries paid freight, Germany's the most
+    //    at 88364.1. An order has between 1 and 6 lines, and "Freight" is stored once per order.
+    //    BEFORE you run anything, replace each ___ with your answer:
+    //      · how many countries does the second query return?
+    //      · did every country's freight grow by the same multiple (true or false)?
+    //    (Each order's freight is counted once for every line it has.)
     def "predict: what one more join does to freight per country"() {
-        expect:
-        shouldReturn([["Germany", 285422.62], ["Spain", 263284.89], ["USA", 251471.90],
-                      ["Finland", 239125.79], ["Brazil", 206773.11]], '''
+        given: "freight per country, over the orders alone"
+        def alone = rows('''
             SELECT c."Country", SUM(o."Freight") AS "Freight"
             FROM "Customers" c
             JOIN "Orders" o ON o."CustomerID" = c."CustomerID"
-            ___
             GROUP BY c."Country"
-            ORDER BY "Freight" DESC
-            LIMIT 5
         ''')
+
+        and: "the same, with the order lines joined"
+        def withLines = rows('''
+            SELECT c."Country", SUM(o."Freight") AS "Freight"
+            FROM "Customers" c
+            JOIN "Orders" o ON o."CustomerID" = c."CustomerID"
+            JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+            GROUP BY c."Country"
+        ''')
+        int countries = withLines.size()
+
+        // each country's freight with the lines, divided by its freight alone
+        def aloneByCountry = alone.collectEntries { [it[0], it[1]] }
+        def multiples = withLines.collect { it[1] / aloneByCountry[it[0]] }
+        boolean sameMultipleForEveryCountry = multiples.unique().size() == 1
+
+        expect:
+        countries == ___
+        sameMultipleForEveryCountry == ___
     }
 
     // 5) COUNT WHAT YOU MEAN. After joining the order lines, count(*) counts LINES: 4228, 4564,
@@ -182,23 +207,39 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
     // 6) SUM(DISTINCT) IS WRONG. Three orders written into the query — 101 and 102 both cost
     //    32.00, 103 costs 18.40 — after a join that gave each of them two lines.
     //    SUM(DISTINCT "Freight") returns 50.40: it keeps one 32.00 and throws the other ORDER's
-    //    freight away. Make ONE ROW PER ORDER first, then sum: fill in the keyword that removes
-    //    the repeated lines. Unlike SUM(DISTINCT …), it works on whole rows — the order id AND
-    //    its freight — so it removes one order's repeated lines, not repeated freight values.
-    //    (Predict: 32 + 32 + 18.40. On real tables you sum freight over "Orders" alone, where
+    //    freight away. Make ONE ROW PER ORDER first, then sum: the brackets group the lines by
+    //    order, and every line of an order carries that order's one freight. Fill in what
+    //    gives each order its freight, once.
+    //    (82.40 is 32 + 32 + 18.40. On real tables you sum freight over "Orders" alone, where
     //     one row is one order, as koan 9 does.)
     def "SUM(DISTINCT) is wrong: two orders with the same freight"() {
         expect:
         shouldReturn 82.40, '''
             SELECT SUM(u."Freight")
-            FROM (SELECT ___ "OrderID", "Freight"
+            FROM (SELECT "OrderID", ___ AS "Freight"
                   FROM (VALUES (101, 32.00), (101, 32.00),
                                (102, 32.00), (102, 32.00),
-                               (103, 18.40), (103, 18.40)) AS t("OrderID", "Freight")) AS u
+                               (103, 18.40), (103, 18.40)) AS t("OrderID", "Freight")
+                  GROUP BY "OrderID") AS u
         '''
     }
 
-    // 7) AGGREGATE FIRST: TWO TABLES UNDER ONE PARENT. "Orders" and "EmployeeTerritories" both
+    // 7) THROUGH THE BRIDGE. "Order Details" joins orders to products, many to many. Cross it
+    //    from the customer's side: Kestrel Provisions (customer 'KESTR') placed 7 orders. How
+    //    many order lines, and how many different products? Fill in what the second count counts.
+    //    (No order lists a product twice. So why fewer products than lines?)
+    def "through the bridge: lines and products for Kestrel Provisions"() {
+        expect:
+        shouldReturn([[13, 9]], '''
+            SELECT count(*) AS "Lines",
+                   count(DISTINCT ___) AS "Products"
+            FROM "Orders" o
+            JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+            WHERE o."CustomerID" = 'KESTR'
+        ''')
+    }
+
+    // 8) AGGREGATE FIRST: TWO TABLES UNDER ONE PARENT. "Orders" and "EmployeeTerritories" both
     //    hang off "Employees", and neither has anything to do with the other. Somebody counted each
     //    sales rep's 2024 orders and territories in one query:
     //        FROM "Employees" e
@@ -207,7 +248,7 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
     //    and Ravi Keller (4) came back with 1810 orders and 1810 territories: every one of his 362
     //    orders was paired with every one of his 5 territories. Count each in its own brackets, one
     //    row per rep, and only then join. Fill in what makes the territories' brackets one row per rep.
-    //    (Nine rows, one per sales rep. Predict: how many territories does each rep have?)
+    //    (Nine rows, one per sales rep, each with 5 territories.)
     def "aggregate first: each rep's 2024 orders and territories"() {
         expect:
         shouldReturn([[4, "Ravi", 362, 5], [5, "Sven", 60, 5], [6, "Lukas", 191, 5],
@@ -226,21 +267,6 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
                   ___) AS t
               ON t."EmployeeID" = e."EmployeeID"
             ORDER BY e."EmployeeID"
-        ''')
-    }
-
-    // 8) THROUGH THE BRIDGE. "Order Details" joins orders to products, many to many. For Smoked
-    //    Fudge (product 67): how many order lines, and how many different customers? Fill in
-    //    what the second count counts.
-    //    (Predict: can a customer buy Smoked Fudge on more than one order?)
-    def "through the bridge: lines and customers for Smoked Fudge"() {
-        expect:
-        shouldReturn([[46, 22]], '''
-            SELECT count(*) AS "Lines",
-                   count(DISTINCT ___) AS "Customers"
-            FROM "Order Details" d
-            JOIN "Orders" o ON o."OrderID" = d."OrderID"
-            WHERE d."ProductID" = 67
         ''')
     }
 
