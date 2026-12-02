@@ -184,6 +184,24 @@ def pytest_collectreport(report):
         _collect_errors.append((report.nodeid or "?", report.longreprtext))
 
 
+@pytest.hookimpl(wrapper=True)
+def pytest_assertrepr_compare(config, op, left, right):
+    """Keep a wrong answer readable: `assert 12 == 99999`, not a bare `AssertionError`.
+
+    The launchers run pytest with `-p no:terminalreporter` (point 2 above), and pytest 8.3's
+    own comparison explainer asks that reporter for its colour highlighter - an `assert
+    terminalreporter is not None` inside pytest. That assert failed first, so its empty
+    AssertionError replaced the learner's, and a wrong answer never showed what the code
+    produced. Found 2026-12-02, when the blank stopped showing the value: without this, a
+    learner would never see it at all. With no custom explanation, pytest falls back to its
+    plain one, which is all a koan comparing one value needs.
+    """
+    try:
+        return (yield)
+    except Exception:
+        return []
+
+
 def pytest_runtest_logreport(report):
     # "call" is the koan itself; a "setup" failure never reaches call, and losing it would
     # silently drop a koan from the roster.
@@ -204,8 +222,9 @@ def _hint(report):
     """The koan's own message, without the traceback around it.
 
     pytest puts the raised message on the `E ` lines. `___` raises through pytest.fail with
-    exactly the two lines a learner needs ("you haven't filled in the blank yet" / "the koan
-    expected it to equal: 12"), so lifting those gives the JVM track's hint section for free.
+    exactly the two lines a learner needs ("This koan is a prediction. Replace each ___ …" /
+    "The result stays hidden until you have answered." - never the value), so lifting those
+    gives the JVM track's hint section for free.
     """
     text = getattr(report, "longreprtext", "") or ""
     out = []

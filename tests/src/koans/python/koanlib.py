@@ -41,9 +41,15 @@ class _Blank:
         return "___ (you have not filled this in yet)"
 
     def __eq__(self, other):
+        # NOT `other`: it is what the koan's own code produced, which IS the answer. This used
+        # to print it ("the koan expected it to equal: 12"), so the learner read the answer
+        # before predicting it - the reveal the owner found on the JVM side on 2026-12-02 ("it
+        # says to predict but how + it shows me the answer"), fixed there in PathToEnlightenment
+        # with the same two lines. A wrong typed answer still shows the value, in pytest's own
+        # `assert 13 == 12`.
         pytest.fail(
-            f"you haven't filled in the blank yet — replace ___ with your answer.\n"
-            f"the koan expected it to equal: {other!r}"
+            "This koan is a prediction. Replace each ___ with your answer, then run again.\n"
+            "The result stays hidden until you have answered."
         )
 
     __ne__ = __eq__

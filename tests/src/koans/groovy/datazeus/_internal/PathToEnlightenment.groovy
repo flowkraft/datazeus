@@ -21,7 +21,10 @@ import org.spockframework.runtime.model.SpecInfo
  *       <koan> has damaged your karma.             (red   — the one you're on)
  *
  *   You have not yet reached enlightenment ...
- *       The query returned 4, but the koan still says ___ .
+ *       the query returned 4,
+ *       but your answer says 6
+ *   (a prediction still blank says only "Koan 3 is a prediction. Replace each ___ with
+ *    your answer, then run again." - never what the query returned)
  *
  *   Please meditate on the following code:
  *       Your koans file is  <the bare file name, e.g. StartHereKoans.groovy>
@@ -68,6 +71,9 @@ class PathToEnlightenment implements IGlobalExtension {
     private static final Set<String> failed = new LinkedHashSet<>()
     private static final Map<String, String> hints = [:]
     private static final Map<String, Integer> lineNos = [:]
+
+    // extractHint's answer for a predict koan whose `___` is still there (see there).
+    private static final String UNANSWERED = "<unanswered prediction>"
 
     /* TWO LISTS, NOT ONE — and the split fixes a bug this shipped with.
      *
@@ -152,7 +158,8 @@ class PathToEnlightenment implements IGlobalExtension {
     /**
      * The value the koan's left-hand side actually evaluated to, pulled out of Spock's
      * recorded condition so we can hint with it instead of dumping a stacktrace.
-     * For `actual == ___`, the actual value is the last "interesting" recorded value
+     * A prediction still blank (`actual == ___`) gets UNANSWERED instead, never the value.
+     * Otherwise the actual value is the last "interesting" recorded value
      * (not a Boolean result, not the bare Object ___ sentinel).
      */
     private static String extractHint(Throwable t) {
@@ -167,6 +174,11 @@ class PathToEnlightenment implements IGlobalExtension {
             // with the recorded values; detect by the property, not an exact class name.
             if (t != null && t.hasProperty('condition') && t.condition != null) {
                 def values = t.condition.values
+                // A predict koan still BLANK (`rows == ___`): no value, only a marker. This used
+                // to fall through to the code below and print what the query returned, so the
+                // learner read the answer before predicting it. The owner, 2026-12-02, on
+                // S2·15 koan 3: "it says to predict but how + it shows me the answer".
+                if ((t.condition.text ?: "") =~ /==\s*___\s*$/) return UNANSWERED
                 // A predict koan the learner has ANSWERED (`rows == 6`, no `___` left). Spock
                 // records each part before the expression that holds it, so the last three
                 // values are the left side, the typed answer and the `==` that came out false.
@@ -237,7 +249,14 @@ class PathToEnlightenment implements IGlobalExtension {
             if (currentKey) {
                 String name = entries.find { it[0] == currentKey }?.getAt(1)
                 String hint = hints[currentKey]
-                if (hint != null && hint.contains("\n")) {
+                if (hint == UNANSWERED) {
+                    // A blank prediction: say what to do, never what the query returned.
+                    String spec = entries.find { it[0] == currentKey }?.getAt(2)
+                    int number = (specFeatureOrder[spec] ?: []).indexOf(name) + 1
+                    o << "      Koan " + number + " is a " + YELLOW + BOLD + "prediction" + RESET + ". Replace each " +
+                            RED + "___" + RESET + " with your answer, then run again.\n"
+                    o << "      The result stays hidden until you have answered.\n"
+                } else if (hint != null && hint.contains("\n")) {
                     // A query koan's ready-made compare ("your query returned X, but …").
                     hint.split("\n").each { ln -> o << "      " + ln + "\n" }
                 } else if (hint != null) {
