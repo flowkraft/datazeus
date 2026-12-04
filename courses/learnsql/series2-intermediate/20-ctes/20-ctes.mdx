@@ -7,8 +7,9 @@ level: "intermediate"
 module: "series2-intermediate"
 order: 20
 date: "2026-09-15"
-published: false
+published: true
 videoId: "learnsql-series2-20-ctes"
+dataset: "northwind_co_s"
 ---
 
 {/* HANDS-ON (from curriculum.yaml): koan:equivalent, koan:complete — the koans in
@@ -16,191 +17,37 @@ videoId: "learnsql-series2-20-ctes"
     CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
     published (curriculum status: published, front matter published: true). Invisible on the page. */}
 
-## Right, and hard to read
+{/* dialogue:begin all */}
 
-The last two lessons ended on queries that return the right answer and are hard to read: brackets inside brackets, a subquery in `FROM` next to a `LEFT JOIN`, and in the freight report the same month written twice. This lesson adds one tool that changes how such queries read, without changing what they return: `WITH`, which gives each step of a query a **name**.
+{/* keep:intro */}
+<Point title="The data model">
 
-Every query below runs on Northwind Company, the dataset installed in the <a href="/academy/learn-sql/subqueries" target="_blank" rel="noopener" className="font-medium underline underline-offset-4">first lesson of this series</a>, and assumes `SET search_path TO northwind_co_s;` has been run in the CloudBeaver editor. Write each query and compare the result with the table under it.
+Three tables carry this lesson. **Orders** has one row per order, and the order's `Freight` is stored there, once. **Order Details** has one row per order line: the price, quantity and discount of each product on the order. **Customers** placed the orders.
 
-## The nested version
+<DataModel tables={[{"name":"Customers","x":10,"y":20,"cols":["CustomerID","CompanyName"],"keys":["CustomerID"]},{"name":"Orders","x":277,"y":20,"cols":["OrderID","CustomerID","OrderDate","Freight"],"keys":["OrderID"]},{"name":"Order Details","x":543,"y":20,"cols":["OrderID","ProductID","UnitPrice","Quantity","Discount"]}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]},{"from":["Orders","OrderID"],"to":["Order Details","OrderID"]}]} notes={[{"x":277,"y":208,"text":"Freight: one value per order."}]} label="Tables used in this lesson: Customers, Orders and Order Details, related by id; the freight is stored once per order" />
 
-Here is the query from the <a href="/academy/learn-sql/subqueries" target="_blank" rel="noopener" className="font-medium underline underline-offset-4">subqueries lesson</a> that finds the customers who spend more than the average customer:
+</Point>
 
-{/* The same highlight as the video: the innermost brackets, in grey. */}
+<Point title="The questions this lesson answers">
 
-```sql file=./scripts/customers-above-the-average-customer-nested.sql {13-20}
-SELECT c."CompanyName",
-       ROUND(SUM(d."UnitPrice" * d."Quantity"
-         * (1 - d."Discount")), 2) AS "Total sales"
-FROM "Customers" c
-JOIN "Orders" o
-  ON o."CustomerID" = c."CustomerID"
-JOIN "Order Details" d
-  ON d."OrderID" = o."OrderID"
-GROUP BY c."CompanyName"
-HAVING SUM(d."UnitPrice" * d."Quantity"
-         * (1 - d."Discount"))
-     > (SELECT AVG(t."Total")
-        FROM (SELECT o2."CustomerID",
-                     SUM(d2."UnitPrice"
-                       * d2."Quantity"
-                       * (1 - d2."Discount")) AS "Total"
-              FROM "Orders" o2
-              JOIN "Order Details" d2
-                ON d2."OrderID" = o2."OrderID"
-              GROUP BY o2."CustomerID") AS t)
-ORDER BY "Total sales" DESC;
-```
+- Which customers spend more than the average customer, written as named steps instead of brackets inside brackets?
+- In last lesson's sales-and-freight query for May, how do you write the dates for the month once, so one edit changes the month everywhere?
+- After a rewrite, how do you check that every customer still gets the same answer, not just the top five?
+- Why does merging two steps that look alike more than triple the freight, and how do you find the step at fault?
+- Does a CTE make a query faster?
 
-It has to be read from the inside out. The innermost brackets build one total per customer. The brackets around them average those totals. The outer query compares each customer with that average.
+</Point>
+{/* /keep */}
 
-## WITH: give the brackets a name
+<Beat title="Right, and hard to read" />
 
-Take the innermost brackets out, give them a name, and write them first, after the word `WITH`. The query below them reads the name as if it were a table:
+<Say who="leo" pose="thinking">
 
-{/* The same highlight as the video: WITH and the FROM that uses the name, in green. */}
+**Mnemosyne, last lesson's freight SQL query gives the right answer, but I can't read it.** The dates for the month of May are in it twice — to change the month, I have to find both.
 
-```sql file=./scripts/average-customer-with.sql {1,11}#good
-WITH customer_totals AS (
-  SELECT o."CustomerID",
-         SUM(d."UnitPrice" * d."Quantity"
-           * (1 - d."Discount")) AS "Total"
-  FROM "Orders" o
-  JOIN "Order Details" d
-    ON d."OrderID" = o."OrderID"
-  GROUP BY o."CustomerID"
-)
-SELECT ROUND(AVG("Total"), 2) AS "Average customer"
-FROM customer_totals;
-```
+</Say>
 
-| Average customer |
-| ---------------- |
-| 126193.54        |
-
-The same average as in the subqueries lesson. The part in brackets after `WITH customer_totals AS` is a **CTE**, a common table expression: a subquery with a name, written before the query that uses it.
-
-A CTE is not stored anywhere. The name exists only inside this one statement, up to its semicolon. Inside the statement, though, it can be used as often as you need.
-
-## Use a step twice
-
-The nested version built the customer totals twice: once for the list of customers and once inside the average. With a name, the same step feeds both:
-
-{/* The same highlight as the video: the two uses of customer_totals, in green. */}
-
-```sql file=./scripts/customers-above-the-average-customer-with.sql {12,15-16}#good
-WITH customer_totals AS (
-  SELECT o."CustomerID",
-         SUM(d."UnitPrice" * d."Quantity"
-           * (1 - d."Discount")) AS "Total"
-  FROM "Orders" o
-  JOIN "Order Details" d
-    ON d."OrderID" = o."OrderID"
-  GROUP BY o."CustomerID"
-)
-SELECT c."CompanyName",
-       ROUND(t."Total", 2) AS "Total sales"
-FROM customer_totals t
-JOIN "Customers" c
-  ON c."CustomerID" = t."CustomerID"
-WHERE t."Total" > (SELECT AVG("Total")
-                   FROM customer_totals)
-ORDER BY "Total sales" DESC;
-```
-
-| CompanyName      | Total sales |
-| ---------------- | ----------- |
-| Fjord Foods      | 797164      |
-| Yarrow Pantry    | 786022.56   |
-| Quayside Traders | 783579.03   |
-| …                | …           |
-| Amber Grocers    | 186853.36   |
-| Emerald Grocers  | 175249.7    |
-
-The same 30 customers as the nested query, and now it reads from top to bottom: first the customer totals, then the customers whose total is above their average.
-
-## Steps that read steps
-
-One `WITH` can define several steps, separated by commas, and **each step can read the steps above it**. Here is the Dairy report from the <a href="/academy/learn-sql/multi-table-joins-duplicate-rows" target="_blank" rel="noopener" className="font-medium underline underline-offset-4">multi-table joins lesson</a> (every Dairy product and its units in May 2024) as steps: May's order lines, the units per product, and the report:
-
-{/* The same highlight as the video: the two step names in green, and may_units reading may_lines. */}
-
-```sql file=./scripts/dairy-report-with.sql {1,9,12}
-WITH may_lines AS (
-  SELECT d."ProductID", d."Quantity"
-  FROM "Order Details" d
-  JOIN "Orders" o
-    ON o."OrderID" = d."OrderID"
-  WHERE o."OrderDate" >= DATE '2024-05-01'
-    AND o."OrderDate" <  DATE '2024-06-01'
-),
-may_units AS (
-  SELECT "ProductID",
-         sum("Quantity") AS "May units"
-  FROM may_lines
-  GROUP BY "ProductID"
-)
-SELECT p."ProductName", u."May units"
-FROM "Products" p
-LEFT JOIN may_units u
-  ON u."ProductID" = p."ProductID"
-WHERE p."CategoryID" = 4
-ORDER BY p."ProductName";
-```
-
-`may_units` reads from `may_lines`, and the final query joins every Dairy product to `may_units`.
-
-### Check that the answer did not move
-
-A rewrite is only correct if it returns exactly what the original returned. The quickest check is to count the rows and add up the totals, on the original and on the rewrite, and compare. Add the report as one more step and count it:
-
-```sql file=./scripts/dairy-report-with-check.sql
-WITH may_lines AS (
-  SELECT d."ProductID", d."Quantity"
-  FROM "Order Details" d
-  JOIN "Orders" o
-    ON o."OrderID" = d."OrderID"
-  WHERE o."OrderDate" >= DATE '2024-05-01'
-    AND o."OrderDate" <  DATE '2024-06-01'
-),
-may_units AS (
-  SELECT "ProductID",
-         sum("Quantity") AS "May units"
-  FROM may_lines
-  GROUP BY "ProductID"
-),
-report AS (
-  SELECT p."ProductName", u."May units"
-  FROM "Products" p
-  LEFT JOIN may_units u
-    ON u."ProductID" = p."ProductID"
-  WHERE p."CategoryID" = 4
-)
-SELECT count(*) AS "Rows",
-       count("May units") AS "Sold",
-       sum("May units") AS "Units"
-FROM report;
-```
-
-{/* The same highlight as the video: the check, in green. */}
-
-<div className="[&_tbody_tr:nth-child(1)]:bg-[rgb(var(--hl-good)/var(--hl-row))] [&_tbody_tr:nth-child(1)_td]:font-bold [&_tbody_tr:nth-child(1)_td]:text-[rgb(var(--hl-good-ink))]">
-
-| Rows | Sold | Units |
-| ---- | ---- | ----- |
-| 10   | 7    | 1891  |
-
-</div>
-
-Ten products, seven with May units, 1891 units: the same as the version with a subquery in the last lesson.
-
-## One filter, and every use of the step sees it
-
-The sales-and-freight report from the last lesson is correct, and it writes May's range twice: once in the brackets that add up the sales, once in the brackets that add up the freight.
-
-{/* The same highlight as the video: the two copies of May's range, in grey. */}
-
-```sql file=../15-multi-table-joins-duplicate-rows/scripts/sales-and-freight-aggregated-first.sql {9-10,16-17}
+```sql {9-10,16-17}
 SELECT c."CompanyName", s."Total sales", f."Freight"
 FROM "Customers" c
 JOIN (SELECT o."CustomerID",
@@ -224,13 +71,242 @@ ORDER BY f."Freight" DESC
 LIMIT 5;
 ```
 
-Nothing is wrong with it today. The cost comes with the next edit. Move the sales brackets to June, forget the freight brackets, and the query still runs without an error: it reports 39 customers, with June's sales next to May's freight.
+<Say who="mnemosyne" pose="questioning">
 
-As steps, the month's orders are one step, `month_orders`, and both the sales step and the freight step read it:
+**Then let's give each step a name.** As you may remember, you said the same about a query in our lesson on subqueries. Can we start with that one, then come back to this one?
 
-{/* The same highlight as the video: the May range in green, and the two steps that read month_orders in grey. */}
+</Say>
 
-```sql file=./scripts/sales-and-freight-with.sql {4-5,11,18}#good
+<Say who="leo" pose="thinking">
+
+**Sure.**
+
+</Say>
+
+<Beat title="The nested version" />
+
+<Say who="mnemosyne" pose="talking">
+
+**Here it is: the customers above the average customer.** Read it from the inside out: the innermost brackets build **one total per customer**, the brackets around them average those totals, and the query outside compares each customer with the average. **The same customer total is written three times — the blue lines.**
+
+</Say>
+
+```sql {2-3,10-11,14-16}#same
+SELECT c."CompanyName",
+       ROUND(SUM(d."UnitPrice" * d."Quantity"
+         * (1 - d."Discount")), 2) AS "Total sales"
+FROM "Customers" c
+JOIN "Orders" o
+  ON o."CustomerID" = c."CustomerID"
+JOIN "Order Details" d
+  ON d."OrderID" = o."OrderID"
+GROUP BY c."CompanyName"
+HAVING SUM(d."UnitPrice" * d."Quantity"
+         * (1 - d."Discount"))
+     > (SELECT AVG(t."Total")
+        FROM (SELECT o2."CustomerID",
+                     SUM(d2."UnitPrice"
+                       * d2."Quantity"
+                       * (1 - d2."Discount")) AS "Total"
+              FROM "Orders" o2
+              JOIN "Order Details" d2
+                ON d2."OrderID" = o2."OrderID"
+              GROUP BY o2."CustomerID") AS t)
+ORDER BY "Total sales" DESC;
+```
+
+<Beat title="WITH: give the brackets a name" />
+
+{/* keep:with-one:0 */}
+<Point title="SQL technique" side="left">
+
+`WITH name AS ( query )`, then the query that uses it: take a subquery out of its brackets, write it first under a name, and the query below reads the name like a table.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Take those innermost brackets out and give them a name,** `customer_totals`**, written first, after** `WITH`. The query underneath reads the name like a table.
+
+</Say>
+
+<Braced braces={[{"from":0,"to":8,"label":"the step","sub":"written first"},{"from":9,"to":10,"label":"the query","sub":"reads the name"}]}>
+
+```sql {1,11}#good
+WITH customer_totals AS (
+  SELECT o."CustomerID",
+         SUM(d."UnitPrice" * d."Quantity"
+           * (1 - d."Discount")) AS "Total"
+  FROM "Orders" o
+  JOIN "Order Details" d
+    ON d."OrderID" = o."OrderID"
+  GROUP BY o."CustomerID"
+)
+SELECT ROUND(AVG("Total"), 2) AS "Average customer"
+FROM customer_totals;
+```
+
+</Braced>
+
+<ResultCard label={"the same average customer as in the subqueries lesson"} spec={{"columns":["Average customer"],"rows":[["126193.54"]],"grid":true,"highlight":{"row":0,"tone":"good"}}} />
+
+{/* keep:with-one:1 */}
+<Point title="SQL habit" side="right">
+
+Name a step after what it holds: `customer_totals`, `month_orders`. Many answers online call it just `cte`; a name that says what is inside lets `FROM customer_totals` tell the reader what the query reads.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="excited">
+
+**And it still gives 126193.54, the same average customer as in the subqueries lesson.** But now I read it top to bottom.
+
+</Say>
+
+<Beat />
+
+<Say who="mnemosyne" pose="questioning">
+
+**That's a CTE — a common table expression.** A subquery with a name, **written before the query that uses it.**
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**So customer_totals is a table now?** Can I use it tomorrow?
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Only inside this one query.** Nothing is stored — the name lasts until the semicolon. **But inside the query, you can use it as often as you like.**
+
+</Say>
+
+{/* keep:name-then-use:3 */}
+<Point title="SQL point" side="left">
+
+A CTE lasts one statement, up to its semicolon, and nothing is stored. Run a query that reads the name on its own, the next day or on the next line, and the name is gone.
+
+</Point>
+
+```sql {1}#err
+SELECT * FROM customer_totals;
+```
+
+```
+SQL Error [42P01]: ERROR: relation "customer_totals" does not exist
+  Position: 15
+```
+{/* /keep */}
+
+<Say who="leo" pose="questioning">
+
+**And the word WITH — is that standard SQL, or another PostgreSQL favour?**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Standard SQL, since 1999.** Every major database supports it today — MySQL only from version 8.
+
+</Say>
+
+<Beat title="Use a step twice" />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Now let's rewrite the whole query, the customers above the average customer, with the CTE.** `customer_totals` feeds the list of customers **and** the average they are compared with.
+
+</Say>
+
+<Braced braces={[{"from":0,"to":8,"label":"the step","sub":"written once"},{"from":9,"to":16,"label":"the query","sub":"reads it twice"}]}>
+
+```sql {12,15-16}#good
+WITH customer_totals AS (
+  SELECT o."CustomerID",
+         SUM(d."UnitPrice" * d."Quantity"
+           * (1 - d."Discount")) AS "Total"
+  FROM "Orders" o
+  JOIN "Order Details" d
+    ON d."OrderID" = o."OrderID"
+  GROUP BY o."CustomerID"
+)
+SELECT c."CompanyName",
+       ROUND(t."Total", 2) AS "Total sales"
+FROM customer_totals t
+JOIN "Customers" c
+  ON c."CustomerID" = t."CustomerID"
+WHERE t."Total" > (SELECT AVG("Total")
+                   FROM customer_totals)
+ORDER BY "Total sales" DESC;
+```
+
+</Braced>
+
+<Say who="leo" pose="thinking">
+
+**Once in FROM, once inside the average — and no second copy of the brackets.**
+
+</Say>
+
+<ResultCard label={"30 rows — exactly the subqueries lesson's answer"} spec={{"columns":["CompanyName","Total sales"],"rows":[["Fjord Foods","797164"],["Yarrow Pantry","786022.56"],["Quayside Traders","783579.03"],["…","…"],["Amber Grocers","186853.36"],["Emerald Grocers","175249.7"]]}} />
+
+<Say who="mnemosyne" pose="proud">
+
+**Leo, the same 30 customers — Fjord Foods down to Emerald Grocers.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Same answer — and this time the query was a bit easier to read.**
+
+</Say>
+
+<Beat title="One filter, and every use of the step sees it" />
+
+<Say who="mnemosyne" pose="talking">
+
+**Now, let's come back to your freight SQL query.** **The dates for May are written twice**, once for the sales and once for the freight. Move one bracket to June, forget the other, and it still runs: **39 customers, June's sales beside the freight from May.**
+
+</Say>
+
+```sql {9-10,16-17}
+SELECT c."CompanyName", s."Total sales", f."Freight"
+FROM "Customers" c
+JOIN (SELECT o."CustomerID",
+             ROUND(SUM(d."UnitPrice" * d."Quantity"
+               * (1 - d."Discount")), 2) AS "Total sales"
+      FROM "Orders" o
+      JOIN "Order Details" d
+        ON d."OrderID" = o."OrderID"
+      WHERE o."OrderDate" >= DATE '2024-05-01'
+        AND o."OrderDate" <  DATE '2024-06-01'
+      GROUP BY o."CustomerID") AS s
+  ON s."CustomerID" = c."CustomerID"
+JOIN (SELECT "CustomerID",
+             SUM("Freight") AS "Freight"
+      FROM "Orders"
+      WHERE "OrderDate" >= DATE '2024-05-01'
+        AND "OrderDate" <  DATE '2024-06-01'
+      GROUP BY "CustomerID") AS f
+  ON f."CustomerID" = c."CustomerID"
+ORDER BY f."Freight" DESC
+LIMIT 5;
+```
+
+<Say who="leo" pose="proud">
+
+**Then I'll write the dates for the month of May once.** `month_orders` holds the orders from May, and both `sales` and `freight` read it — **change the month there, and both see it.**
+
+</Say>
+
+<Braced braces={[{"from":0,"to":5,"label":"step 1","sub":"the orders\nin May"},{"from":6,"to":13,"label":"step 2","sub":"sales per\ncustomer"},{"from":14,"to":19,"label":"step 3","sub":"freight per\ncustomer"}]}>
+
+```sql {4-5}#good
 WITH month_orders AS (
   SELECT "OrderID", "CustomerID", "Freight"
   FROM "Orders"
@@ -259,25 +335,100 @@ ORDER BY f."Freight" DESC
 LIMIT 5;
 ```
 
-<div className="[&_tbody_tr:nth-child(1)]:bg-[rgb(var(--hl-good)/var(--hl-row))] [&_tbody_tr:nth-child(1)_td]:font-bold [&_tbody_tr:nth-child(1)_td]:text-[rgb(var(--hl-good-ink))]">
+</Braced>
 
-| CompanyName         | Total sales | Freight |
-| ------------------- | ----------- | ------- |
-| Baltic Supermarket  | 9445.2      | 752.27  |
-| Golden Pantry       | 18342.33    | 744.17  |
-| Nordic Foods        | 11322.73    | 709.59  |
-| Alpine Provisions   | 15686.56    | 610.83  |
-| Quayside Wholefoods | 3102.87     | 571.5   |
+{/* keep:may-once:1 */}
+<Point title="SQL point" side="left">
 
-</div>
+One `WITH` for all the steps, a comma between them, and no comma after the last one. A step can read the steps written above it, not the ones below.
 
-The same five rows as the last lesson. May is written once, and every use of the step sees it. Each measure is still added up in its own step, at its own grain: the rule from the joins lesson does not change.
+</Point>
+{/* /keep */}
 
-### Check the freight too
+<Say who="mnemosyne" pose="smiling-eyes-open">
 
-Check this rewrite the same way: the report as one more step, then its rows and its totals.
+**One** `WITH`**, three steps, a comma between them** — and each step can read the steps above it.
 
-```sql file=./scripts/sales-and-freight-with-check.sql
+</Say>
+
+<ResultCard label={"row for row, last lesson's answer"} spec={{"columns":["CompanyName","Total sales","Freight"],"rows":[["Baltic Supermarket","9445.2","752.27"],["Golden Pantry","18342.33","744.17"],["Nordic Foods","11322.73","709.59"],["Alpine Provisions","15686.56","610.83"],["Quayside Wholefoods","3102.87","571.5"]],"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="proud">
+
+**Baltic Supermarket first on 752.27 — last lesson's answer, row for row.**
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**And next month I change one step, not two brackets.**
+
+</Say>
+
+<Beat title="Check every customer, not just the top five" />
+
+**The query on the left:** Leo's query: shows only the top five
+
+```sql {3-6}#same
+WITH month_orders AS ( … ),
+     sales AS ( … ), freight AS ( … )
+SELECT c."CompanyName", s."Total sales", f."Freight"
+FROM "Customers" c
+JOIN sales s ON s."CustomerID" = c."CustomerID"
+JOIN freight f ON f."CustomerID" = c."CustomerID"
+ORDER BY f."Freight" DESC
+LIMIT 5;
+```
+
+**The query on the right:** the check: the same query as a step, no LIMIT, counted and added up
+
+```sql {4-7}#same
+WITH month_orders AS ( … ),
+     sales AS ( … ), freight AS ( … ),
+sales_and_freight AS (
+  SELECT c."CompanyName", s."Total sales", f."Freight"
+  FROM "Customers" c
+  JOIN sales s ON s."CustomerID" = c."CustomerID"
+  JOIN freight f ON f."CustomerID" = c."CustomerID"
+)
+SELECT COUNT(*) AS "Customers",
+       SUM("Total sales") AS "Sales",
+       SUM("Freight") AS "Freight"
+FROM sales_and_freight;
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+Same top five — but the `LIMIT` shows only five customers, **and a rewrite can change one further down.** So check them all: here your query, without the `LIMIT`, becomes one more step, `sales_and_freight`, and the query below counts its rows and adds up its totals.
+
+</Say>
+
+<ResultCard label={"every customer, counted and added up"} spec={{"columns":["Customers","Sales","Freight"],"rows":[[47,"262931.17","11819.17"]],"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="leo" pose="proud">
+
+**Nothing changed further down: 47 customers, 262931.17 in sales, 11819.17 in freight** — the same as last lesson's version, without its LIMIT.
+
+</Say>
+
+{/* keep:freight-check:2 */}
+<Point title="SQL habit" side="left">
+
+Check a rewrite on every row, not on the rows a `LIMIT` shows: put the query, without its `LIMIT`, in one more step, count its rows and add up every total column, then compare the numbers with the original's.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Do that after every rewrite: count the rows, add up the totals, and compare them with the original.** And keep the freight in it — after a join to the order lines, it would be added up once per line instead of once per order.
+
+</Say>
+
+{/* keep:freight-check:end */}
+The check, written out in full, to run in CloudBeaver:
+
+```sql
 WITH month_orders AS (
   SELECT "OrderID", "CustomerID", "Freight"
   FROM "Orders"
@@ -298,35 +449,70 @@ freight AS (
   FROM month_orders
   GROUP BY "CustomerID"
 ),
-report AS (
+sales_and_freight AS (
   SELECT c."CompanyName", s."Total sales", f."Freight"
   FROM "Customers" c
   JOIN sales s ON s."CustomerID" = c."CustomerID"
   JOIN freight f ON f."CustomerID" = c."CustomerID"
 )
-SELECT count(*) AS "Rows",
-       sum("Total sales") AS "Sales",
-       sum("Freight") AS "Freight"
-FROM report;
+SELECT COUNT(*) AS "Customers",
+       SUM("Total sales") AS "Sales",
+       SUM("Freight") AS "Freight"
+FROM sales_and_freight;
+```
+{/* /keep */}
+
+<Beat title="The merge that looks like a tidy-up" />
+
+**The query on the left:** two steps
+
+```sql {5,7,12-13}
+sales AS (
+  SELECT o."CustomerID",
+         ROUND(SUM(d."UnitPrice" * d."Quantity"
+           * (1 - d."Discount")), 2) AS "Total sales"
+  FROM month_orders o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  GROUP BY o."CustomerID"
+),
+freight AS (
+  SELECT "CustomerID",
+         SUM("Freight") AS "Freight"
+  FROM month_orders
+  GROUP BY "CustomerID"
+)
 ```
 
-<div className="[&_tbody_tr:nth-child(1)]:bg-[rgb(var(--hl-good)/var(--hl-row))] [&_tbody_tr:nth-child(1)_td]:font-bold [&_tbody_tr:nth-child(1)_td]:text-[rgb(var(--hl-good-ink))]">
+**The query on the right:** merged into one
 
-| Rows | Sales     | Freight  |
-| ---- | --------- | -------- |
-| 47   | 262931.17 | 11819.17 |
+```sql {5,7}#warn
+totals AS (
+  SELECT o."CustomerID",
+         ROUND(SUM(d."UnitPrice" * d."Quantity"
+           * (1 - d."Discount")), 2) AS "Total sales",
+         SUM(o."Freight") AS "Freight"
+  FROM month_orders o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  GROUP BY o."CustomerID"
+)
+```
 
-</div>
+<Say who="leo" pose="proud">
 
-47 customers, 262931.17 in sales and 11819.17 in freight: the same as the last lesson's version with its `LIMIT 5` removed, and 11819.17 is exactly May's freight over `"Orders"` alone. The freight is in the check on purpose. It is the number a join multiplies, and a rewrite that joins the order lines to the freight would still return 47 rows and the same sales. A check on rows and sales alone would pass it — which is exactly what the next section does.
+`sales` and `freight` both read `month_orders`, **and both give one row per customer.** Why two steps? **I'll write one,** `totals`, **with both sums in it.**
 
-## The merge that multiplied the freight
+</Say>
 
-`sales` and `freight` both group by the customer, and both return one row per customer. Two steps that do the same grouping look like one step written twice, and the obvious tidy-up is to write them as one — one step, one join, both numbers:
+<Say who="mnemosyne" pose="questioning">
 
-{/* The amber is for a query that RUNS: the merged freight and the join that feeds it. */}
+**Run it.**
 
-```sql file=./scripts/sales-and-freight-merged.sql {11,13}#warn
+</Say>
+
+{/* keep:the-merge:end */}
+The merged version, written out in full:
+
+```sql {11,13}#warn
 WITH month_orders AS (
   SELECT "OrderID", "CustomerID", "Freight"
   FROM "Orders"
@@ -348,30 +534,28 @@ JOIN totals t ON t."CustomerID" = c."CustomerID"
 ORDER BY t."Freight" DESC
 LIMIT 5;
 ```
+{/* /keep */}
 
-<div className="[&_th:nth-child(3)]:bg-[rgb(var(--hl-fault)/var(--hl-head))] [&_th:nth-child(3)]:text-[rgb(var(--hl-fault-ink))] [&_td:nth-child(3)]:bg-[rgb(var(--hl-fault)/var(--hl-col))] [&_td:nth-child(3)]:text-[rgb(var(--hl-fault-ink))] [&_th:nth-child(2)]:bg-[rgb(var(--hl-good)/var(--hl-head))] [&_th:nth-child(2)]:text-[rgb(var(--hl-good-ink))] [&_td:nth-child(2)]:bg-[rgb(var(--hl-good)/var(--hl-col))] [&_td:nth-child(2)]:text-[rgb(var(--hl-good-ink))] [&_tbody_tr:nth-child(1)_td]:font-bold">
+<ResultCard label={"the merged version's top five, by freight"} spec={{"columns":["CompanyName","Total sales","Freight"],"rows":[["Quayside Wholefoods","3102.87","3409.7"],["Nordic Foods","11322.73","3295.76"],["Golden Pantry","18342.33","2414.54"],["Emerald Grocers","2744.71","1951.72"],["Alpine Provisions","15686.56","1814.54"]],"highlight":{"row":0,"col":2,"tone":"fault"}}} />
 
-| CompanyName         | Total sales | Freight |
-| ------------------- | ----------- | ------- |
-| Quayside Wholefoods | 3102.87     | 3409.7  |
-| Nordic Foods        | 11322.73    | 3295.76 |
-| Golden Pantry       | 18342.33    | 2414.54 |
-| Emerald Grocers     | 2744.71     | 1951.72 |
-| Alpine Provisions   | 15686.56    | 1814.54 |
+<Say who="leo" pose="surprised">
 
-</div>
+**Quayside is top on freight now — and it was fifth.**
 
-It runs, and every sales figure in it is right to the cent. The freight is not, and the report now opens on a different company: Quayside Wholefoods was fifth on freight a moment ago, on 571.5.
+</Say>
 
-`month_orders` holds **one row per order**. Joining it to `"Order Details"` gives **one row per order line**, so `SUM(o."Freight")` adds each order's freight once for every line that order has. Quayside's two May orders carry seven lines between them — 3.86 on one line and 567.64 on six — so the step returns 3.86 + 6 × 567.64 = 3409.7 where the truth is 571.5. This is the fan-out from the joins lesson, arriving through a step that has a name on it.
+<Say who="mnemosyne" pose="questioning">
 
-The sales column is untouched, because a sale **is** a line: `sales` was always meant to be added up over the joined lines, and the join is where it belongs. Only the freight was at the wrong grain.
+**Leo, keep Quayside in mind.** Now run the same check on both versions, side by side.
 
-### The same check, on both versions
+</Say>
 
-{/* The grey marks what the merge changed: one step where there were two. */}
+<Beat title="Two steps against one: only the freight moved" />
 
-```sql file=./scripts/sales-and-freight-merged-check.sql {7-14}
+{/* keep:equivalent-check:head */}
+The same check on the merged version, with `totals` in place of `sales` and `freight`:
+
+```sql {21-22}#good {23}#err
 WITH month_orders AS (
   SELECT "OrderID", "CustomerID", "Freight"
   FROM "Orders"
@@ -387,37 +571,49 @@ totals AS (
   JOIN "Order Details" d ON d."OrderID" = o."OrderID"
   GROUP BY o."CustomerID"
 ),
-report AS (
+sales_and_freight AS (
   SELECT c."CompanyName", t."Total sales", t."Freight"
   FROM "Customers" c
   JOIN totals t ON t."CustomerID" = c."CustomerID"
 )
-SELECT count(*) AS "Rows",
-       sum("Total sales") AS "Sales",
-       sum("Freight") AS "Freight"
-FROM report;
+SELECT COUNT(*) AS "Customers",
+       SUM("Total sales") AS "Sales",
+       SUM("Freight") AS "Freight"
+FROM sales_and_freight;
 ```
+{/* /keep */}
 
-<div className="[&_tbody_tr:nth-child(2)_td:nth-child(4)]:bg-[rgb(var(--hl-fault)/var(--hl-col))] [&_tbody_tr:nth-child(2)_td:nth-child(4)]:font-bold [&_tbody_tr:nth-child(2)_td:nth-child(4)]:text-[rgb(var(--hl-fault-ink))]">
+<ResultCard label={"the same check, on both versions"} spec={{"columns":["Version","Customers","Sales","Freight"],"rows":[["two steps",47,"262931.17","11819.17"],["merged into one",47,"262931.17","37749.51"]],"highlight":{"row":1,"col":3,"tone":"fault","alsoColumns":[{"col":1,"tone":"good"},{"col":2,"tone":"good"}]}}} />
 
-| Version         | Rows | Sales     | Freight  |
-| --------------- | ---- | --------- | -------- |
-| two steps       | 47   | 262931.17 | 11819.17 |
-| merged into one | 47   | 262931.17 | 37749.51 |
+<Say who="leo" pose="thinking">
 
-</div>
+**Same 47 customers, the same sales to the cent — and more than three times the freight.**
 
-The rows match. The sales match to the cent. Only the freight moved, and a check on rows and sales alone would have passed this report on its way out of the door.
+</Say>
 
-**One step, one grain.** A step is not safe because it has a name. Name it after the grain it holds — `month_orders` is one row per order, `sales` is one row per customer over the order lines — and you can say out loud what a `SUM` over it is adding up.
+<Say who="mnemosyne" pose="pointing-right">
 
-## Look inside one step
+**Only the freight moved.** That's why it's in the check.
 
-When a query with steps returns something that looks wrong, look at one step on its own: keep the `WITH` and point the final `SELECT` at the step you want to see. Narrow it to the rows in doubt. The merged report put Quayside Wholefoods at the top of May on 3409.7, so read what the step it was built from actually holds:
+</Say>
 
-{/* The same highlight as the video: the SELECT that reads one step, in green. */}
+<Say who="leo" pose="thinking">
 
-```sql file=./scripts/month-orders-step.sql {7-8}#good
+**If I'd checked rows and sales and stopped there, I'd have sent that out.** It ran without errors, and it almost fooled me into thinking it was correct.
+
+</Say>
+
+<Beat title="Look inside one step" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**You didn't stop there, Leo.** When a number looks wrong, where do you look first?
+
+</Say>
+
+<Braced braces={[{"from":0,"to":5,"label":"the step","sub":"month_orders"},{"from":6,"to":9,"label":"the query","sub":"reads only\nthat step"}]}>
+
+```sql {7-8}#good
 WITH month_orders AS (
   SELECT "OrderID", "CustomerID", "Freight"
   FROM "Orders"
@@ -430,90 +626,152 @@ WHERE "CustomerID" = 'QUAY3'
 ORDER BY "OrderID";
 ```
 
-| OrderID | CustomerID | Freight |
-| ------- | ---------- | ------- |
-| 8415    | QUAY3      | 3.86    |
-| 8472    | QUAY3      | 567.64  |
+</Braced>
 
-Two May orders, and their freight adds up to 571.5 — the figure the two-step report shows. The step is correct, so the mistake was in the step that read it: 3.86 + 6 × 567.64 is where 3409.7 came from. Any step can be run on its own like this, which is half the reason to give them names.
+{/* keep:one-step-alone:1 */}
+<Point title="SQL habit" side="right">
 
-## Your turn: the same report for June
+When a query with steps returns a number that looks wrong, read one step on its own: keep the `WITH`, point the final `SELECT` at the step in doubt, and narrow it to the rows in question.
 
-Run the same report for June 2024. Change the two dates in `month_orders`, and nothing else. Who pays the most freight in June?
+</Point>
+{/* /keep */}
 
-```sql file=./scripts/sales-and-freight-june.sql
+<Say who="leo" pose="thinking">
+
+**Inside one step.** I point the final SELECT at `month_orders`, for Quayside Wholefoods, **and read what it held before anything summed it.**
+
+</Say>
+
+<ResultCard spec={{"columns":["OrderID","CustomerID","Freight"],"rows":[[8415,"QUAY3","3.86"],[8472,"QUAY3","567.64"]]}} />
+
+<Say who="mnemosyne" pose="proud">
+
+**Two orders in May: 3.86 and 567.64. Together, 571.5.**
+
+</Say>
+
+{/* keep:month-orders-result:1 */}
+<Point title="SQL point" side="right">
+
+One step, one grain. `month_orders` holds one row per order. Joined to `"Order Details"` it becomes one row per order line, so `SUM(o."Freight")` adds each order's freight once for every line: Quayside's two May orders give 3.86 + 6 × 567.64 = 3409.7 instead of 571.5. The sales are right, because a sale is a line.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="thinking">
+
+**So the step is right, and my merged step was wrong:** it added each order's freight once per order line, and one of those orders has six lines. **That's the same mistake as last lesson, only now inside a step. Calling it** `totals` **didn't make it right.**
+
+</Say>
+
+<Beat />
+
+> Your turn, Leo.
+>
+> **Run the report for June 2024: change the month in its one step.**
+>
+> Who pays the most freight in June? Juniper Trading, on 1126.69.
+>
+> ▶ Continue once you've run it.
+
+```sql
 WITH month_orders AS (
-  SELECT "OrderID", "CustomerID", "Freight"
-  FROM "Orders"
+  SELECT "OrderID", "CustomerID", "Freight" FROM "Orders"
   WHERE "OrderDate" >= DATE '2024-06-01'
     AND "OrderDate" <  DATE '2024-07-01'
-),
-sales AS (
-  SELECT o."CustomerID",
-         ROUND(SUM(d."UnitPrice" * d."Quantity"
-           * (1 - d."Discount")), 2) AS "Total sales"
-  FROM month_orders o
-  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
-  GROUP BY o."CustomerID"
-),
-freight AS (
-  SELECT "CustomerID",
-         SUM("Freight") AS "Freight"
-  FROM month_orders
-  GROUP BY "CustomerID"
-)
-SELECT c."CompanyName", s."Total sales", f."Freight"
-FROM "Customers" c
-JOIN sales s ON s."CustomerID" = c."CustomerID"
-JOIN freight f ON f."CustomerID" = c."CustomerID"
-ORDER BY f."Freight" DESC
-LIMIT 5;
+), sales AS ( … ), freight AS ( … )
 ```
 
-| CompanyName       | Total sales | Freight |
-| ----------------- | ----------- | ------- |
-| Juniper Trading   | 21727.16    | 1126.69 |
-| Golden Pantry     | 15954.95    | 1022.63 |
-| Willow Grocers    | 10714.83    | 815.24  |
-| Valley Food Hall  | 8165.02     | 806.82  |
-| Alpine Kitchen    | 10707.38    | 742.86  |
+<Beat title="For reading, not for speed" />
 
-The step's name now says "month", not "May", for exactly this reason: the step holds whichever month its two dates say.
+<Say who="leo" pose="questioning">
 
-## For reading, not for speed
+**Mnemosyne, the CTE made that mistake easy to find. Does it make the query faster too?**
 
-Do not expect a CTE to make a query faster. The database is free to treat a CTE the same way as the subquery it replaced. A CTE is for the person reading the query, and query speed is covered in Series 3.
+</Say>
 
-**A CTE is not a temporary table.** Naming a step does not store its answer anywhere. `customer_totals` is read twice at the top of this page, and the database is free to work it out twice. If what you need is the answer stored rather than the question named, a CTE is the wrong tool for it — that is what a table or a view is for.
+{/* keep:readability:1 */}
+<Point title="SQL argument" side="left">
 
-## Four rules for WITH
+A CTE is not a temporary table. Naming a step does not store its answer: the database may work it out once, or every time it is read, or fold it into the query like the subquery it replaced. If you need the answer stored, that is a table or a view.
 
-1. **Name a step, then use the name.**
-2. **A step can read the steps above it**, and a step can be used more than once.
-3. **Write a filter once, inside the step it narrows.**
-4. **One step, one grain** — and check the totals a join can multiply.
+</Point>
+{/* /keep */}
 
-## Practice
+<Say who="mnemosyne" pose="smiling-eyes-open">
 
-There are ten koans for this lesson. They ask different questions from this page: categories, sales reps, order channels, products, couriers, countries and customer segments, so copying a query from this page will not answer them. Two of them are **equivalence koans**: they run a correct nested query first, and your rewrite with `WITH` has to return exactly the same rows. The koans ship with their own copy of Northwind Company, so they need no setup.
+**Don't count on it.** The database is free to treat a CTE just like the subquery it replaced. **A CTE is for the person reading the query** — speed has its own lessons in Series 3.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**And the person reading it next month is usually me.**
+
+</Say>
+
+<Beat title="What to take away, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, then write it so you can read it next month. Here are four rules.** Name a step, then use the name. A step can read the ones above it, and be used twice. **Write the dates for the month of May once, in the step that picks the orders. And add up the freight in a step without the order lines — after a join to them, it would be added up once per line instead of once per order.**
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**The first two make it readable.** The last two keep the answer right when I shorten it.
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
 
 ```powershell
 cd c:/DataPallas/db/datazeus
 .\zeus.bat koans learnsql series2 _20
 ```
 
-On macOS or Linux, run `./zeus.sh koans learnsql series2 _20` from the same folder.
+- [x] name it, then use the name: the three biggest categories
+- [x] use a step twice: categories above the average category
+- [ ] one step reads another: sales per order, per sales rep
+- [ ] …and seven more, ending with two you write yourself
 
-The file to edit is:
+`…/learnsql/series2/_20/CtesKoans.groovy`
 
-```
-c:\DataPallas\db\datazeus\tests\src\koans\groovy\datazeus\learnsql\series2\_20\CtesKoans.groovy
-```
+<Beat />
 
-Each koan has a `___` where the answer belongs. Replace one, save, run the command again, and watch that koan go green.
+<Say who="mnemosyne" pose="excited">
 
-The koans follow this page: reading a step by its name, using a step twice, a step that reads another step, a total of totals, two rewrites that must match a nested query, a merged step that multiplied a sales rep's freight, and looking inside one step. The last two give only the question: the countries above the average country, and each customer segment's customers and August 2023 units.
+**Leo, that was WITH.** Name each step, read them top to bottom, and check every total after a rewrite. **Next lesson: views** — a step with a name that outlives the query.
 
-## What is next
+</Say>
 
-The next lesson is **views**: a step with a name that outlives the query. The `customer_totals` step from this page is a good example of one that could live in the database, so that every report only has to read it.
+<Say who="leo" pose="excited">
+
+**So customer_totals could be a view in the database** — and every query would just reuse it.
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. <span className="text-brand"><strong>CTEs (WITH) — a long query, in named steps</strong> (this lesson)</span>
+6. VIEWs, CREATE TABLE AS & Temp Tables — query or answer
+7. EXISTS & Correlated Subqueries — and the NOT IN trap
+8. Self-JOINs & Hierarchies — rows in the same table
+9. Window Functions I: OVER, PARTITION BY & ROW_NUMBER
+10. String Functions, LIKE & Regex — clean up messy data
+11. Window Functions II: LAG/LEAD, Running Totals & Frames
+12. UNION, INTERSECT, EXCEPT — stack and reconcile lists
+13. GROUPING SETS, ROLLUP & CUBE — subtotals in one pass
+14. INSERT, UPDATE, DELETE & Transactions — safely
+15. UPSERT & MERGE — insert or update, safely re-run
+16. Median and Percentiles — WITHIN GROUP, not AVG
+17. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}

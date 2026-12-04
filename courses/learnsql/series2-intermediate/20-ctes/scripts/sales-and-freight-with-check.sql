@@ -18,13 +18,13 @@ freight AS (
   FROM month_orders
   GROUP BY "CustomerID"
 ),
-report AS (
+sales_and_freight AS (
   SELECT c."CompanyName", s."Total sales", f."Freight"
   FROM "Customers" c
   JOIN sales s ON s."CustomerID" = c."CustomerID"
   JOIN freight f ON f."CustomerID" = c."CustomerID"
 )
-SELECT count(*) AS "Rows",
-       sum("Total sales") AS "Sales",
-       sum("Freight") AS "Freight"
-FROM report;
+SELECT COUNT(*) AS "Customers",
+       SUM("Total sales") AS "Sales",
+       SUM("Freight") AS "Freight"
+FROM sales_and_freight;

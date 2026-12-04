@@ -32,14 +32,15 @@ import spock.lang.Stepwise
  *   1. NAME IT, THEN USE THE NAME. A CTE is a subquery with a name, written before the
  *      query that uses it. Use it as often as you like — no copy-pasted brackets.
  *   2. CHECK EVERY TOTAL AFTER A REWRITE, not just the rows. A step is not safe because
- *      it has a name: one step, one grain, or a join multiplies what you add up.
+ *      it has a name: one step, one grain, or after a join to more detailed rows a number
+ *      is added up once per row instead of once.
  *   3. RUN ONE STEP ON ITS OWN: SELECT * FROM that_step.
  *
  * ── THESE ARE NOT THE LESSON'S QUERIES ──────────────────────────────────────
  *
  * The same ideas, in the same order, on DIFFERENT QUESTIONS. The lesson names the steps
- * of the customers above the average customer, the Dairy products' May units and the
- * sales and freight per customer for one month. Here you name steps over categories,
+ * of the customers above the average customer and of the sales and freight per customer
+ * for one month. Here you name steps over categories,
  * sales reps, order channels, products, couriers, countries and customer segments.
  *
  * TEN KOANS, EASIEST FIRST:
@@ -50,7 +51,7 @@ import spock.lang.Stepwise
  *   5    equivalent: rewrite the nested product query with WITH
  *   6    diagnose: the step that multiplied the freight
  *   7    run one step on its own
- *   8    equivalent: rewrite the courier report with WITH
+ *   8    equivalent: rewrite the courier report with WITH, the year written once
  *   9    write the whole query: countries above the average country
  *  10    write the whole query: customers and August 2023 units per segment
  *
@@ -102,7 +103,8 @@ class CtesKoans extends NorthwindCoKoanBase {
     // 2) USE A STEP TWICE. The same step feeds the list AND the average it is compared with —
     //    no second copy of the brackets. Fill in the comparison's right-hand side: the average
     //    "Total" of the step.
-    //    (Predict: the average category is 1877128.89. Koan 1 showed you the top three.)
+    //    (Four rows. The average typed in as a number would pass today and go stale with the next
+    //     order: the comparison reads it from the step, the way the list does.)
     def "use a step twice: categories above the average category"() {
         expect:
         shouldReturn([["Meat/Poultry", 3077564.58], ["Confections", 2593131.62], ["Produce", 2232360.64],
@@ -122,24 +124,30 @@ class CtesKoans extends NorthwindCoKoanBase {
         ''')
     }
 
-    // 3) ONE STEP READS ANOTHER. rep_totals has one row per sales rep, with their orders and
-    //    their sales. The second step, per_order, works out the sales per order FROM THE FIRST
-    //    STEP. Fill in what per_order reads from.
+    // 3) ONE STEP READS ANOTHER. order_counts counts each sales rep's orders, where one row is one
+    //    order; rep_sales adds up their sales over the order lines. Each step works at its own grain.
+    //    The third step, per_order, reads both of them and divides each rep's sales by their orders.
+    //    Fill in the step per_order joins for the number of orders.
     //    (The three best averages. Nine reps take orders, and they are close.)
     def "one step reads another: sales per order, per sales rep"() {
         expect:
         shouldReturn([["Umberto", "Jansen", 1523.30], ["Yara", "Schmidt", 1518.62], ["Lukas", "Young", 1508.97]], '''
-            WITH rep_totals AS (
+            WITH order_counts AS (
+              SELECT "EmployeeID", COUNT(*) AS "Orders"
+              FROM "Orders"
+              GROUP BY "EmployeeID"
+            ),
+            rep_sales AS (
               SELECT o."EmployeeID",
-                     count(DISTINCT o."OrderID") AS "Orders",
                      SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) AS "Sales"
               FROM "Orders" o
               JOIN "Order Details" d ON d."OrderID" = o."OrderID"
               GROUP BY o."EmployeeID"
             ),
             per_order AS (
-              SELECT "EmployeeID", ROUND(CAST("Sales" / "Orders" AS DECIMAL(12,4)), 2) AS "Per order"
-              FROM ___
+              SELECT s."EmployeeID", ROUND(CAST(s."Sales" / c."Orders" AS DECIMAL(12,4)), 2) AS "Per order"
+              FROM rep_sales s
+              JOIN ___ c ON c."EmployeeID" = s."EmployeeID"
             )
             SELECT e."FirstName", e."LastName", po."Per order"
             FROM per_order po
@@ -185,14 +193,14 @@ class CtesKoans extends NorthwindCoKoanBase {
         given: "the nested version, which is correct"
         def nested = rows('''
             SELECT p."ProductName", t."Units"
-            FROM (SELECT d."ProductID", sum(d."Quantity") AS "Units"
+            FROM (SELECT d."ProductID", SUM(d."Quantity") AS "Units"
                   FROM "Order Details" d
                   JOIN "Orders" o ON o."OrderID" = d."OrderID"
                   WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
                   GROUP BY d."ProductID") AS t
             JOIN "Products" p ON p."ProductID" = t."ProductID"
             WHERE t."Units" > (SELECT AVG(t2."Units")
-                               FROM (SELECT d."ProductID", sum(d."Quantity") AS "Units"
+                               FROM (SELECT d."ProductID", SUM(d."Quantity") AS "Units"
                                      FROM "Order Details" d
                                      JOIN "Orders" o ON o."OrderID" = d."OrderID"
                                      WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
@@ -233,7 +241,7 @@ class CtesKoans extends NorthwindCoKoanBase {
               WHERE "OrderDate" >= DATE '2024-01-01' AND "OrderDate" < DATE '2025-01-01'
             ),
             units AS (
-              SELECT o."EmployeeID", sum(d."Quantity") AS "Units"
+              SELECT o."EmployeeID", SUM(d."Quantity") AS "Units"
               FROM rep_orders o
               JOIN "Order Details" d ON d."OrderID" = o."OrderID"
               GROUP BY o."EmployeeID"
@@ -268,22 +276,27 @@ class CtesKoans extends NorthwindCoKoanBase {
         ''')
     }
 
-    // 8) EQUIVALENT: REWRITE THE COURIER REPORT WITH WITH. The nested version below sums the
-    //    freight where one row is one order and counts the lines over the join, each in its own
-    //    brackets. Rewrite it: fill in the body of the lines step — one row per "ShipVia", with
-    //    the number of order lines as "Lines".
-    //    (Four rows, and the rewrite must match them exactly.)
+    // 8) EQUIVALENT: REWRITE THE COURIER REPORT WITH WITH. The nested version below sums each
+    //    courier's 2024 freight where one row is one order, and counts its 2024 order lines over the
+    //    join, each in its own brackets — so it writes the year twice. The rewrite writes it ONCE,
+    //    in orders_2024, and both steps read that step. Fill in the body of the lines step: one row
+    //    per "ShipVia", with the number of order lines as "Lines", read from orders_2024.
+    //    (Four rows, and the rewrite must match them exactly. Change the year in orders_2024 and
+    //     both columns follow it.)
     def "equivalent: rewrite the courier report with WITH"() {
         given: "the nested version, which is correct"
         def nested = rows('''
             SELECT s."CompanyName", f."Freight", l."Lines"
             FROM "Shippers" s
             JOIN (SELECT "ShipVia", SUM("Freight") AS "Freight"
-                  FROM "Orders" GROUP BY "ShipVia") AS f
+                  FROM "Orders"
+                  WHERE "OrderDate" >= DATE '2024-01-01' AND "OrderDate" < DATE '2025-01-01'
+                  GROUP BY "ShipVia") AS f
               ON f."ShipVia" = s."ShipperID"
-            JOIN (SELECT o."ShipVia", count(*) AS "Lines"
+            JOIN (SELECT o."ShipVia", COUNT(*) AS "Lines"
                   FROM "Orders" o
                   JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+                  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
                   GROUP BY o."ShipVia") AS l
               ON l."ShipVia" = s."ShipperID"
             ORDER BY s."CompanyName"
@@ -291,9 +304,14 @@ class CtesKoans extends NorthwindCoKoanBase {
 
         expect: "your rewrite returns the same rows"
         shouldReturn(nested, '''
-            WITH freight AS (
-              SELECT "ShipVia", SUM("Freight") AS "Freight"
+            WITH orders_2024 AS (
+              SELECT "OrderID", "ShipVia", "Freight"
               FROM "Orders"
+              WHERE "OrderDate" >= DATE '2024-01-01' AND "OrderDate" < DATE '2025-01-01'
+            ),
+            freight AS (
+              SELECT "ShipVia", SUM("Freight") AS "Freight"
+              FROM orders_2024
               GROUP BY "ShipVia"
             ),
             lines AS (
@@ -314,7 +332,7 @@ class CtesKoans extends NorthwindCoKoanBase {
     //      · return the country and its total ROUNDed to 2 decimals, biggest first
     //      · keep only the countries above the AVERAGE of that step's totals
     //    NAME THE STEP ONCE AND USE IT TWICE, as in koan 2.
-    //    (Twenty-one countries in all. How many beat their own average?)
+    //    (Twenty-one countries in all.)
     def "write the whole query: countries above the average country"() {
         expect:
         shouldReturn([["Spain", 1888866.87], ["Germany", 1843311.18], ["USA", 1782708.72], ["Finland", 1658906.50],
@@ -331,7 +349,7 @@ class CtesKoans extends NorthwindCoKoanBase {
     //       · August 2023, half-open: on or after DATE '2023-08-01', before DATE '2023-09-01'
     //     TWO STEPS, EACH AT ITS OWN GRAIN: customers counted where one row is one customer,
     //     units summed over the August lines — then join the two. Keep the August test inside
-    //     its step (koan 6). Count the customers after joining the lines and you count lines.
+    //     its step (koan 8). Count the customers after joining the lines and you count lines.
     //     (Three rows. Every segment bought something in August 2023.)
     def "write the whole query: customers and August 2023 units per segment"() {
         expect:

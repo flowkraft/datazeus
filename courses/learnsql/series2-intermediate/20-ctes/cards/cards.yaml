@@ -16,7 +16,7 @@
 # FILE ORDER IS THE CURRICULUM, in the lesson's order: what a CTE is and its scope, using a step twice,
 # steps that read steps, checking a rewrite, one step one grain, looking inside a step, readability,
 # and last the production card.
-# 16 basic, 4 cloze — a shade above the 3:1 the existing decks run.
+# 17 basic, 4 cloze — more basic cards than the 3:1 the existing decks run.
 #
 # WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
 #   - Series 2 · 00 owns subqueries; the cards here are about naming one.
@@ -38,6 +38,10 @@ cards:
   - basic:
       front: "What is a CTE?"
       back: "A common table expression: a subquery with a name, written after WITH and before the query that uses it. The query below reads the name as if it were a table."
+
+  - basic:
+      front: "Is WITH standard SQL, or a PostgreSQL extra?"
+      back: "Standard SQL, since SQL:1999. Every major database supports it today; MySQL only from version 8."
 
   - basic:
       front: "You wrote <code>WITH customer_totals AS (…) SELECT … FROM customer_totals;</code>. Can a query you run tomorrow read from customer_totals?"
@@ -63,7 +67,7 @@ cards:
       back: "One step holds that month's orders, and the sales step and the freight step both read it. The dates are written once: change them there, and every use of the step sees the new month."
 
   # ── 3. STEPS THAT READ STEPS ──
-  - cloze: "Several CTEs in one WITH are separated by {{c1::commas}}, and each step can read the steps {{c2::above}} it."
+  - cloze: "Several CTEs in one WITH are separated by {{c1::commas}}, with no comma after the {{c2::last}} one, and each step can read the steps {{c3::above}} it."
 
   - basic:
       front: "In <code>WITH a AS (…), b AS (SELECT … FROM a) SELECT … FROM b</code>, which parts can read <code>a</code>?"
@@ -71,21 +75,21 @@ cards:
 
   # ── 4. CHECKING A REWRITE ──
   - basic:
-      front: "You rewrite a working query with CTEs. What is the quickest check that the rewrite is correct?"
-      back: "Run both and compare the row count and the totals (for example count(*), and the sum of the main measure). A rewrite is only correct if it returns exactly what the original returned."
+      front: "You rewrite a working query with CTEs. How do you check that the rewrite returns the same answer?"
+      back: "Run both and compare the row count and EVERY total: COUNT(*), and the SUM of each number column, not only the main one. A rewrite is correct only if it returns exactly what the original returned."
 
-  - cloze: "Check a rewrite against the original: the same number of {{c1::rows}}, and the same {{c2::totals}}."
+  - cloze: "Check a rewrite against the original: the same number of {{c1::rows}}, and the same total in {{c2::every}} number column."
 
   - basic:
       front: "After a rewrite, the row count matches the original (47) and the sales total matches to the cent — but the freight total went from 11,819 to 37,750. Is the rewrite correct?"
-      back: "No, and this is the shape that gets shipped: the two things that are quick to check both passed. A rewrite has to match on EVERY total, and the one to check hardest is a measure that belongs to the parent row (an order's freight), because a join to its children can multiply it while everything else stays right."
+      back: "No, and this is the shape that gets shipped: the two things that are quick to check both passed. A rewrite has to match on EVERY total, and the one to check hardest is a measure that belongs to the parent row (an order's freight), because after a join to its children (the order lines) it would be added up once per line instead of once per order, while everything else stays right."
 
   # ── 5. ONE STEP, ONE GRAIN ──
   - basic:
       front: "Two steps both end in <code>GROUP BY customer_id</code>, so you merge them into one: <code>SELECT o.customer_id, SUM(l.amount) AS sales, SUM(o.freight) AS freight FROM month_orders o JOIN order_lines l ON l.order_id = o.order_id GROUP BY o.customer_id</code>. The sales are still right to the cent and the freight is three times too big. Why?"
       back: "month_orders holds one row per ORDER. Joining it to the order lines makes one row per LINE, so SUM(l.amount) is right — a sale IS a line — while SUM(o.freight) adds each order's freight once for every line that order has. Freight needs its own step over month_orders, before the join."
 
-  - cloze: "Add up an order's freight {{c1::before}} the join to its order lines, or the join {{c2::multiplies}} it."
+  - cloze: "Add up an order's freight {{c1::before}} the join to its order lines; after the join, it would be added up once per {{c2::line}} instead of once per order."
 
   - basic:
       front: "Does giving a step a name make it safe to add up whatever is in it?"

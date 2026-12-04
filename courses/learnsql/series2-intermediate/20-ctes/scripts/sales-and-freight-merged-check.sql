@@ -13,12 +13,12 @@ totals AS (
   JOIN "Order Details" d ON d."OrderID" = o."OrderID"
   GROUP BY o."CustomerID"
 ),
-report AS (
+sales_and_freight AS (
   SELECT c."CompanyName", t."Total sales", t."Freight"
   FROM "Customers" c
   JOIN totals t ON t."CustomerID" = c."CustomerID"
 )
-SELECT count(*) AS "Rows",
-       sum("Total sales") AS "Sales",
-       sum("Freight") AS "Freight"
-FROM report;
+SELECT COUNT(*) AS "Customers",
+       SUM("Total sales") AS "Sales",
+       SUM("Freight") AS "Freight"
+FROM sales_and_freight;

@@ -15,7 +15,6 @@ import spock.lang.Unroll
  *
  *    customers-above-the-average-customer-nested, average-customer-with,
  *    customers-above-the-average-customer-with                                §1 name it, then use it
- *    dairy-report-with, dairy-report-with-check                               §2 steps that read steps
  *    sales-and-freight-with, sales-and-freight-with-check                     §3 one filter, every use sees it
  *    sales-and-freight-merged, sales-and-freight-merged-check                 §4 the merge: one step, one grain
  *    month-orders-step                                                        §4b look inside one step
@@ -28,9 +27,8 @@ import spock.lang.Unroll
  *
  * ── A REWRITE IS ONLY A REWRITE IF THE ANSWER DID NOT MOVE ────────────────────────────────
  * The WITH versions are compared ROW FOR ROW with the queries they rewrite, which live in other
- * lessons' scripts folders: Series 2 · 00's nested customer query, Series 2 · 15's Dairy cure
- * (dairy-units-narrowed-first) and its sales-and-freight cure (sales-and-freight-aggregated-first).
- * If either lesson's script changes, this gate fails.
+ * lessons' scripts folders: Series 2 · 00's nested customer query and Series 2 · 15's sales-and-freight
+ * cure (sales-and-freight-aggregated-first). If either lesson's script changes, this gate fails.
  *
  * ── NO STORY IN THIS EPISODE (plan-academy-course-stories-artefacts.md §3.2.1, row 20) ───────
  * The drafted case parts (the delivered re-run, the report by rep and courier) are gone. Its beat
@@ -90,32 +88,10 @@ class CtesSpec extends NorthwindCoGateSpec {
         engine << ENGINES
     }
 
-    // --- 2. STEPS THAT READ STEPS -------------------------------------------------------------------
-
-    @Unroll
-    def "[#engine] the Dairy report as steps returns exactly last lesson's cure: 10 rows, 7 sold, 1891 units"() {
-        given:
-        def with = sqlFor(engine).rows(script("dairy-report-with"))
-        def cure = sqlFor(engine).rows(new File(S15 + "dairy-units-narrowed-first.sql").text)
-        def check = sqlFor(engine).firstRow(script("dairy-report-with-check"))
-        def asCard = { List rows -> rows.collect { [it.ProductName, it["May units"] == null ? null : (it["May units"] as int)] } }
-
-        expect: "row for row"
-        asCard(with) == asCard(cure)
-        asCard(with) == [["Alpine Butter", null], ["Classic Feta", null], ["Coastal Parmesan", 10], ["Harvest Butter", 408],
-                         ["Heritage Butter", 836], ["Heritage Gouda", 58], ["Highland Yoghurt", 52], ["Island Cheddar", null],
-                         ["Rustic Butter", 471], ["Smoked Feta", 56]]
-
-        and: "same-answer's card"
-        [check.Rows as int, check.Sold as int, check.Units as int] == [10, 7, 1891]
-
-        and: "may_units reads may_lines, and May is written once"
-        script("dairy-report-with").contains("FROM may_lines")
-        script("dairy-report-with").count("DATE '2024-05-01'") == 1
-
-        where:
-        engine << ENGINES
-    }
+    // --- 2. (none since 2026-12-03) -----------------------------------------------------------------
+    // The Dairy report as steps left the lesson on the owner's go: a second detour before Leo's own
+    // query, teaching nothing its three steps do not. §3 and §4 keep their numbers, which the video
+    // and the trailer cite.
 
     // --- 3. ONE FILTER, EVERY USE OF THE STEP SEES IT ---------------------------------------------------
 
@@ -139,8 +115,8 @@ class CtesSpec extends NorthwindCoGateSpec {
                          ["Nordic Foods", dec("11322.73"), dec("709.59")], ["Alpine Provisions", dec("15686.56"), dec("610.83")],
                          ["Quayside Wholefoods", dec("3102.87"), dec("571.5")]]
 
-        and: "freight-check's card: 47 rows, 262931.17, 11819.17"
-        [check.Rows as int, dec(check.Sales), dec(check.Freight)] == [47, dec("262931.17"), dec("11819.17")]
+        and: "freight-check's card: 47 customers, 262931.17, 11819.17"
+        [check.Customers as int, dec(check.Sales), dec(check.Freight)] == [47, dec("262931.17"), dec("11819.17")]
 
         and: "'the same as last lesson's version, before its LIMIT'"
         def cureAll = sqlFor(engine).rows(cureSrc.replace("LIMIT 5;", ""))
@@ -205,11 +181,11 @@ class CtesSpec extends NorthwindCoGateSpec {
         merged*.CompanyName != sqlFor(engine).rows(script("sales-and-freight-with"))*.CompanyName
 
         and: "equivalent-check's two rows: the rows agree, the sales agree TO THE CENT, only the freight moves"
-        [check.Rows as int, dec(check.Sales), dec(check.Freight)] == [47, dec("262931.17"), dec("37749.51")]
-        [twoStep.Rows as int, dec(twoStep.Sales), dec(twoStep.Freight)] == [47, dec("262931.17"), dec("11819.17")]
+        [check.Customers as int, dec(check.Sales), dec(check.Freight)] == [47, dec("262931.17"), dec("37749.51")]
+        [twoStep.Customers as int, dec(twoStep.Sales), dec(twoStep.Freight)] == [47, dec("262931.17"), dec("11819.17")]
 
         and: "REVIEW NOTE 2: a check on rows and sales alone passes this rewrite — the freight is the only thing that notices"
-        [check.Rows as int, dec(check.Sales)] == [twoStep.Rows as int, dec(twoStep.Sales)]
+        [check.Customers as int, dec(check.Sales)] == [twoStep.Customers as int, dec(twoStep.Sales)]
         dec(check.Freight) > dec(twoStep.Freight) * 3
 
         and: "the sales survive for all 47 customers; the freight does not, for the 42 whose May orders carry more than one line"
@@ -295,13 +271,7 @@ class CtesSpec extends NorthwindCoGateSpec {
 
     @Unroll
     def "[#engine] the koan comments' facts are true"() {
-        expect: "koan 2: the average category is 1877128.89"
-        dec(sqlFor(engine).firstRow('''SELECT ROUND(AVG(t."Total"), 2) AS a FROM (
-                                         SELECT p."CategoryID", SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) AS "Total"
-                                         FROM "Products" p JOIN "Order Details" d ON d."ProductID" = p."ProductID"
-                                         GROUP BY p."CategoryID") t''').a) == dec("1877128.89")
-
-        and: "koan 3: nine reps take orders, and the third and fourth averages differ (LIMIT 3 cuts cleanly)"
+        expect: "koan 3: nine reps take orders, and the third and fourth averages differ (LIMIT 3 cuts cleanly)"
         def reps = sqlFor(engine).rows('''SELECT o."EmployeeID", SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) / count(DISTINCT o."OrderID") AS p
                                           FROM "Orders" o JOIN "Order Details" d ON d."OrderID" = o."OrderID"
                                           GROUP BY o."EmployeeID" ORDER BY p DESC''')
@@ -430,13 +400,14 @@ class CtesSpec extends NorthwindCoGateSpec {
     }
 
     def "the video's editor mock quotes koan 1 verbatim, on the line its caret names"() {
-        // ED_CODE, ED_CARET ("Ln : 96   Col : 18") and animFill hard-code koan 1's blank line.
+        // ED_CODE, ED_CARET ("Ln : 97   Col : 18") and animFill hard-code koan 1's blank line.
+        // 97 since 2026-12-03: the header's rule 2 grew one line.
         given:
         def lines = koansSource().split("\n")
 
         expect:
-        lines[95] == "            FROM ___"
-        lines[95].indexOf("___") == 17
+        lines[96] == "            FROM ___"
+        lines[96].indexOf("___") == 17
     }
 
     // --- helpers ---------------------------------------------------------------------------------
@@ -473,7 +444,7 @@ class CtesSpec extends NorthwindCoGateSpec {
     private static final Map<String, List<String>> ANSWERS = [
             "name it, then use the name: the three biggest categories"            : ["category_totals"],
             "use a step twice: categories above the average category"             : ['(SELECT AVG("Total") FROM category_totals)'],
-            "one step reads another: sales per order, per sales rep"              : ["rep_totals"],
+            "one step reads another: sales per order, per sales rep"              : ["order_counts"],
             "a total of totals: each channel's share of all sales"                : ['SUM("Sales")'],
             "equivalent: rewrite the nested product query with WITH"              : ['''SELECT d."ProductID", sum(d."Quantity") AS "Units"
               FROM "Order Details" d
@@ -486,7 +457,7 @@ class CtesSpec extends NorthwindCoGateSpec {
             "run one step on its own"                                             : ['''SELECT count(*) AS "Lines", sum("Quantity") AS "Units"
               FROM day_lines'''],
             "equivalent: rewrite the courier report with WITH"                    : ['''SELECT o."ShipVia", count(*) AS "Lines"
-              FROM "Orders" o
+              FROM orders_2024 o
               JOIN "Order Details" d ON d."OrderID" = o."OrderID"
               GROUP BY o."ShipVia"'''],
             "write the whole query: countries above the average country"          : ['''
