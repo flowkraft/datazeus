@@ -1,0 +1,758 @@
+---
+title: "VIEWs, CREATE TABLE AS & Temp Tables — Save the Query, or Save Its Answer"
+description: "Save a query under a name with CREATE VIEW and read it like a table, count a view against what it is about before you add anything up from it, save the answer itself with CREATE TABLE AS, or for one session with CREATE TEMP TABLE, and change a view without breaking what reads it."
+topic: "learn-sql"
+tags: ["sql", "intermediate", "view", "create-view", "create-table-as", "temp-table"]
+level: "intermediate"
+module: "series2-intermediate"
+order: 22
+date: "2026-12-04"
+published: true
+videoId: "learnsql-series2-22-views"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:equivalent, koan:predict — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series2/_22/ViewsKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+Four tables carry this lesson. **Orders** has one row per order, and the order's `Freight` is stored there, once. **Order Details** has one row per order line: the price, quantity and discount of each product on the order. **Customers** placed the orders, and **Invoices** has a row for each order that was invoiced.
+
+<DataModel tables={[{"name":"Customers","x":10,"y":20,"cols":["CustomerID","CompanyName"],"keys":["CustomerID"]},{"name":"Orders","x":277,"y":20,"cols":["OrderID","CustomerID","ShipCountry","ShippedDate","Freight"],"keys":["OrderID"]},{"name":"Order Details","x":543,"y":20,"cols":["OrderID","ProductID","UnitPrice","Quantity","Discount"]},{"name":"Invoices","x":810,"y":20,"cols":["InvoiceID","OrderID"],"keys":["InvoiceID"]}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]},{"from":["Orders","OrderID"],"to":["Order Details","OrderID"]},{"from":["Orders","OrderID"],"to":["Invoices","OrderID"],"toLabel":"0 or 1"}]} notes={[{"x":277,"y":226,"text":"Freight: one value per order."},{"x":740,"y":261,"text":"At most one invoice per order."}]} label="Tables used in this lesson: Customers, Orders, Order Details and Invoices, related by id; the freight is stored once per order, and an order has at most one invoice" />
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- How do you keep last lesson's `customer_totals` step in the database, so tomorrow's query can still read it?
+- Does a view make a query faster?
+- A view takes no parameters, so how do you give it a country?
+- Why does a view of the order lines give the right sales and three times the right freight, and how do you catch that before you add anything up?
+- How do you save the answer itself, as it is today, or only for one session?
+- What can `CREATE OR REPLACE VIEW` change, and what does PostgreSQL refuse?
+
+</Point>
+{/* /keep */}
+
+<Beat title="A CTE exists only in its own query" />
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, at the end of the CTEs lesson I said customer_totals could be a view.** A CTE exists only while its own query runs, so this next query cannot find it — **can I keep it in the database?**
+
+</Say>
+
+```sql
+SELECT * FROM customer_totals;
+```
+
+```
+SQL Error [42P01]: ERROR: relation "customer_totals" does not exist
+```
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Yes, Leo — write** `CREATE VIEW customer_totals AS` **in front of the step you already have.** The step itself stays exactly as it was.
+
+</Say>
+
+<Beat title="The step, saved as a view" />
+
+{/* keep:create-view:0 */}
+<Point title="SQL technique" side="left">
+
+`CREATE VIEW name AS query`: the query is saved in the database under the name, and any later query reads the name like a table. Last lesson's step goes in exactly as it was.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Here it is: the view is saved in the database, under the name** `customer_totals`. Any query can read it like a table — this one asks for the average customer.
+
+</Say>
+
+<Braced braces={[{"from":0,"to":7,"label":"the view","sub":"saved, with its name"},{"from":9,"to":10,"label":"a query","sub":"reads it like a table"}]}>
+
+```sql {1,11}#good
+CREATE VIEW customer_totals AS
+SELECT o."CustomerID",
+       SUM(d."UnitPrice" * d."Quantity"
+         * (1 - d."Discount")) AS "Total"
+FROM "Orders" o
+JOIN "Order Details" d
+  ON d."OrderID" = o."OrderID"
+GROUP BY o."CustomerID";
+
+SELECT ROUND(AVG("Total"), 2) AS "Average customer"
+FROM customer_totals;
+```
+
+</Braced>
+
+<ResultCard label={"the same average customer as in the CTEs lesson"} spec={{"columns":["Average customer"],"rows":[["126193.54"]],"grid":true,"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="leo" pose="excited">
+
+**126193.54 — the same average customer as in the CTEs lesson.**
+
+</Say>
+
+<Beat />
+
+{/* keep:next-day:0 */}
+<Point title="SQL habit" side="right">
+
+A view has no order of its own. Read the top three from it without `ORDER BY` and DuckDB and PostgreSQL can hand back different customers. Sort whatever you read from a view.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="excited">
+
+**The next day, a new query — and** `customer_totals` **is still there.** I joined it to the customers like any table.
+
+</Say>
+
+```sql {2}#good
+SELECT c."CompanyName", ROUND(t."Total", 2) AS "Total"
+FROM customer_totals t
+JOIN "Customers" c
+  ON c."CustomerID" = t."CustomerID"
+ORDER BY t."Total" DESC
+LIMIT 3;
+```
+
+<ResultCard spec={{"columns":["CompanyName","Total"],"rows":[["Fjord Foods","797164"],["Yarrow Pantry","786022.56"],["Quayside Traders","783579.03"]]}} />
+
+{/* keep:next-day:1 */}
+<Point title="SQL point" side="left">
+
+A view sits in the database beside the tables. `information_schema.tables` lists `customer_totals` with the `table_type` `VIEW`, on PostgreSQL and on DuckDB alike, and the tables as `BASE TABLE`.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**What the database keeps is the query, not the numbers.** Every time you read the view, it runs again on the orders as they are now.
+
+</Say>
+
+{/* keep:next-day:2 */}
+<Point title="SQL point" side="right">
+
+The query a view keeps can be read back: `information_schema.views` holds it in `view_definition`, on PostgreSQL and on DuckDB alike. It comes back as the database rewrote it, not as you typed it: PostgreSQL adds type casts and brackets, and DuckDB leaves out the double quotes it does not need.
+
+</Point>
+
+```sql
+SELECT view_definition
+FROM information_schema.views
+WHERE table_name = 'customer_totals';
+```
+
+On PostgreSQL:
+
+```
+ SELECT o."CustomerID",
+    sum(((d."UnitPrice" * (d."Quantity")::numeric) * ((1)::numeric - d."Discount"))) AS "Total"
+   FROM ("Orders" o
+     JOIN "Order Details" d ON ((d."OrderID" = o."OrderID")))
+  GROUP BY o."CustomerID";
+```
+{/* /keep */}
+
+<Say who="leo" pose="excited">
+
+**So if an order comes in tonight, tomorrow's totals move with it.**
+
+</Say>
+
+<Beat title="Saved query, not saved rows" />
+
+<Say who="leo" pose="questioning">
+
+**If it runs again every time, is a view at least faster than running the query itself?**
+
+</Say>
+
+{/* keep:not-faster:1 */}
+<Point title="SQL argument" side="left">
+
+A view is not a cache. It stores no rows: every read runs the saved query, and the database is free to fold the view into the query that reads it, the way it does with a subquery or a CTE. A view that stores its rows, refreshed when you ask, is the materialized view Mnemosyne names here.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**No — it's the same query, run the same way, so it's just as fast, or just as slow.** If you ever need the answer kept ready, some databases can store it: that's called a materialized view. **We'll meet it in the Data Warehousing course.**
+
+</Say>
+
+<Beat title="The join, saved as a view" />
+
+<Say who="leo" pose="proud">
+
+**I've typed this join since the joins lesson — orders and their lines.** I'll save it too, as `order_lines`.
+
+</Say>
+
+```sql
+CREATE VIEW order_lines AS
+SELECT o."OrderID", o."CustomerID",
+       o."ShipCountry", o."Freight",
+       d."ProductID", d."UnitPrice",
+       d."Quantity", d."Discount"
+FROM "Orders" o
+JOIN "Order Details" d
+  ON d."OrderID" = o."OrderID";
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**What will you use it for?**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Sales — by country, by customer, whatever my manager asks next.**
+
+</Say>
+
+<Beat title="A view takes no parameters" />
+
+<Say who="leo" pose="excited">
+
+**My manager wants Germany first.** How do I pass Germany to the view?
+
+</Say>
+
+```sql {4}#good
+SELECT ROUND(SUM("UnitPrice" * "Quantity"
+         * (1 - "Discount")), 2) AS "Sales"
+FROM order_lines
+WHERE "ShipCountry" = 'Germany';
+```
+
+<ResultCard spec={{"columns":["Sales"],"rows":[["1843311.18"]],"grid":true}} />
+
+{/* keep:no-parameters:1 */}
+<Point title="SQL point" side="left">
+
+A view takes no parameters. Read it with `WHERE`, like a table: the filter reaches the rows inside, so Germany's sales through `order_lines` are exactly what the whole query gives with the filter written into it.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**You don't pass a view anything — put WHERE on it.** The filter reaches the rows inside, as if you had written the whole query.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**1843311.18 in sales for Germany.**
+
+</Say>
+
+<Beat title="Freight from the same view" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, now your manager wants the whole company: sales and freight, all five years.** Your view has a `Freight` column.
+
+</Say>
+
+```sql {3}#warn
+SELECT ROUND(SUM("UnitPrice" * "Quantity"
+         * (1 - "Discount")), 2) AS "Sales",
+       ROUND(SUM("Freight"), 2) AS "Freight"
+FROM order_lines;
+```
+
+<ResultCard spec={{"columns":["Sales","Freight"],"rows":[["15017031.15","2161332.75"]],"highlight":{"row":0,"col":1,"tone":"fault"}}} />
+
+<Say who="leo" pose="surprised">
+
+**I know that number: 2161332.75 — it's the wrong freight, the one from the joins lesson.** Freight is stored once per order. Joined to the order lines, each order's freight repeats on every line, so the sum adds it once per line.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**And the sales beside it — are they wrong too?**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**No. Sales sit on the order lines, so one row per line is right for them.** Freight sits on the order. **I'll count the view against the orders.**
+
+</Say>
+
+<Beat title="One row per order line" />
+
+<Say who="leo" pose="surprised">
+
+**25233 rows for 10000 orders — one row per order line.** Each order's freight sits on every one of its lines. **The real freight is 693052.88.**
+
+</Say>
+
+```sql
+SELECT (SELECT COUNT(*) FROM order_lines) AS "View rows",
+       (SELECT COUNT(*) FROM "Orders") AS "Orders",
+       (SELECT ROUND(SUM("Freight"), 2)
+          FROM "Orders") AS "Real freight";
+```
+
+<ResultCard spec={{"columns":["View rows","Orders","Real freight"],"rows":[[25233,10000,"693052.88"]],"highlight":{"row":0,"col":0,"tone":"fault"}}} />
+
+<Say who="mnemosyne" pose="shrugging">
+
+**It's the joins lesson's mistake, hidden inside a view.** Whoever reads only the name `order_lines` can't see the join.
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**And the sales were right — so nobody would doubt the freight.**
+
+</Say>
+
+<Beat />
+
+{/* keep:count-first:0 */}
+<Point title="SQL habit" side="left">
+
+Before you add up a column from a view, yours or a colleague's, count it against what it is about: `COUNT(*)` on the view beside `COUNT(*)` on the table it describes. 25233 rows for 10000 orders means one row per order line, and every column that belongs to the order is repeated on each of its lines.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**So before you add up anything from a view — yours or a colleague's — ask it: one row per what?** You may not be allowed to read its definition. **But you can always count it.**
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**Count it against the orders, the customers, whatever it's about — then add it up.**
+
+</Say>
+
+<Beat title="One row per order" />
+
+{/* keep:order-totals:0 */}
+<Point title="SQL technique" side="right">
+
+A view's query can start with `WITH`. Add up the lines per order in a step, then join the step to the orders: the view has one row per order, so the sales and the freight are each added up once.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="thinking">
+
+**Then I'll build it one row per order: add up the lines per order in a WITH step first,** then join that to the orders.
+
+</Say>
+
+<Braced braces={[{"from":1,"to":7,"label":"a step","sub":"one row per order"},{"from":8,"to":11,"label":"the view","sub":"each order, with its sales"}]}>
+
+```sql {7}#good
+CREATE VIEW order_totals AS
+WITH line_totals AS (
+  SELECT "OrderID",
+         SUM("UnitPrice" * "Quantity"
+           * (1 - "Discount")) AS "Sales"
+  FROM "Order Details"
+  GROUP BY "OrderID"
+)
+SELECT o."OrderID", o."CustomerID",
+       o."ShipCountry", o."Freight", t."Sales"
+FROM "Orders" o
+JOIN line_totals t ON t."OrderID" = o."OrderID";
+```
+
+</Braced>
+
+<Say who="mnemosyne" pose="proud">
+
+**That's a WITH step inside a view — the CTEs lesson, saved.**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Counted first: 10000 rows, one per order.** Sales 15017031.15, freight 693052.88 — **both right at once.**
+
+</Say>
+
+```sql
+SELECT COUNT(*) AS "Rows",
+       ROUND(SUM("Sales"), 2) AS "Sales",
+       ROUND(SUM("Freight"), 2) AS "Freight"
+FROM order_totals;
+```
+
+<ResultCard spec={{"columns":["Rows","Sales","Freight"],"rows":[[10000,"15017031.15","693052.88"]],"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="proud">
+
+**One row per order, so each order's freight is added up once.**
+
+</Say>
+
+<Beat title="A table saves the answer" />
+
+<Say who="leo" pose="thinking">
+
+**Mnemosyne, for** `order_totals` **a view is right: its numbers should change when the orders do. But sometimes I need the numbers as they are today** — say, this morning's list of orders with no invoice, for accounting to work through. A view would keep changing that list as invoices come in.
+
+</Say>
+
+```sql {8}#good
+CREATE VIEW unbilled_orders AS
+SELECT o."OrderID", o."CustomerID", o."ShippedDate"
+FROM "Orders" o
+LEFT JOIN "Invoices" i
+  ON i."OrderID" = o."OrderID"
+WHERE i."InvoiceID" IS NULL;
+
+CREATE TABLE unbilled_snapshot AS
+SELECT * FROM unbilled_orders;
+```
+
+{/* keep:save-the-answer:1 */}
+<Point title="SQL technique" side="left">
+
+`CREATE TABLE name AS query` takes its columns, their names and their types from the query. After that the table keeps no link to the query: when the orders change, it does not.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Then save the answer, not the question:** `CREATE TABLE … AS` runs the query once and stores the rows it returned. **It's an ordinary table, not a temporary one: it stays until you drop it.**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Isn't that the materialized view you mentioned?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**No.** A materialized view keeps its query, and a refresh replaces its rows with today's. **This table keeps only the rows: nothing ever refreshes it — and for this morning's list, that's the point.**
+
+</Say>
+
+<Beat title="The same, for now" />
+
+<Say who="leo" pose="thinking">
+
+**468 and 468 — the same.**
+
+</Say>
+
+```sql
+SELECT (SELECT COUNT(*) FROM unbilled_orders) AS "View",
+       (SELECT COUNT(*) FROM unbilled_snapshot) AS "Table";
+```
+
+<ResultCard spec={{"columns":["View","Table"],"rows":[[468,468]],"highlight":{"row":0,"tone":"neutral"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Today.** The view runs again on every read; the table keeps the 468 it was made with. **In the lesson on INSERT and UPDATE, we'll add the missing invoices — then read both again.**
+
+</Say>
+
+{/* keep:view-and-table:2 */}
+<Point title="SQL habit" side="right">
+
+A snapshot does not say how old it is. Put the day it was taken in its name or in a column of its own, so whoever reads it on Friday knows it is Monday's.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="thinking">
+
+**So a table made on Monday and read on Friday can be four days old — and nothing on it says so.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**So let the name say it: put the date in it,** like `unbilled_2026_12_04`. Run the same `CREATE TABLE` tomorrow and it fails — **the table already exists** — so each day's list gets its own name, or you drop yesterday's first.
+
+</Say>
+
+<Beat title="A table for one session" />
+
+<Say who="leo" pose="questioning">
+
+**My manager is preparing a review of our German business: the biggest orders, the average order, the ones that cost most to ship.** Each answer starts from the same long query — Germany's orders with their sales. **Do I write it again every time?**
+
+</Say>
+
+```sql {1-2}#good
+CREATE TEMP TABLE germany_orders AS
+WITH line_totals AS (
+  SELECT "OrderID",
+         SUM("UnitPrice" * "Quantity"
+           * (1 - "Discount")) AS "Sales"
+  FROM "Order Details"
+  GROUP BY "OrderID"
+)
+SELECT o."OrderID", o."Freight", t."Sales"
+FROM "Orders" o
+JOIN line_totals t ON t."OrderID" = o."OrderID"
+WHERE o."ShipCountry" = 'Germany';
+```
+
+{/* keep:temp-table:1 */}
+<Point title="SQL point" side="left">
+
+A temporary table belongs to the session that made it: other connections do not see it, and it is dropped when you disconnect. `information_schema.tables` shows it as `LOCAL TEMPORARY`.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Work it out once, into a temp table:** `CREATE TEMP TABLE … AS`. **Only your connection sees it, and it's gone when you disconnect** — you won't need it tomorrow, so there's nothing to clean up. And the query after `AS` can start with a WITH step, like any other. **That's your temp table: `germany_orders`.**
+
+</Say>
+
+<Say who="mnemosyne" pose="proud">
+
+**Leo, let's use our new temp table.** 1843311.18 — **the same Germany sales your view gave,** and 1193 rows, one per order.
+
+</Say>
+
+```sql
+SELECT COUNT(*) AS "Orders",
+       ROUND(SUM("Sales"), 2) AS "Sales",
+       ROUND(SUM("Freight"), 2) AS "Freight"
+FROM germany_orders;
+```
+
+<ResultCard spec={{"columns":["Orders","Sales","Freight"],"rows":[[1193,"1843311.18","88364.1"]],"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**And the freight, counted once per order: 88364.1 — no doubling this time.**
+
+</Say>
+
+{/* keep:temp-result:end */}
+<Point title="SQL point" side="left">
+
+Answers written for SQL Server make a new table with SELECT … INTO. PostgreSQL accepts that form too; DuckDB refuses it. CREATE TABLE … AS and CREATE TEMP TABLE … AS run on both.
+
+</Point>
+
+The same form, run on DuckDB:
+
+```sql {2}#err
+SELECT "OrderID"
+INTO unbilled_into
+FROM "Orders"
+WHERE "ShippedDate" IS NULL;
+```
+
+```
+Parser Error: SELECT INTO not supported!
+```
+{/* /keep */}
+
+<Beat title="Which table, when" />
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, I can write both now — the table and the temp table. But when do people actually use each?** They look almost the same.
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Leo, ask two things: how long must the rows live, and who reads them?** A table is for a result other people read later — accounting's list, the month-end numbers, a copy of a table before you change it. **A temp table is your scratch work,** like `germany_orders` this afternoon.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**But I could drop a normal table myself.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**You could, if you remember to.** Databases fill up with tables someone meant to drop. **A temp table is dropped for you,** and only your connection sees it, so a colleague can use the same name at the same time.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**So they don't do the same job: the temp table is for my session, the table for whoever reads it later.**
+
+</Say>
+
+<Beat title="New columns go at the end" />
+
+<Say who="leo" pose="questioning">
+
+**And when my manager wants each customer's number of orders beside the total — do I drop the view and start again?**
+
+</Say>
+
+```sql {1,5}#good
+CREATE OR REPLACE VIEW customer_totals AS
+SELECT o."CustomerID",
+       SUM(d."UnitPrice" * d."Quantity"
+         * (1 - d."Discount")) AS "Total",
+       COUNT(DISTINCT o."OrderID") AS "Orders"
+FROM "Orders" o
+JOIN "Order Details" d
+  ON d."OrderID" = o."OrderID"
+GROUP BY o."CustomerID";
+```
+
+{/* keep:change-a-view:1 */}
+<Point title="SQL point" side="left">
+
+`CREATE VIEW` on a name that already exists fails; `CREATE OR REPLACE VIEW` replaces the view, as long as the columns it already has keep their names and their order. A new column can only go at the end. PostgreSQL refuses anything else; DuckDB accepts it.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**No — a new column at the end is allowed:** `CREATE OR REPLACE VIEW` swaps in the new query. With `OR REPLACE`, PostgreSQL refuses to rename, move or remove a column: **for those, drop the view and create it again.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, views themselves are standard SQL — they were in the very first SQL standard, ANSI's, in 1986.** PostgreSQL, DuckDB, SQL Server, Oracle, SQLite: all of them have `CREATE VIEW`, spelled the same way. **MySQL was the late one — no views until 2005.**
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**So what I learn about views here works on any database.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**The plain `CREATE VIEW`, yes. The extras are each database's own:** `OR REPLACE` isn't in the standard — SQL Server writes `CREATE OR ALTER`, and SQLite has neither, so there it's drop and create. **Materialized views aren't standard either.**
+
+</Say>
+
+{/* keep:change-a-view:end */}
+On PostgreSQL, the new column put first, then a column taken away:
+
+```
+ERROR: cannot change name of view column "CustomerID" to "Orders"
+```
+
+```
+ERROR: cannot drop columns from view
+```
+
+A view can read another view. Then PostgreSQL will not drop the one underneath:
+
+```sql
+CREATE VIEW top_customers AS
+SELECT * FROM customer_totals
+WHERE "Total" > 200000;
+
+DROP VIEW customer_totals;
+```
+
+```
+ERROR: cannot drop view customer_totals because other objects depend on it
+```
+
+DuckDB drops it, and `top_customers` fails at its next read. A view over a view is also where the grain gets lost: count the one on top before you add anything up from it.
+{/* /keep */}
+
+<Beat title="What to take away, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, four rules for views.** A view saves the query, and every read runs it on today's rows. It takes no parameters: put WHERE on it. **Count it against what it is about before you add anything up from it.** And `CREATE TABLE … AS` saves the answer, which does not change when the orders do.
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**The third one would have caught my 2161332.75 before anybody saw it.**
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series2 _22
+```
+
+- [x] save it, then read it: a view of the products still sold
+- [x] a view takes no parameters: the beverages, with WHERE
+- [ ] predict: one row per what? count the stock-movements view
+- [ ] …and seven more, ending with two you write yourself
+
+`…/learnsql/series2/_22/ViewsKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was views.** Save the question as a view, count it before you add anything up, and save the answer as a table only when you mean to. **Next lesson: EXISTS** — a question asked about each row: does it have a match?
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Then I can finally go back to the Speedy Express orders with no ship date — did they ever arrive?**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. [CTEs (WITH) — a long query, in named steps](/academy/learn-sql/ctes)
+6. <span className="text-brand"><strong>VIEWs, CREATE TABLE AS & Temp Tables — query or answer</strong> (this lesson)</span>
+7. EXISTS & Correlated Subqueries — and the NOT IN trap
+8. Self-JOINs & Hierarchies — rows in the same table
+9. Window Functions I: OVER, PARTITION BY & ROW_NUMBER
+10. String Functions, LIKE & Regex — clean up messy data
+11. Window Functions II: LAG/LEAD, Running Totals & Frames
+12. UNION, INTERSECT, EXCEPT — stack and reconcile lists
+13. GROUPING SETS, ROLLUP & CUBE — subtotals in one pass
+14. INSERT, UPDATE, DELETE & Transactions — safely
+15. UPSERT & MERGE — insert or update, safely re-run
+16. Median and Percentiles — WITHIN GROUP, not AVG
+17. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}

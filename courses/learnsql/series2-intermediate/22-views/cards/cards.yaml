@@ -1,0 +1,136 @@
+# Flashcards for Learn SQL · Series 2 · 22 — VIEWs, CREATE TABLE AS & Temp Tables: save the query, or save its answer
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
+# a card needs a number (a view of 25233 rows, a snapshot of 468) the FRONT states it, and the card
+# tests the REASONING. No card names a Northwind table as something to remember. The three numbers
+# used (25233, 10000, 468) are the lesson's, asserted by ViewsSpec.
+#
+# FILE ORDER IS THE CURRICULUM, in the lesson's order: what a view is and what it stores, no
+# parameters, the view over order lines and counting a view before summing, the view written one row
+# per order, CREATE TABLE AS, temporary tables, changing a view, and last the production card.
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - Series 2 · 15 owns the fan-out (a parent-row measure multiplied over its children) and Series 2 · 20
+#     owns named steps. Section 3 is NOT a third telling of the fan-out: it is the same fan-out hidden
+#     behind a VIEW'S NAME, which is what this lesson adds. Keep the cards on "count the view against
+#     what it is about", not on the join.
+#   - Materialized views belong to Data Warehousing; one card says what they are not, nothing more.
+#   - The view and the snapshot read again after the missing invoices are written belong to Series 2 · 55:
+#     no card here gives the later number.
+
+deck: "DataZeus::Learn SQL::Series 2::22 VIEWs, CREATE TABLE AS & Temp Tables"
+guid: "datazeus-learn-sql-series2-22-views"
+tags: ["datazeus", "learn-sql", "series-2", "sql"]
+
+cards:
+  # ── 1. WHAT A VIEW IS, AND WHAT IT STORES ──
+  - cloze: "<code>{{c1::CREATE VIEW}} customer_totals {{c2::AS}} SELECT …</code> saves a query in the database under a name, and any later query reads the name like a table."
+
+  - basic:
+      front: "A CTE called customer_totals is gone after its semicolon. How do you keep the same step for tomorrow's queries?"
+      back: "Put <code>CREATE VIEW customer_totals AS</code> in front of the step's query and run it once. The view stays in the database until someone drops it, and any query can read it."
+
+  - basic:
+      front: "What does a view store: the query, or its rows?"
+      back: "The query. It stores no rows: every read runs the query again on the tables as they are at that moment, so a view moves with the data."
+
+  - basic:
+      front: "Is reading a view faster than running the query it was made from?"
+      back: "No. Every read runs the same query, the same way. A view that stores its rows, refreshed when you ask, is a different object: a materialized view."
+
+  - basic:
+      front: "How do you see whether a name in the database is a table, a view or a temporary table?"
+      back: "<code>information_schema.tables</code>: its <code>table_type</code> column says VIEW, BASE TABLE or LOCAL TEMPORARY. The same on PostgreSQL and DuckDB."
+
+  - basic:
+      front: "You read the top three rows from a view with LIMIT 3 and no ORDER BY. Why can two databases give you different rows?"
+      back: "A view has no order of its own, any more than a table has. Without ORDER BY each database returns the rows in whatever order it found them. Sort whatever you read from a view."
+
+  # ── 2. A VIEW TAKES NO PARAMETERS ──
+  - basic:
+      front: "A view adds up sales from the order lines of every country. Your manager wants Germany only. How do you pass Germany to the view?"
+      back: "You don't: a view takes no parameters. Read it with WHERE, like a table: <code>SELECT … FROM order_lines WHERE \"ShipCountry\" = 'Germany'</code>. The filter reaches the rows inside, as if you had written the whole query with the filter in it."
+
+  - cloze: "A view takes no {{c1::parameters}}: put the filter in the {{c2::WHERE}} of the query that reads it."
+
+  # ── 3. ONE ROW PER WHAT? COUNT A VIEW BEFORE YOU SUM FROM IT ──
+  - basic:
+      front: "A view joins orders to their order lines. Through it, the sales come out right, but the freight (stored once per order) comes out about three times too big. Why?"
+      back: "The view has one row per order LINE. Each order's freight is copied onto every one of its lines, so SUM(freight) adds it once per line. The sales are right because a sale IS a line."
+
+  - basic:
+      front: "Why does a view like that survive review?"
+      back: "The measure it was built for, the sales, is right, so whoever checks the sales finds nothing wrong. And whoever reads only the view's name cannot see the join that copies the freight onto every line."
+
+  - basic:
+      front: "Before you add up a column from a view someone else wrote, what do you check, and how?"
+      back: "Its grain: one row per what? Count it against what it is about: COUNT(*) on the view beside COUNT(*) on the orders (or the customers, or whatever it describes). You may not be allowed to read its definition; you can always count it."
+
+  - cloze: "Count a view against what it is {{c1::about}} before you {{c2::add up}} anything from it."
+
+  - basic:
+      front: "A view called order_lines has 25233 rows; the orders table has 10000. What is one row of the view, and which of its columns can you safely SUM?"
+      back: "One row per order line. Columns that belong to a line (price, quantity, the line's sales) add up correctly. Columns that belong to the order (freight) are repeated on each of its lines, and SUM would add them once per line."
+
+  - basic:
+      front: "How do you build a view that gives each order's sales AND its freight right, so both can be summed from it?"
+      back: "Make it one row per order: inside the view, a WITH step adds up the lines per order, and the view joins that step to the orders. Each order then appears once, with its freight and its sales total."
+
+  # ── 4. CREATE TABLE AS: SAVE THE ANSWER ──
+  - basic:
+      front: "What does <code>CREATE TABLE unbilled_snapshot AS SELECT * FROM unbilled_orders;</code> store?"
+      back: "The answer: the rows the query returned when it ran, with the query's columns. After that the table keeps no link to the query: when the orders change, it does not."
+
+  - basic:
+      front: "A view and a table made from the same query both return 468 rows today. Next week, invoices are written for some of those orders. What do the view and the table return then?"
+      back: "The view returns fewer rows: it runs again on the rows as they are now. The table still returns 468: it is the answer as it was when it was made."
+
+  - basic:
+      front: "Save the query or save the answer? (a) a report that must always show today's numbers; (b) the numbers exactly as they were at the end of the month."
+      back: "(a) A view: it runs again on every read. (b) A table made with CREATE TABLE … AS: it keeps the rows as they were."
+
+  - basic:
+      front: "A table made from a query on Monday is read on Friday. What is the risk, and how do you lower it?"
+      back: "It shows Monday's answer, four days old, and nothing on it says so. Put the day it was taken in the table's name or in a column of its own."
+
+  # ── 5. TEMPORARY TABLES ──
+  - cloze: "<code>CREATE {{c1::TEMP}} TABLE germany_orders AS …</code> makes a table that only your {{c2::session}} sees, dropped when you disconnect."
+
+  - basic:
+      front: "Can the query after <code>CREATE TEMP TABLE … AS</code> start with WITH?"
+      back: "Yes. CREATE TABLE … AS and CREATE TEMP TABLE … AS take any query, including one that starts with a WITH step."
+
+  - basic:
+      front: "<code>SELECT … INTO new_table FROM …</code>: where does it work?"
+      back: "It is SQL Server's form. PostgreSQL accepts it too; DuckDB refuses it (SELECT INTO not supported). <code>CREATE TABLE new_table AS SELECT …</code> runs on both."
+
+  - basic:
+      front: "A result you are about to save: a table, or a temp table? Which two questions decide it?"
+      back: "How long must the rows live, and who reads them? A table is for a result other people read later: accounting's list, the month-end numbers, a copy of a table before you change it. A temp table is your own scratch work: only your connection sees it, and it is dropped for you when you disconnect."
+
+  # ── 6. CHANGING A VIEW ──
+  - basic:
+      front: "You need one more column on an existing view. Do you have to drop it first?"
+      back: "Not if the new column goes at the END: CREATE OR REPLACE VIEW, with the columns it already has, in the same order and with the same names, and the new one last."
+
+  - basic:
+      front: "On PostgreSQL, CREATE OR REPLACE VIEW puts the new column first, or leaves an old column out. What happens?"
+      back: "PostgreSQL refuses (cannot change name of view column …; cannot drop columns from view). To rename, move or remove a column, DROP VIEW, then CREATE VIEW again. DuckDB accepts the replacement."
+
+  - basic:
+      front: "View top_customers reads from view customer_totals. You run <code>DROP VIEW customer_totals;</code>. What happens on PostgreSQL, and on DuckDB?"
+      back: "PostgreSQL refuses: other objects depend on it. DuckDB drops it, and top_customers fails the next time it is read."
+
+  # ── 7. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+  - basic:
+      front: "Write the view. <code>orders</code> has <code>order_id</code>, <code>customer_id</code>, <code>freight</code> (one value per order); <code>order_lines</code> has <code>order_id</code> and <code>amount</code>, several lines per order. The view <code>order_totals</code> must have one row per order, with its freight and its sales, so that both can be summed from it."
+      back: "<code>CREATE VIEW order_totals AS<br>WITH line_totals AS (<br>&nbsp;&nbsp;SELECT order_id, SUM(amount) AS sales<br>&nbsp;&nbsp;FROM order_lines<br>&nbsp;&nbsp;GROUP BY order_id<br>)<br>SELECT o.order_id, o.customer_id, o.freight, t.sales<br>FROM orders o<br>JOIN line_totals t ON t.order_id = o.order_id;</code><br><br>The lines are added up per order before the join, so the view has one row per order (each order that has lines: count it against orders to see), and SUM(freight) adds each order's freight once."
