@@ -24,10 +24,10 @@ import spock.lang.Stepwise
  *
  * ── THE SHAPE ───────────────────────────────────────────────────────────────
  *
- *     SELECT … FROM "Suppliers" s
- *     WHERE EXISTS (SELECT 1 FROM "Products" p
- *                   WHERE p."SupplierID" = s."SupplierID"   <- reads the OUTER row: correlated
- *                     AND …)                                <- is there at least one?
+ *     SELECT … FROM outer_table o
+ *     WHERE EXISTS (SELECT 1 FROM inner_table i
+ *                   WHERE i.key = o.key       <- reads the OUTER row: correlated
+ *                     AND …)                  <- is there at least one?
  *
  *     WHERE NOT EXISTS (…)                    <- is there none?
  *

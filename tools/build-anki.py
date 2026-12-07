@@ -41,6 +41,9 @@ CLOZE_MODEL = genanki.Model(
     model_type=genanki.Model.CLOZE,
     fields=[{"name": "Text"}],
     templates=[{"name": "Cloze", "qfmt": "{{cloze:Text}}", "afmt": "{{cloze:Text}}"}],
+    # Anki's own Cloze note type highlights the gap and, on the back, the revealed answer. With no
+    # CSS the answer looked like the rest of the sentence; these are the stock rules.
+    css=".cloze { font-weight: bold; color: blue; }\n.nightMode .cloze { color: lightblue; }\n",
 )
 
 def build(lesson_dir: pathlib.Path) -> None:

@@ -374,6 +374,11 @@ class PathToEnlightenment implements IGlobalExtension {
      * From the koan's start line, find the line that holds the ___ blank — but ONLY
      * within this koan (stop at the end of its SQL block or the next method), so a
      * filled-but-wrong koan doesn't point at a later koan's blank.
+     *
+     * Nothing there: look BACK, up to the koan's own `def "…"` line. A choose koan reads
+     * `def choice = ___` and throws its hint a few lines further down, so its blank is
+     * ABOVE the line the error names; without this the runner said "Fix line 226: throw
+     * new KoanHint(…)". Comment lines are skipped: their ___ is an instruction, not the blank.
      */
     private static List blankLine(String path, int startLine) {
         try {
@@ -384,6 +389,11 @@ class PathToEnlightenment implements IGlobalExtension {
                 if (ln.contains("___")) return [i, clip(ln.trim())]
                 // boundary: end of this koan's SQL block / statement / next method
                 if (i > from && (ln.contains("''')") || ln.trim().startsWith("def ") || ln.trim() == "}")) break
+            }
+            for (int i = Math.min(from - 1, lines.size()); i >= Math.max(1, from - 80); i--) {
+                String ln = lines[i - 1]
+                if (ln.contains("___") && !ln.trim().startsWith("//")) return [i, clip(ln.trim())]
+                if (ln.trim().startsWith('def "')) break   // the koan's own header: above it is another koan
             }
         } catch (ignored) {}
         return null
