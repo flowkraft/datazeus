@@ -1,0 +1,118 @@
+# Flashcards for Learn SQL · Series 2 · 25 — EXISTS & Correlated Subqueries: questions about each row, and the NOT IN trap
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
+# a card needs a number (56 customers, a join of 254 rows, 34 and 30 products, 400 units) the FRONT
+# states it, and the card tests the REASONING. No card names a Northwind table as something to remember.
+# The numbers used (56, 254, 34, 30, 400, and 4 NOT IN (1, 2) with and without a NULL) are the lesson's,
+# asserted by ExistsAndCorrelatedSubqueriesSpec.
+#
+# THE CARDS ARE THE VIDEO'S POINTS, in the video's order: EXISTS and what it reads, a join against
+# EXISTS, correlated or not, NOT EXISTS and the NOT IN trap, HAVING with no GROUP BY, a correlated
+# subquery in SELECT, what the case's evidence shows and does not, and last the production card: the
+# case-file query. What only the article adds (DISTINCT after a join, NOT IN … IS NOT NULL, ANY and ALL)
+# has no card. ANY and ALL are "know it, don't write it" in the
+# curriculum.
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - Series 1 · 45 owns three-valued logic and Series 1 · 40 the LEFT JOIN anti-join. The NOT IN cards
+#     are about that logic going off INSIDE NOT IN, which is what this lesson adds; the anti-join appears
+#     only as one of the ways to say "none".
+#   - Series 2 · 00 owns the uncorrelated subquery; the cards here are on telling the two apart.
+#   - LAG belongs to Series 2 · 45 and the courier's confirmations to Series 2 · 48: no card gives what
+#     either finds.
+
+deck: "DataZeus::Learn SQL::Series 2::25 EXISTS & Correlated Subqueries"
+guid: "datazeus-learn-sql-series2-25-exists-and-correlated-subqueries"
+tags: ["datazeus", "learn-sql", "series-2", "sql"]
+
+cards:
+  # ── 1. EXISTS ASKS ABOUT EACH ROW ──
+  - cloze: "<code>WHERE {{c1::EXISTS}} (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id)</code> keeps a customer when the subquery returns {{c2::at least one}} row."
+
+  - basic:
+      front: "What does <code>EXISTS (subquery)</code> return, and what does it look at in the rows the subquery returns?"
+      back: "True when the subquery returns at least one row, false when it returns none. It never looks at what is in the rows: only whether there is one. So it can stop at the first match."
+
+  - basic:
+      front: "Inside EXISTS, <code>SELECT 1</code> or <code>SELECT NULL</code>: does it change the answer, and which do you write?"
+      back: "Neither changes it: EXISTS never reads the selected values. <code>SELECT 1</code> is the usual spelling, because it says that nothing in the row matters."
+
+  - basic:
+      front: "IN and EXISTS both find 56 customers with a December order. A join of the customers to their December orders returns 254 rows. Why the difference?"
+      back: "The join returns one row per matching order, so a customer with several December orders comes back once per order. IN and EXISTS ask \"any?\", so each customer comes back once."
+
+  - cloze: "IN and EXISTS usually return the same rows, and the database often runs them the same way. They really differ with {{c1::NOT}} in front."
+
+  # ── 2. CORRELATED OR NOT ──
+  - cloze: "A subquery that reads a column of the {{c1::outer}} row is called {{c2::correlated}}; it is asked again for each outer row."
+
+  - basic:
+      front: "How do you tell whether a subquery is correlated?"
+      back: "Select just the subquery and run it on its own. If it runs, it is not correlated: it runs once. If it fails because it names an alias from outside it, it reads the outer row: it is correlated."
+
+  - basic:
+      front: "<code>WHERE price &gt; (SELECT AVG(price) FROM products)</code> against <code>WHERE p.price &gt; (SELECT AVG(q.price) FROM products q WHERE q.category_id = p.category_id)</code>. What does each compare a product with?"
+      back: "The first: one average of all products, worked out once. The second: the average of the product's own category, worked out for each product, because the subquery reads <code>p.category_id</code> from the outer row."
+
+  - basic:
+      front: "34 products are dearer than their own category's average. The line <code>WHERE q.category_id = p.category_id</code> is deleted from the subquery by mistake. What happens?"
+      back: "No error, and a different count: the subquery stops reading the outer row and averages all the products, so every product is compared with the same average. It now answers the other question: 30 products above the one average price. Run the subquery alone: if it runs, it is not correlated."
+
+  # ── 3. NOT EXISTS, AND THE NOT IN TRAP ──
+  - cloze: "For \"has none\", write {{c1::NOT EXISTS}}: {{c2::NOT IN}} returns nothing at all when its list holds a NULL."
+
+  - basic:
+      front: "<code>4 NOT IN (1, 2)</code> and <code>4 NOT IN (1, 2, NULL)</code>: what does each return?"
+      back: "true, and NULL. NOT IN needs 4 to be different from every value; 4 &lt;&gt; NULL is unknown, so the whole test cannot be true."
+
+  - basic:
+      front: "<code>SELECT … FROM employees WHERE employee_id NOT IN (SELECT reports_to FROM employees)</code> returns no rows. The chief executive's reports_to is NULL. Why no rows?"
+      back: "Each employee's id is compared with every value in the list, the NULL included. Different from NULL is unknown, not true, so the test is never true, and WHERE keeps only the rows where it is true: none."
+
+  - basic:
+      front: "Why is the NOT IN trap dangerous in a check that runs every night?"
+      back: "It does not fail; it returns nothing. Nothing reads as good news, and nobody investigates good news. One NULL arriving in the list is enough to silence the check."
+
+  - basic:
+      front: "Write \"employees who manage nobody\" so that a NULL reports_to cannot get in the way. <code>employees</code> has <code>employee_id</code> and <code>reports_to</code>."
+      back: "<code>SELECT e.*<br>FROM employees e<br>WHERE NOT EXISTS (SELECT 1 FROM employees x<br>&nbsp;&nbsp;WHERE x.reports_to = e.employee_id);</code><br><br>A NULL reports_to equals no id, so it matches nobody and changes nothing."
+
+  - basic:
+      front: "NOT EXISTS, a LEFT JOIN with IS NULL, and NOT IN all ask \"which rows have no match?\". Which one returns nothing at all when the other side holds a NULL, and which do you write?"
+      back: "NOT IN. NOT EXISTS and the LEFT JOIN anti-join from the joins lesson ignore the NULL. When you mean \"none of these\", write NOT EXISTS, every time: it says it in plain words."
+
+  # ── 4. HAVING WITH NO GROUP BY ──
+  - cloze: "With no GROUP BY, HAVING treats all the rows it is given as {{c1::one group}}."
+
+  - basic:
+      front: "With EXISTS, find the orders whose lines add up to more than 400 units. Where does the test on the sum go, and why is there no GROUP BY?"
+      back: "In a HAVING inside the subquery:<br><code>WHERE EXISTS (SELECT 1 FROM order_lines l<br>&nbsp;&nbsp;WHERE l.order_id = o.order_id<br>&nbsp;&nbsp;HAVING SUM(l.quantity) &gt; 400)</code><br>The correlation already limits the inner rows to one order's lines, so they are one group. The sum cannot go in WHERE: WHERE sees one line at a time, before any total exists."
+
+  # ── 5. A CORRELATED SUBQUERY IN SELECT ──
+  - basic:
+      front: "Without window functions, how do you show each order beside the date of the same customer's previous order? <code>orders</code> has <code>order_id</code>, <code>customer_id</code>, <code>order_date</code>."
+      back: "A correlated subquery in the SELECT list, run once per row:<br><code>(SELECT MAX(p.order_date) FROM orders p<br>&nbsp;WHERE p.customer_id = o.customer_id<br>&nbsp;&nbsp;&nbsp;AND p.order_date &lt; o.order_date) AS previous_order</code><br>It is the inner query EXISTS would test: under EXISTS it answers yes or no; in SELECT it gives back the value. For a customer's first order it finds nothing, so the column is NULL."
+
+  # ── 6. WHAT THE DATA SHOWS, AND WHAT IT DOES NOT ──
+  - basic:
+      front: "Customers whose orders have no ship date placed new orders after the ship dates were recorded again, and those orders shipped with a date. Does that prove the earlier goods arrived?"
+      back: "No. It fits the goods having arrived, but a customer who orders every month would order again even if one delivery never came. So ask the courier first, before anyone calls a customer."
+
+  - basic:
+      front: "Ship dates went missing on orders placed from March to the end of August. You test \"did these customers order again, with a ship date?\". Why must the later order come after August, not just after the order with no ship date?"
+      back: "Until the end of August, ship dates were still going missing, so a later order from June or July tells you nothing. Tie the test to the date ship dates were recorded again."
+
+  # ── 7. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+  # It is the case-file query, the lesson's last (outage-customers-ordered-again-after), on generic names.
+  - basic:
+      front: "Write the query. <code>orders</code> has <code>order_id</code>, <code>customer_id</code>, <code>status</code>, <code>order_date</code>, <code>shipped_date</code> (NULL when no ship date was recorded). Ship dates went missing on orders placed from 2024-03-04 to 2024-08-30; from 2024-08-31 they were recorded again. Count the customers who have an order from that window marked 'Shipped' with no ship date, and who placed an order on or after 2024-08-31 that has a ship date."
+      back: "<code>SELECT COUNT(DISTINCT o.customer_id) AS customers<br>FROM orders o<br>WHERE o.status = 'Shipped'<br>&nbsp;&nbsp;AND o.shipped_date IS NULL<br>&nbsp;&nbsp;AND o.order_date &gt;= DATE '2024-03-04'<br>&nbsp;&nbsp;AND o.order_date &lt;&nbsp;&nbsp;DATE '2024-08-31'<br>&nbsp;&nbsp;AND EXISTS (SELECT 1 FROM orders later<br>&nbsp;&nbsp;&nbsp;&nbsp;WHERE later.customer_id = o.customer_id<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;AND later.order_date &gt;= DATE '2024-08-31'<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;AND later.shipped_date IS NOT NULL);</code><br><br>The EXISTS asks about the customer on the outer row, and the later order is tied to the 31st of August, when ship dates were recorded again, not to the date of the order with no ship date."

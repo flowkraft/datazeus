@@ -1,0 +1,935 @@
+---
+title: "EXISTS & Correlated Subqueries — Questions About Each Row, and the NOT IN Trap"
+description: "Ask a question about each row with EXISTS and NOT EXISTS, tell a correlated subquery from one that runs on its own, avoid the NOT IN trap that returns nothing when its list holds a NULL, test a total for each row with HAVING and no GROUP BY, and say what the data suggests without calling it proof."
+topic: "learn-sql"
+tags: ["sql", "intermediate", "exists", "not-exists", "correlated-subquery", "not-in-null"]
+level: "intermediate"
+module: "series2-intermediate"
+order: 25
+date: "2026-12-04"
+published: true
+videoId: "learnsql-series2-25-exists-and-correlated-subqueries"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:choose, koan:predict — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series2/_25/ExistsAndCorrelatedSubqueriesKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+Four tables carry this lesson. **Customers** has one row per customer. **Orders** has one row per order: who placed it, when, its status, the courier (`ShipVia`) and the date it shipped, if one was recorded. **Order Details** has one row per order line, with its quantity. **Employees** has one row per employee, and `ReportsTo` holds the `EmployeeID` of their manager.
+
+<DataModel tables={[{"name":"Customers","x":10,"y":20,"cols":["CustomerID","CompanyName","Country"],"keys":["CustomerID"]},{"name":"Orders","x":277,"y":20,"cols":["OrderID","CustomerID","OrderDate","ShippedDate","Status","ShipVia"],"keys":["OrderID"]},{"name":"Order Details","x":543,"y":20,"cols":["OrderID","ProductID","Quantity"]},{"name":"Employees","x":810,"y":20,"cols":["EmployeeID","FirstName","LastName","Title","ReportsTo"],"keys":["EmployeeID"]}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]},{"from":["Orders","OrderID"],"to":["Order Details","OrderID"]}]} notes={[{"x":277,"y":261,"text":"ShippedDate: NULL when no ship date was recorded."},{"x":810,"y":226,"text":"ReportsTo: the manager's EmployeeID. NULL for the CEO."}]} label="Tables used in this lesson: Customers, Orders and Order Details, related by id, and Employees, where ReportsTo holds the manager's EmployeeID and is NULL for the chief executive" />
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- Which customers ordered in December? Why do `IN` and `EXISTS` both say 56, and a join 254?
+- When does a subquery read the row outside it, and how can you tell?
+- Which customer has never ordered?
+- Why does "which employees manage nobody?" return nobody with `NOT IN`, and what returns the real answer?
+- How do you test a total for each row, with `HAVING` and no `GROUP BY`?
+- How do you put each order beside the one before it?
+- Did the customers with missing ship dates order again after August, and what does that prove?
+
+</Point>
+{/* /keep */}
+
+<Beat title="December customers, with IN" />
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, at the end of the views lesson I asked whether the Speedy Express orders with no ship date ever arrived.** I'll check each customer: did they order again? First, a simpler question of the same kind: **which customers ordered in December 2024?** I'd use IN, from the subqueries lesson.
+
+</Say>
+
+```sql {3}
+SELECT COUNT(*) AS "Customers"
+FROM "Customers"
+WHERE "CustomerID" IN (
+  SELECT "CustomerID" FROM "Orders"
+  WHERE "OrderDate" >= DATE '2024-12-01'
+    AND "OrderDate" <  DATE '2025-01-01');
+```
+
+<ResultCard spec={{"columns":["Customers"],"rows":[[56]],"grid":true}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, 56 customers.** The list after IN is built once, and each customer is looked up in it. **Now ask the same question about each customer instead.**
+
+</Say>
+
+<Beat title="The same question, per row" />
+
+{/* keep:exists:0 */}
+<Point title="SQL technique" side="left">
+
+`WHERE EXISTS (subquery)` keeps the outer row when the subquery returns at least one row, and drops it when it returns none. The subquery names a column of the outer row, `c."CustomerID"`: that makes it correlated, and it is asked again for each customer.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**EXISTS asks about each customer: is there at least one December order for this one?** The inner query reads `c."CustomerID"`, the customer of the outer row. **A subquery that reads the outer row is called correlated.**
+
+</Say>
+
+```sql {5}#good
+SELECT c."CustomerID", c."CompanyName"
+FROM "Customers" c
+WHERE EXISTS (
+  SELECT 1 FROM "Orders" o
+  WHERE o."CustomerID" = c."CustomerID"
+    AND o."OrderDate" >= DATE '2024-12-01'
+    AND o."OrderDate" <  DATE '2025-01-01')
+ORDER BY c."CustomerID";
+```
+
+<ResultCard label={"the first 3 of 56 rows"} spec={{"columns":["CustomerID","CompanyName"],"rows":[["ALPI1","Alpine Stores"],["ALPI2","Alpine Provisions"],["ALPI3","Alpine Kitchen"]]}} />
+
+<Say who="leo" pose="excited">
+
+**So: the same 56 customers, Alpine Stores first.** And because one is enough, it can stop at the first order it finds.
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="questioning">
+
+**Mnemo, why SELECT 1 inside? What is the 1 for?**
+
+</Say>
+
+```sql {4}#good
+SELECT COUNT(*) AS "Customers"
+FROM "Customers" c
+WHERE EXISTS (
+  SELECT NULL FROM "Orders" o
+  WHERE o."CustomerID" = c."CustomerID"
+    AND o."OrderDate" >= DATE '2024-12-01'
+    AND o."OrderDate" <  DATE '2025-01-01');
+```
+
+<ResultCard spec={{"columns":["Customers"],"rows":[[56]],"grid":true}} />
+
+{/* keep:select-one:1 */}
+<Point title="SQL point" side="left">
+
+What EXISTS selects is never read: `SELECT 1` and `SELECT NULL` give the same 56. `SELECT 1` is the usual way to write it, because it says plainly that nothing in the row matters.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**The 1 is never read.** EXISTS only checks whether a row comes back, not what is in it. **Here it selects NULL instead, and the count is still 56.**
+
+</Say>
+
+<Beat title="A join repeats the customer" />
+
+<Say who="leo" pose="thinking">
+
+IN and EXISTS both find these customers. **Couldn't I just join the customers to their December orders?** No subquery at all.
+
+</Say>
+
+**The query on the left**
+
+```sql {3}#warn
+SELECT c."CustomerID", c."CompanyName"
+FROM "Customers" c
+JOIN "Orders" o
+  ON o."CustomerID" = c."CustomerID"
+WHERE o."OrderDate" >= DATE '2024-12-01'
+  AND o."OrderDate" <  DATE '2025-01-01'
+ORDER BY c."CustomerID";
+```
+
+**The query on the right**
+
+```sql {3}
+SELECT c."CustomerID", c."CompanyName"
+FROM "Customers" c
+WHERE EXISTS (
+  SELECT 1 FROM "Orders" o
+  WHERE o."CustomerID" = c."CustomerID"
+    AND o."OrderDate" >= DATE '2024-12-01'
+    AND o."OrderDate" <  DATE '2025-01-01')
+ORDER BY c."CustomerID";
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**Then count the rows it returns.**
+
+</Say>
+
+<ResultCard label={"the first 3 of 254 rows: one per December order"} spec={{"columns":["CustomerID","CompanyName"],"rows":[["ALPI1","Alpine Stores"],["ALPI1","Alpine Stores"],["ALPI2","Alpine Provisions"]],"highlight":{"row":0,"rows":[1,2],"tone":"fault"}}} />
+
+<Say who="leo" pose="thinking">
+
+**254 rows: one per December order.** A customer with several orders comes back once for each. The joins lesson again.
+
+</Say>
+
+{/* keep:why-not-join:3 */}
+<Point title="SQL argument" side="left">
+
+Could the join do it, with DISTINCT? DISTINCT would bring the 254 rows back to one per customer, but only after the join had built every one of them, and anything you add up from those rows counts a customer once per order. When the question is "has it any?", EXISTS asks exactly that.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Right: EXISTS only asks whether there is one, so each customer comes back once.** IN does too, and the database often runs the two the same way. Where they really differ is with NOT in front. We'll come back to this a few moments later.
+
+</Say>
+
+<ResultCard label={"the first 3 of 56 rows: each customer once"} spec={{"columns":["CustomerID","CompanyName"],"rows":[["ALPI1","Alpine Stores"],["ALPI2","Alpine Provisions"],["ALPI3","Alpine Kitchen"]],"highlight":{"row":0,"rows":[1,2],"tone":"grey"}}} />
+
+<Beat title="Run the inner query alone" />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Leo, the query inside our EXISTS reads the customer of the outer row.** Take it out, and run it alone.
+
+</Say>
+
+**The query on the left:** our December EXISTS
+
+```sql {4-7}#same
+SELECT c."CustomerID", c."CompanyName"
+FROM "Customers" c
+WHERE EXISTS (
+  SELECT 1 FROM "Orders" o
+  WHERE o."CustomerID" = c."CustomerID"
+    AND o."OrderDate" >= DATE '2024-12-01'
+    AND o."OrderDate" <  DATE '2025-01-01')
+ORDER BY c."CustomerID";
+```
+
+<ResultCard label={"it runs: the first 2 of 56 rows"} spec={{"columns":["CustomerID","CompanyName"],"rows":[["ALPI1","Alpine Stores"],["ALPI2","Alpine Provisions"]],"highlight":{"row":0,"rows":[1],"tone":"grey"}}} />
+
+**The query on the right:** its inner query, run alone
+
+```sql {2}#err
+SELECT 1 FROM "Orders" o
+WHERE o."CustomerID" = c."CustomerID"
+  AND o."OrderDate" >= DATE '2024-12-01'
+  AND o."OrderDate" <  DATE '2025-01-01';
+```
+
+```
+SQL Error [42P01]: ERROR: missing FROM-clause entry for table "c"
+  Position: 49
+```
+
+<Say who="leo" pose="thinking">
+
+**It fails.** On its own, it doesn't know which customer `c` is. **It only works inside, once for each customer.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**That's what correlated means: it reads the outer row, so it can't run alone.** The average price from the subqueries lesson runs alone: that one isn't correlated.
+
+</Say>
+
+The same test on the products. On the left, the subqueries lesson's question: the products above the average price. On the right, the products above their own category's average. Select each inner query and run it alone: the left one gives one number, the right one fails, because it does not know `p`.
+
+**above the average price**
+
+```sql
+SELECT COUNT(*) AS "Products"
+FROM "Products"
+WHERE "UnitPrice" >
+  (SELECT AVG("UnitPrice")
+   FROM "Products");
+```
+
+Result: **30**
+
+**above their own category's average**
+
+```sql
+SELECT COUNT(*) AS "Products"
+FROM "Products" p
+WHERE p."UnitPrice" >
+  (SELECT AVG(q."UnitPrice")
+   FROM "Products" q
+   WHERE q."CategoryID" = p."CategoryID");
+```
+
+Result: **34**
+
+{/* keep:inner-alone:2 */}
+<Point title="SQL habit" side="left">
+
+Select just the inner query and run it on its own. If it runs, it is not correlated: the database runs it once. If it fails because it does not know `p`, it reads the outer row: it is correlated, and asked again for each product.
+
+</Point>
+{/* /keep */}
+
+<Beat title="Customers who never ordered" />
+
+<Say who="leo" pose="questioning">
+
+**And the customers who never ordered at all?**
+
+</Say>
+
+```sql {3}#good
+SELECT c."CustomerID", c."CompanyName", c."Country"
+FROM "Customers" c
+WHERE NOT EXISTS (
+  SELECT 1 FROM "Orders" o
+  WHERE o."CustomerID" = c."CustomerID");
+```
+
+{/* keep:never:1 */}
+<Point title="SQL technique" side="left">
+
+`NOT EXISTS (subquery)` keeps the outer row when the subquery returns no row at all. The beginner series' way, a LEFT JOIN and then `IS NULL` on a joined column, finds the same customers: where there is no match, the joined columns come back NULL.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Then put NOT in front.** The joins lesson of the beginner series did this with LEFT JOIN and IS NULL. **NOT EXISTS says it in plain words.**
+
+</Say>
+
+<ResultCard spec={{"columns":["CustomerID","CompanyName","Country"],"rows":[["YARR5","Yarrow Supermarket","Denmark"]]}} />
+
+<Say who="leo" pose="questioning">
+
+**One: Yarrow Supermarket, in Denmark.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Now the same kind of question about the employees: which of them manage nobody?**
+
+</Say>
+
+<Beat title="NOT IN returns nobody" />
+
+<Say who="leo" pose="surprised">
+
+**Each employee's manager is in `ReportsTo`. So: the employees whose ID is NOT IN that list.**
+
+</Say>
+
+```sql {3}#err
+SELECT COUNT(*) AS "Employees"
+FROM "Employees"
+WHERE "EmployeeID" NOT IN (
+  SELECT "ReportsTo" FROM "Employees");
+```
+
+<ResultCard spec={{"columns":["Employees"],"rows":[[0]],"grid":true,"highlight":{"row":0,"tone":"fault"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, run it.**
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**Zero. That can't be right: Everybody is a boss here?!** Something in that list must be different.
+
+</Say>
+
+<Beat title="The CEO reports to nobody" />
+
+<Say who="leo" pose="thinking">
+
+**Maya Bauer, the chief executive, reports to nobody: her `ReportsTo` is empty.** So the list holds a NULL.
+
+</Say>
+
+```sql {3}
+SELECT "FirstName", "LastName", "Title", "ReportsTo"
+FROM "Employees"
+WHERE "ReportsTo" IS NULL;
+```
+
+<ResultCard spec={{"columns":["FirstName","LastName","Title","ReportsTo"],"rows":[["Maya","Bauer","Chief Executive Officer","[NULL]"]],"highlight":{"row":0,"col":3,"tone":"fault"}}} />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**And one NULL in the list is enough.** NOT IN asks: is this ID different from every value in the list? **Different from NULL is not yes and not no. It's unknown.**
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="thinking">
+
+**4 is not 1 and not 2: true. Add a NULL, and the answer is NULL.**
+
+</Say>
+
+```sql {2}#err
+SELECT 4 NOT IN (1, 2)       AS "Without NULL",
+       4 NOT IN (1, 2, NULL) AS "With NULL";
+```
+
+<ResultCard spec={{"columns":["Without NULL","With NULL"],"rows":[["true","[NULL]"]],"highlight":{"row":0,"col":1,"tone":"fault"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**That's the lesson on NULL, from the beginner series: unknown is not true, so WHERE keeps nothing.** With Maya's NULL in the list, every employee comes out unknown.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**So thanks to Maya's NULL, the query says every employee here is a boss.** Even Olga, and nobody reports to her.
+
+</Say>
+
+<Beat title="NOT EXISTS ignores the NULL" />
+
+<Say who="mnemosyne" pose="proud">
+
+**Now NOT EXISTS: for each employee, does anyone report to this one?** A NULL never matches anybody, so it can't get in the way.
+
+</Say>
+
+```sql {3,5}#good
+SELECT e."Title", COUNT(*) AS "Employees"
+FROM "Employees" e
+WHERE NOT EXISTS (
+  SELECT 1 FROM "Employees" x
+  WHERE x."ReportsTo" = e."EmployeeID")
+GROUP BY e."Title"
+ORDER BY "Employees" DESC, e."Title";
+```
+
+<ResultCard spec={{"columns":["Title","Employees"],"rows":[["Sales Representative",9],["Warehouse Operative",3],["Accounts Assistant",1],["Credit Controller",1],["Driver",1]]}} />
+
+<Say who="leo" pose="thinking">
+
+**Fifteen: nine sales representatives, three warehouse operatives, the driver, a credit controller and an accounts assistant.** And the zero looked like good news. Nobody checks good news.
+
+</Say>
+
+{/* keep:not-exists-fix:2 */}
+<Point title="SQL habit" side="left">
+
+The report that went quiet. A check runs every night with NOT IN, against a column that is almost always filled. One day a row arrives with that column empty, and the check returns nothing. Nothing reads as good news, and nobody investigates good news.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="proud">
+
+Right: nobody looks twice at a zero. **So when you mean "none of these", write NOT EXISTS. Every time.**
+
+</Say>
+
+{/* keep:not-exists-fix:end */}
+<Point title={'Three ways to say "none"'}>
+
+On the employees, the three spellings of "manages nobody", side by side. NOT EXISTS returns 15, as above. The LEFT JOIN returns the same 15. NOT IN returns 15 only once the NULL is kept out of its list.
+
+</Point>
+
+```sql
+SELECT COUNT(*) AS "Employees"
+FROM "Employees" e
+LEFT JOIN "Employees" x
+  ON x."ReportsTo" = e."EmployeeID"
+WHERE x."EmployeeID" IS NULL;
+```
+
+```sql {5}
+SELECT COUNT(*) AS "Employees"
+FROM "Employees"
+WHERE "EmployeeID" NOT IN (
+  SELECT "ReportsTo" FROM "Employees"
+  WHERE "ReportsTo" IS NOT NULL);
+```
+
+That fix works, but it has to be remembered on every NOT IN, against every column that could ever hold a NULL. NOT EXISTS needs no such care, so it is the habit. NOT IN is safe against a list that cannot hold a NULL, such as values you typed yourself: `NOT IN ('Cancelled', 'Open')`.
+
+<Point title="ANY and ALL">
+
+Two more words compare a value with a subquery's list. `x > ALL (subquery)` is true when x is greater than every value the subquery returns. `x = ANY (subquery)` is true when x equals at least one of them. So `= ANY` means the same as `IN`, and `<> ALL` the same as `NOT IN`, NULL trap included: `"EmployeeID" <> ALL (SELECT "ReportsTo" FROM "Employees")` returns 0 employees too.
+
+</Point>
+
+The subqueries lesson found the products dearer than every beverage with MAX. ALL says it directly, and both return 14 products:
+
+```sql {3}
+SELECT COUNT(*) AS "Products"
+FROM "Products"
+WHERE "UnitPrice" > ALL (SELECT "UnitPrice" FROM "Products"
+                         WHERE "CategoryID" = 1);
+```
+
+They part ways when the list is empty. There is no category 9. Against its empty list, `> ALL` is true for every one of the 80 products: nothing in the list is as dear. `> MAX` compares with the MAX of no rows, which is NULL, and returns 0. Neither is wrong; they answer different questions, so know which one you are asking.
+{/* /keep */}
+
+<Beat title="The same, until you add NOT" />
+
+**The query on the left**
+
+```sql
+SELECT e."FirstName",
+  e."EmployeeID" IN (SELECT x."ReportsTo"
+                     FROM "Employees" x)
+    AS "IN",
+  e."EmployeeID" NOT IN (SELECT x."ReportsTo"
+                         FROM "Employees" x)
+    AS "NOT IN"
+FROM "Employees" e
+WHERE e."EmployeeID" = 27;
+```
+
+**The query on the right**
+
+```sql
+SELECT e."FirstName",
+  EXISTS (SELECT 1 FROM "Employees" x
+          WHERE x."ReportsTo" = e."EmployeeID")
+    AS "EXISTS",
+  NOT EXISTS (SELECT 1 FROM "Employees" x
+              WHERE x."ReportsTo" = e."EmployeeID")
+    AS "NOT EXISTS"
+FROM "Employees" e
+WHERE e."EmployeeID" = 27;
+```
+
+<Say who="leo" pose="thinking">
+
+**Mnemosyne, are IN and EXISTS the same thing or not?** They found the same 56 customers. But with NOT in front, they gave 0 and 15.
+
+</Say>
+
+<ResultCard label={"the query on the left"} spec={{"columns":["FirstName","IN","NOT IN"],"rows":[["Olga","[NULL]","[NULL]"]]}} />
+
+<ResultCard label={"the query on the right"} spec={{"columns":["FirstName","EXISTS","NOT EXISTS"],"rows":[["Olga","false","true"]]}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, ask all four about Olga, number 27: nobody reports to her.** IN compares 27 with every ID in the list, and against Maya's NULL that's unknown. **EXISTS only asks whether a row comes back: none does, so no.**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**And WHERE drops unknown and no alike.** So with IN or EXISTS, she's out either way: the same rows.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Now put NOT in front. NOT turns no into yes, so NOT EXISTS keeps her.** But NOT leaves unknown as unknown, so NOT IN drops her.
+
+</Say>
+
+{/* keep:same-until-not:4 */}
+| Olga, employee 27 | `IN` | `EXISTS` | `NOT IN` | `NOT EXISTS` |
+| --- | --- | --- | --- | --- |
+| The test gives | NULL (unknown) | false | NULL (unknown) | true |
+| WHERE | drops her | drops her | drops her | keeps her |
+{/* /keep */}
+
+<Say who="leo" pose="thinking">
+
+So they ask different questions, and only a NULL shows it. **And is EXISTS faster? It stops at the first order.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Not today: PostgreSQL and DuckDB run IN and EXISTS the same way, and Series 3 shows you the plans.** So pick by meaning. For "at least one", either works: IN for one column, EXISTS when the test needs more. For "none", NOT EXISTS.
+
+</Say>
+
+{/* keep:same-until-not:end */}
+<Point title="When to use which">
+
+Neither is faster. EXISTS only needs one row, so it is allowed to stop at the first, but PostgreSQL and DuckDB both plan the December question the same way with IN as with EXISTS: they read the December orders once and match the customers against them.
+
+For "at least one", IN and EXISTS keep the same rows. IN reads better when one column is matched against a list. EXISTS is the one to use when the test needs more: a second column, a date range, a total (the next section). For "none", NOT EXISTS.
+
+The NULL can also be on the other side. If the value being tested is itself NULL, IN gives unknown against any list that is not empty, and EXISTS finds no row equal to NULL, so it says no. WHERE drops both, and with NOT they part again: NOT EXISTS keeps that row, NOT IN drops it.
+
+</Point>
+{/* /keep */}
+
+<Beat title="HAVING with no GROUP BY" />
+
+<Say who="leo" pose="excited">
+
+**Mnemosyne, can EXISTS test a total? The orders whose lines add up to more than 400 units.** And in the lesson on HAVING, in the beginner series, you said HAVING without GROUP BY is useful inside a subquery.
+
+</Say>
+
+```sql {5}#good
+SELECT o."OrderID", o."ShipCountry"
+FROM "Orders" o
+WHERE EXISTS (SELECT 1 FROM "Order Details" od
+  WHERE od."OrderID" = o."OrderID"
+  HAVING SUM(od."Quantity") > 400)
+ORDER BY o."OrderID";
+```
+
+<ResultCard spec={{"columns":["OrderID","ShipCountry"],"rows":[[1419,"Germany"],[2305,"USA"],[4380,"Sweden"],[4688,"Spain"],[7726,"USA"],[8904,"Spain"]]}} />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Yes, here it is.** The inner query reads one order's lines: one group already, so no GROUP BY. **HAVING returns a row only when the sum passes 400, and only then does EXISTS keep the order.**
+
+</Say>
+
+{/* keep:having-alone:2 */}
+<Point title="SQL point" side="right">
+
+With no GROUP BY, HAVING treats all the rows it is given as one group. Inside this EXISTS, those are one order's lines, so `SUM(od."Quantity")` is that order's total. WHERE sees one line at a time, before any total exists, so the total cannot go there.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="excited">
+
+**Six orders. And the sum can't go in WHERE:** that's what the lesson on HAVING was about.
+
+</Say>
+
+<Beat title="Each order, and the one before" />
+
+<Say who="leo" pose="excited">
+
+So EXISTS can test anything the inner query finds. **For each of Quayside Wholefoods' 2024 orders, I asked: is there a Quayside order placed before it?** Yes, for all five.
+
+</Say>
+
+```sql {4-6}#good
+SELECT o."OrderID", o."OrderDate"
+FROM "Orders" o WHERE o."CustomerID" = 'QUAY3'
+  AND o."OrderDate" >= DATE '2024-01-01'
+  AND EXISTS (SELECT 1 FROM "Orders" p
+    WHERE p."CustomerID" = o."CustomerID"
+      AND p."OrderDate" < o."OrderDate")
+ORDER BY o."OrderDate";
+```
+
+<ResultCard spec={{"columns":["OrderID","OrderDate"],"rows":[[7848,"2024-02-11 00:00:00.000"],[7887,"2024-02-17 00:00:00.000"],[8415,"2024-05-08 00:00:00.000"],[8472,"2024-05-19 00:00:00.000"],[8742,"2024-07-03 00:00:00.000"]]}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, can you find the date of the order just before each one?** Look at the inner query: what does it find? EXISTS only checks whether it finds anything.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**This customer's earlier orders. The latest of them is the one before: MAX.** So I take it out of EXISTS and put it in SELECT.
+
+</Say>
+
+```sql {2-4}#good
+SELECT o."OrderID", o."OrderDate",
+  (SELECT MAX(p."OrderDate") FROM "Orders" p
+    WHERE p."CustomerID" = o."CustomerID"
+      AND p."OrderDate" < o."OrderDate") AS "Previous order"
+FROM "Orders" o WHERE o."CustomerID" = 'QUAY3'
+  AND o."OrderDate" >= DATE '2024-01-01'
+ORDER BY o."OrderDate";
+```
+
+<ResultCard spec={{"columns":["OrderID","OrderDate","Previous order"],"rows":[[7848,"2024-02-11 00:00:00.000","2023-12-03 00:00:00.000"],[7887,"2024-02-17 00:00:00.000","2024-02-11 00:00:00.000"],[8415,"2024-05-08 00:00:00.000","2024-02-17 00:00:00.000"],[8472,"2024-05-19 00:00:00.000","2024-05-08 00:00:00.000"],[8742,"2024-07-03 00:00:00.000","2024-05-19 00:00:00.000"]]}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Yes: the same inner query, still asked once for each order.** Under EXISTS it answers yes or no. **In SELECT it gives back a value.**
+
+</Say>
+
+{/* keep:previous-order:2 */}
+<Point title="SQL point" side="right">
+
+A customer's very first order has no order before it. The subquery then takes the MAX of no rows, which is NULL, and the column shows [NULL].
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="excited">
+
+**Five orders in 2024, each beside the date of the one before.** The first reaches back to December 2023.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**And in the second lesson on window functions, LAG does this in one pass.**
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="thinking">
+
+**And Quayside's very first order? Nothing came before it.**
+
+</Say>
+
+```sql {2}#good
+SELECT o."OrderID", o."OrderDate",
+  (SELECT MAX(p."OrderDate") FROM "Orders" p
+    WHERE p."CustomerID" = o."CustomerID"
+      AND p."OrderDate" < o."OrderDate") AS "Previous order"
+FROM "Orders" o WHERE o."CustomerID" = 'QUAY3'
+ORDER BY o."OrderDate" LIMIT 1;
+```
+
+<ResultCard spec={{"columns":["OrderID","OrderDate","Previous order"],"rows":[[871,"2020-07-21 00:00:00.000","[NULL]"]],"highlight":{"row":0,"col":2,"tone":"fault"}}} />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Here it is: order 871, from July 2020.** Look at its Previous order.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Empty: NULL. The inner query found no earlier order, so MAX had nothing to take.** Under EXISTS, the same inner query would say false.
+
+</Say>
+
+| Order 871 asks for Quayside's orders before it | The inner query finds | `EXISTS (…)` | `MAX(…)` in SELECT |
+| --- | --- | --- | --- |
+| 2020-07-21, the first | none | false | NULL |
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Yes: as in the subqueries lesson, a subquery that finds nothing gives back NULL.** Here it means no earlier order exists.
+
+</Say>
+
+<Beat title="The case: delivered or not" />
+
+<Say who="leo" pose="thinking">
+
+**Mnemosyne, before we finish, may I come back to my case?**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Of course.** Remind us where it stands.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Speedy Express orders from 2024, marked shipped but with no ship date, so they were never invoiced.** The dates lesson put them between March and the end of August. **Whether those orders arrived decides who owes the money, and this data has no delivery record.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**So what would you look for?**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**If those customers ordered again, and the later orders shipped with a date, the goods probably arrived.** That's a question about each customer: EXISTS.
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="thinking">
+
+**First, who they are: the customers with an order marked shipped but with no ship date, placed from the 4th of March to the 30th of August.** All of those orders went with Speedy Express.
+
+</Say>
+
+```sql {4-5}
+SELECT COUNT(DISTINCT o."CustomerID") AS "Customers",
+       COUNT(*) AS "Orders"
+FROM "Orders" o
+WHERE o."Status" = 'Shipped'
+  AND o."ShippedDate" IS NULL
+  AND o."OrderDate" >= DATE '2024-03-04'
+  AND o."OrderDate" <  DATE '2024-08-31';
+```
+
+<ResultCard spec={{"columns":["Customers","Orders"],"rows":[[49,177]],"highlight":{"row":0,"tone":"grey"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Good: 49 customers, 177 orders.** 78 customers ordered in those months; these 49 are the ones with an order that has no ship date. **Now add your EXISTS test, for each of them.**
+
+</Say>
+
+<Beat title="Ordered again, later" />
+
+<Say who="leo" pose="thinking">
+
+**For each lost order: is there a later order from the same customer, with a ship date?**
+
+</Say>
+
+```sql {10}#warn
+SELECT COUNT(DISTINCT o."CustomerID") AS "Customers"
+FROM "Orders" o
+WHERE o."Status" = 'Shipped'
+  AND o."ShippedDate" IS NULL
+  AND o."OrderDate" >= DATE '2024-03-04'
+  AND o."OrderDate" <  DATE '2024-08-31'
+  AND EXISTS (
+    SELECT 1 FROM "Orders" later
+    WHERE later."CustomerID" = o."CustomerID"
+      AND later."OrderDate" > o."OrderDate"
+      AND later."ShippedDate" IS NOT NULL);
+```
+
+<ResultCard spec={{"columns":["Customers"],"rows":[[47]],"grid":true}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, 47. But until the end of August, ship dates were going missing.** A later order from June or July was placed in those same months.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Ah. Then that later order tells me nothing.** It has to come after ship dates were recorded again.
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="thinking">
+
+**So the later order has to be on or after the 31st of August.**
+
+</Say>
+
+```sql {10}#good
+SELECT COUNT(DISTINCT o."CustomerID") AS "Customers"
+FROM "Orders" o
+WHERE o."Status" = 'Shipped'
+  AND o."ShippedDate" IS NULL
+  AND o."OrderDate" >= DATE '2024-03-04'
+  AND o."OrderDate" <  DATE '2024-08-31'
+  AND EXISTS (
+    SELECT 1 FROM "Orders" later
+    WHERE later."CustomerID" = o."CustomerID"
+      AND later."OrderDate" >= DATE '2024-08-31'
+      AND later."ShippedDate" IS NOT NULL);
+```
+
+<ResultCard spec={{"columns":["Customers"],"rows":[[46]],"grid":true,"highlight":{"row":0,"tone":"grey"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**46 of 49.** One customer's later orders all came before that date.
+
+</Say>
+
+{/* keep:case-file-tighten:end */}
+The one customer counted in the 47 and not in the 46 is Meadow Delicatessen, in Ireland. It has an order without a ship date placed on 17 June 2024 (order 8655), then two orders that shipped with a date: 8866 on 21 July and 9059 on 24 August, both before the 31st of August, while ship dates were still going missing. The other two of the 49, Pampas Foods in Canada and Yarrow Wholefoods in France, placed no later order with a ship date at all.
+{/* /keep */}
+
+<Beat title="What the data cannot prove" />
+
+<Say who="leo" pose="thinking">
+
+**Of those 49 customers, 46 ordered again after August, and those orders shipped with a date.** That fits the goods having arrived. **But it doesn't prove it:** a customer who orders every month would order again even if one delivery never came.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Right: it makes delivery likely, it doesn't prove it.** So before anyone calls a customer, ask the courier. **Speedy Express's own delivery confirmations come in a later lesson of this series.**
+
+</Say>
+
+<Beat title="What to take away, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, four rules.** EXISTS asks about each row: is there at least one match? A correlated subquery reads the outer row, so it can't run alone. **For "none", NOT EXISTS: NOT IN returns nothing when its list holds a NULL.** And inside EXISTS, HAVING with no GROUP BY tests a total for each row.
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**The third is the one I'll remember: a zero that looked like good news.**
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series2 _25
+```
+
+- [x] EXISTS: the suppliers with a discontinued product
+- [x] predict: a join repeats the product, EXISTS does not
+- [ ] correlated: receipts more than twice their own product's average
+- [ ] …and more, ending with one you write yourself
+
+`…/learnsql/series2/_25/ExistsAndCorrelatedSubqueriesKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was EXISTS.** Ask about each row with EXISTS, write NOT EXISTS for "none", and check whether a subquery reads the outer row. **Next lesson: self-joins** — a table joined to itself.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Like `ReportsTo`: each employee's manager is another row of the same employees table.**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. [CTEs (WITH) — a long query, in named steps](/academy/learn-sql/ctes)
+6. [VIEWs, CREATE TABLE AS & Temp Tables — query or answer](/academy/learn-sql/views)
+7. <span className="text-brand"><strong>EXISTS & Correlated Subqueries — and the NOT IN trap</strong> (this lesson)</span>
+8. Self-JOINs & Hierarchies — rows in the same table
+9. Window Functions I: OVER, PARTITION BY & ROW_NUMBER
+10. String Functions, LIKE & Regex — clean up messy data
+11. Window Functions II: LAG/LEAD, Running Totals & Frames
+12. UNION, INTERSECT, EXCEPT — stack and reconcile lists
+13. GROUPING SETS, ROLLUP & CUBE — subtotals in one pass
+14. INSERT, UPDATE, DELETE & Transactions — safely
+15. UPSERT & MERGE — insert or update, safely re-run
+16. Median and Percentiles — WITHIN GROUP, not AVG
+17. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}
