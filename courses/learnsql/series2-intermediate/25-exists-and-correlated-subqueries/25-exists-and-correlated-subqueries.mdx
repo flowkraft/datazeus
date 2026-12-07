@@ -22,9 +22,9 @@ dataset: "northwind_co_s"
 {/* keep:intro */}
 <Point title="The data model">
 
-Four tables carry this lesson. **Customers** has one row per customer. **Orders** has one row per order: who placed it, when, its status, the courier (`ShipVia`) and the date it shipped, if one was recorded. **Order Details** has one row per order line, with its quantity. **Employees** has one row per employee, and `ReportsTo` holds the `EmployeeID` of their manager.
+Five tables carry this lesson. **Customers** has one row per customer. **Orders** has one row per order: who placed it, when, its status, the courier (`ShipVia`) and the date it shipped, if one was recorded. **Order Details** has one row per order line, with its quantity. **Products** has one row per product, with its category (`CategoryID`) and its price (`UnitPrice`). **Employees** has one row per employee, and `ReportsTo` holds the `EmployeeID` of their manager.
 
-<DataModel tables={[{"name":"Customers","x":10,"y":20,"cols":["CustomerID","CompanyName","Country"],"keys":["CustomerID"]},{"name":"Orders","x":277,"y":20,"cols":["OrderID","CustomerID","OrderDate","ShippedDate","Status","ShipVia"],"keys":["OrderID"]},{"name":"Order Details","x":543,"y":20,"cols":["OrderID","ProductID","Quantity"]},{"name":"Employees","x":810,"y":20,"cols":["EmployeeID","FirstName","LastName","Title","ReportsTo"],"keys":["EmployeeID"]}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]},{"from":["Orders","OrderID"],"to":["Order Details","OrderID"]}]} notes={[{"x":277,"y":261,"text":"ShippedDate: NULL when no ship date was recorded."},{"x":810,"y":226,"text":"ReportsTo: the manager's EmployeeID. NULL for the CEO."}]} label="Tables used in this lesson: Customers, Orders and Order Details, related by id, and Employees, where ReportsTo holds the manager's EmployeeID and is NULL for the chief executive" />
+<DataModel tables={[{"name":"Customers","x":10,"y":20,"cols":["CustomerID","CompanyName","Country"],"keys":["CustomerID"]},{"name":"Orders","x":277,"y":20,"cols":["OrderID","CustomerID","OrderDate","ShippedDate","Status","ShipVia"],"keys":["OrderID"]},{"name":"Order Details","x":543,"y":20,"cols":["OrderID","ProductID","Quantity"]},{"name":"Products","x":810,"y":20,"cols":["ProductID","CategoryID","UnitPrice"],"keys":["ProductID"]},{"name":"Employees","x":10,"y":150,"cols":["EmployeeID","FirstName","LastName","Title","ReportsTo"],"keys":["EmployeeID"]}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]},{"from":["Orders","OrderID"],"to":["Order Details","OrderID"]},{"from":["Products","ProductID"],"to":["Order Details","ProductID"]}]} notes={[{"x":277,"y":261,"text":"ShippedDate: NULL when no ship date was recorded."},{"x":205,"y":316,"text":"ReportsTo: the manager's EmployeeID. NULL for the CEO."}]} label="Tables used in this lesson: Customers, Orders and Order Details, related by id; Products, with its category and price; and Employees, where ReportsTo holds the manager's EmployeeID and is NULL for the chief executive" />
 
 </Point>
 
@@ -62,7 +62,7 @@ WHERE "CustomerID" IN (
 
 <Say who="mnemosyne" pose="questioning">
 
-**Leo, 56 customers.** The list after IN is built once, and each customer is looked up in it. **Now ask the same question about each customer instead.**
+**Leo, 56 customers.** IN builds the list once and looks each customer up in it. **The other way: go customer by customer, and look for one December order.**
 
 </Say>
 
@@ -109,17 +109,15 @@ ORDER BY c."CustomerID";
 
 </Say>
 
-```sql {4}#good
+```sql
 SELECT COUNT(*) AS "Customers"
 FROM "Customers" c
 WHERE EXISTS (
-  SELECT NULL FROM "Orders" o
+  SELECT 1 FROM "Orders" o
   WHERE o."CustomerID" = c."CustomerID"
     AND o."OrderDate" >= DATE '2024-12-01'
     AND o."OrderDate" <  DATE '2025-01-01');
 ```
-
-<ResultCard spec={{"columns":["Customers"],"rows":[[56]],"grid":true}} />
 
 {/* keep:select-one:1 */}
 <Point title="SQL point" side="left">
@@ -135,13 +133,19 @@ What EXISTS selects is never read: `SELECT 1` and `SELECT NULL` give the same 56
 
 </Say>
 
+```sql {4}#good
+SELECT COUNT(*) AS "Customers"
+FROM "Customers" c
+WHERE EXISTS (
+  SELECT NULL FROM "Orders" o
+  WHERE o."CustomerID" = c."CustomerID"
+    AND o."OrderDate" >= DATE '2024-12-01'
+    AND o."OrderDate" <  DATE '2025-01-01');
+```
+
+<ResultCard spec={{"columns":["Customers"],"rows":[[56]],"grid":true}} />
+
 <Beat title="A join repeats the customer" />
-
-<Say who="leo" pose="thinking">
-
-IN and EXISTS both find these customers. **Couldn't I just join the customers to their December orders?** No subquery at all.
-
-</Say>
 
 **The query on the left**
 
@@ -168,6 +172,12 @@ WHERE EXISTS (
 ORDER BY c."CustomerID";
 ```
 
+<Say who="leo" pose="thinking">
+
+IN and EXISTS both find these customers. **Couldn't I just join the customers to their December orders?** No subquery at all.
+
+</Say>
+
 <Say who="mnemosyne" pose="questioning">
 
 **Then count the rows it returns.**
@@ -181,6 +191,8 @@ ORDER BY c."CustomerID";
 **254 rows: one per December order.** A customer with several orders comes back once for each. The joins lesson again.
 
 </Say>
+
+<ResultCard label={"the first 3 of 56 rows: each customer once"} spec={{"columns":["CustomerID","CompanyName"],"rows":[["ALPI1","Alpine Stores"],["ALPI2","Alpine Provisions"],["ALPI3","Alpine Kitchen"]],"highlight":{"row":0,"rows":[1,2],"tone":"grey"}}} />
 
 {/* keep:why-not-join:3 */}
 <Point title="SQL argument" side="left">
@@ -196,15 +208,7 @@ Could the join do it, with DISTINCT? DISTINCT would bring the 254 rows back to o
 
 </Say>
 
-<ResultCard label={"the first 3 of 56 rows: each customer once"} spec={{"columns":["CustomerID","CompanyName"],"rows":[["ALPI1","Alpine Stores"],["ALPI2","Alpine Provisions"],["ALPI3","Alpine Kitchen"]],"highlight":{"row":0,"rows":[1,2],"tone":"grey"}}} />
-
 <Beat title="Run the inner query alone" />
-
-<Say who="mnemosyne" pose="pointing-right">
-
-**Leo, the query inside our EXISTS reads the customer of the outer row.** Take it out, and run it alone.
-
-</Say>
 
 **The query on the left:** our December EXISTS
 
@@ -230,6 +234,12 @@ WHERE o."CustomerID" = c."CustomerID"
   AND o."OrderDate" <  DATE '2025-01-01';
 ```
 
+<Say who="mnemosyne" pose="pointing-right">
+
+**Leo, the query inside our EXISTS reads the customer of the outer row.** Take it out, and run it alone.
+
+</Say>
+
 ```
 SQL Error [42P01]: ERROR: missing FROM-clause entry for table "c"
   Position: 49
@@ -247,6 +257,7 @@ SQL Error [42P01]: ERROR: missing FROM-clause entry for table "c"
 
 </Say>
 
+{/* keep:inner-alone:end */}
 The same test on the products. On the left, the subqueries lesson's question: the products above the average price. On the right, the products above their own category's average. Select each inner query and run it alone: the left one gives one number, the right one fails, because it does not know `p`.
 
 **above the average price**
@@ -274,7 +285,6 @@ WHERE p."UnitPrice" >
 
 Result: **34**
 
-{/* keep:inner-alone:2 */}
 <Point title="SQL habit" side="left">
 
 Select just the inner query and run it on its own. If it runs, it is not correlated: the database runs it once. If it fails because it does not know `p`, it reads the outer row: it is correlated, and asked again for each product.
@@ -330,7 +340,7 @@ WHERE NOT EXISTS (
 
 <Say who="leo" pose="surprised">
 
-**Each employee's manager is in `ReportsTo`. So: the employees whose ID is NOT IN that list.**
+Each employee's manager is in `ReportsTo`. **So: the employees whose ID is NOT IN that list.**
 
 </Say>
 
@@ -351,7 +361,7 @@ WHERE "EmployeeID" NOT IN (
 
 <Say who="leo" pose="surprised">
 
-**Zero. That can't be right: Everybody is a boss here?!** Something in that list must be different.
+**Zero. That can't be right: Everybody is a boss here?!** Something in that list must be odd.
 
 </Say>
 
@@ -359,7 +369,7 @@ WHERE "EmployeeID" NOT IN (
 
 <Say who="leo" pose="thinking">
 
-**Maya Bauer, the chief executive, reports to nobody: her `ReportsTo` is empty.** So the list holds a NULL.
+**Maya Bauer, the chief executive, reports to nobody:** her `ReportsTo` is NULL, and that NULL is in the list.
 
 </Say>
 
@@ -369,7 +379,19 @@ FROM "Employees"
 WHERE "ReportsTo" IS NULL;
 ```
 
-<ResultCard spec={{"columns":["FirstName","LastName","Title","ReportsTo"],"rows":[["Maya","Bauer","Chief Executive Officer","[NULL]"]],"highlight":{"row":0,"col":3,"tone":"fault"}}} />
+<ResultCard spec={{"columns":["FirstName","LastName","Title","ReportsTo"],"rows":[["Maya","Bauer","Chief Executive Officer","[NULL]"]],"columnsSizedByText":true,"highlight":{"row":0,"col":3,"tone":"fault"}}} />
+
+*Olga, employee 27: `NOT IN` the managers' IDs?*
+
+| 1 | 2 | 3 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 23 | 24 | 28 | 29 | NULL |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | **?** |
+
+> A warehouse operative: nobody reports to her
+>
+> ✓ different from this ID: yes · NULL: Maya, the CEO
+>
+> 27 different from NULL? unknown, so Olga is dropped
 
 <Say who="mnemosyne" pose="pointing-right">
 
@@ -539,24 +561,29 @@ WHERE e."EmployeeID" = 27;
 
 </Say>
 
+| FirstName | IN | NOT IN | EXISTS | NOT EXISTS |
+| --- | --- | --- | --- | --- |
+| Olga | [NULL] | [NULL] | false | true |
+| WHERE | drops her | **drops her** | drops her | keeps her |
+
 <Say who="mnemosyne" pose="questioning">
 
 **Now put NOT in front. NOT turns no into yes, so NOT EXISTS keeps her.** But NOT leaves unknown as unknown, so NOT IN drops her.
 
 </Say>
 
-{/* keep:same-until-not:4 */}
-| Olga, employee 27 | `IN` | `EXISTS` | `NOT IN` | `NOT EXISTS` |
-| --- | --- | --- | --- | --- |
-| The test gives | NULL (unknown) | false | NULL (unknown) | true |
-| WHERE | drops her | drops her | drops her | keeps her |
-{/* /keep */}
-
 <Say who="leo" pose="thinking">
 
 So they ask different questions, and only a NULL shows it. **And is EXISTS faster? It stops at the first order.**
 
 </Say>
+
+```
+faster?         neither: the same plan
+at least one?   IN, EXISTS: the same rows
+                IN: one column  EXISTS: more to test
+none?           NOT EXISTS
+```
 
 <Say who="mnemosyne" pose="questioning">
 
@@ -584,9 +611,8 @@ The NULL can also be on the other side. If the value being tested is itself NULL
 
 </Say>
 
-```sql {5}#good
-SELECT o."OrderID", o."ShipCountry"
-FROM "Orders" o
+```sql {4}#good
+SELECT o."OrderID", o."ShipCountry" FROM "Orders" o
 WHERE EXISTS (SELECT 1 FROM "Order Details" od
   WHERE od."OrderID" = o."OrderID"
   HAVING SUM(od."Quantity") > 400)
@@ -623,7 +649,7 @@ So EXISTS can test anything the inner query finds. **For each of Quayside Wholef
 
 </Say>
 
-```sql {4-6}#good
+```sql {4}#good
 SELECT o."OrderID", o."OrderDate"
 FROM "Orders" o WHERE o."CustomerID" = 'QUAY3'
   AND o."OrderDate" >= DATE '2024-01-01'
@@ -647,7 +673,7 @@ ORDER BY o."OrderDate";
 
 </Say>
 
-```sql {2-4}#good
+```sql {2}#good
 SELECT o."OrderID", o."OrderDate",
   (SELECT MAX(p."OrderDate") FROM "Orders" p
     WHERE p."CustomerID" = o."CustomerID"
@@ -665,7 +691,7 @@ ORDER BY o."OrderDate";
 
 </Say>
 
-{/* keep:previous-order:2 */}
+{/* keep:previous-order:4 */}
 <Point title="SQL point" side="right">
 
 A customer's very first order has no order before it. The subquery then takes the MAX of no rows, which is NULL, and the column shows [NULL].
@@ -710,15 +736,15 @@ ORDER BY o."OrderDate" LIMIT 1;
 
 </Say>
 
+| Order 871 | Quayside's orders before it | `EXISTS (…)` | `MAX(…) in SELECT` |
+| --- | --- | --- | --- |
+| 2020-07-21 00:00:00.000 | none | false | NULL |
+
 <Say who="leo" pose="thinking">
 
 **Empty: NULL. The inner query found no earlier order, so MAX had nothing to take.** Under EXISTS, the same inner query would say false.
 
 </Say>
-
-| Order 871 asks for Quayside's orders before it | The inner query finds | `EXISTS (…)` | `MAX(…)` in SELECT |
-| --- | --- | --- | --- |
-| 2020-07-21, the first | none | false | NULL |
 
 <Say who="mnemosyne" pose="pointing-right">
 
@@ -780,7 +806,7 @@ WHERE o."Status" = 'Shipped'
 
 <Say who="mnemosyne" pose="smiling-eyes-open">
 
-**Good: 49 customers, 177 orders.** 78 customers ordered in those months; these 49 are the ones with an order that has no ship date. **Now add your EXISTS test, for each of them.**
+**49 customers, 177 orders.** 78 customers ordered in those months; these 49 are the ones with an order that has no ship date. **Now add your EXISTS test, for each of them.**
 
 </Say>
 
@@ -788,7 +814,7 @@ WHERE o."Status" = 'Shipped'
 
 <Say who="leo" pose="thinking">
 
-**For each lost order: is there a later order from the same customer, with a ship date?**
+**For each of those orders: is there a later order from the same customer, with a ship date?**
 
 </Say>
 
@@ -872,7 +898,7 @@ The one customer counted in the 47 and not in the 46 is Meadow Delicatessen, in 
 
 <Say who="mnemosyne" pose="questioning">
 
-**Leo, four rules.** EXISTS asks about each row: is there at least one match? A correlated subquery reads the outer row, so it can't run alone. **For "none", NOT EXISTS: NOT IN returns nothing when its list holds a NULL.** And inside EXISTS, HAVING with no GROUP BY tests a total for each row.
+**Leo, four rules.** EXISTS asks about each row: is there at least one match? A correlated subquery reads the outer row, so it can't run alone. **For "none", NOT EXISTS: NOT IN returns nothing when its list holds a NULL.** And a join returns a row once per match; EXISTS returns it once.
 
 </Say>
 
@@ -908,7 +934,7 @@ cd c:/DataPallas/db/datazeus
 
 <Say who="leo" pose="excited">
 
-**Like `ReportsTo`: each employee's manager is another row of the same employees table.**
+Like `ReportsTo`: **each employee's manager is another row of the same employees table.**
 
 </Say>
 
