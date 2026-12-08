@@ -1,0 +1,109 @@
+# Flashcards for Learn SQL · Series 2 · 30 — Self-JOINs & Hierarchies: relating rows to other rows in the same table
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open, in any order. EVERY CARD CARRIES ITS OWN
+# PREMISE: the table it needs, and where a card needs a number (two rows for one loop, an order of three
+# products giving 9, 6 and 3 rows, 56,530 against 28,265, a pair on 137 orders) the FRONT states it, and
+# the card tests the REASONING. No card leans on the card before it, and none names a Northwind table as
+# something to remember. Those numbers are the lesson's, asserted by SelfJoinsAndHierarchiesSpec.
+#
+# FILE ORDER IS THE VIDEO'S ORDER: one table under two names, the LEFT JOIN that keeps the top, a loop
+# listed once, one join per level, people per manager with the zeros, pairs on the same order, the doubled
+# count, what a pair count shows, a WITH step joined to itself, and last the production card.
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - The cards are the final video's points, in its words. What only the article adds (there is no SELF
+#     JOIN keyword, the WHERE after the join that still finds December, the five copies from Ravi Nakamura
+#     to the top) has no card.
+#   - Series 1 · 40 owns the LEFT JOIN and Series 1 · 45 NULL. Series 1 · 45 already asks why joining the
+#     employees to their managers drops the boss (3 rows, 2 back); the card here starts from that and asks
+#     how to keep the top.
+#   - Walking a hierarchy of any depth is a recursive query, taught in another series: the cards only say
+#     why one self-join per level cannot do it.
+#   - Window functions belong to Series 2 · 35 and LAG to Series 2 · 45: no card puts a row beside the
+#     one before with them.
+
+deck: "DataZeus::Learn SQL::Series 2::30 Self-JOINs & Hierarchies"
+guid: "datazeus-learn-sql-series2-30-self-joins-and-hierarchies"
+tags: ["datazeus", "learn-sql", "series-2", "sql"]
+
+cards:
+  # ── 1. ONE TABLE, TWO NAMES ──
+  - cloze: "A self-join names the same table {{c1::twice}} in FROM, and each copy needs its own {{c2::alias}}, one for each role."
+
+  - basic:
+      front: "<code>employees</code> has <code>employee_id</code>, <code>name</code> and <code>manager_id</code> (the employee_id of their manager). Put each employee beside their manager's name."
+      back: "<code>SELECT e.name AS employee, m.name AS manager<br>FROM employees e<br>JOIN employees m ON m.employee_id = e.manager_id;</code><br><br><code>e</code> plays the employee, <code>m</code> the manager: the employee's manager_id meets the manager's employee_id."
+
+  # ── 2. THE ROW AT THE TOP ──
+  - cloze: "<code>employees e JOIN employees m ON m.employee_id = e.manager_id</code> drops the employee at the top, whose manager_id is NULL. To keep them, write {{c1::LEFT JOIN}}: every employee stays, and the top one's manager columns come back NULL."
+
+  # ── 3. A LOOP, LISTED ONCE ──
+  - basic:
+      front: "<code>employees</code> has <code>employee_id</code>, <code>name</code> and <code>manager_id</code>. How do you find employees who were entered as each other's manager?"
+      back: "<code>SELECT e.name, m.name<br>FROM employees e<br>JOIN employees m ON m.employee_id = e.manager_id<br>WHERE m.manager_id = e.employee_id;</code><br><br>The employee's manager reports back to the employee."
+
+  - basic:
+      front: "A self-join lists the employees whose manager reports back to them. For one such pair of people it returns 2 rows. Why 2, and how do you list each pair once?"
+      back: "It is the same two people, seen from each side: each is found once as the employee and once as the manager. Keep one side: <code>AND e.employee_id &lt; m.employee_id</code>, so only the row with the smaller ID first passes."
+
+  - basic:
+      front: "A self-join finds two employees entered as each other's manager. Do you fix that in the query?"
+      back: "No: it is a fault in the data, and whoever keeps the org chart has to fix it; the query can only find it. Each row looks fine on its own: only joining the table to itself shows the loop."
+
+  # ── 4. ONE JOIN PER LEVEL ──
+  - basic:
+      front: "<code>employees</code> has <code>employee_id</code>, <code>name</code> and <code>manager_id</code>. How do you get each employee's manager's manager?"
+      back: "A third copy, joined on the manager's manager_id:<br><code>LEFT JOIN employees m ON m.employee_id = e.manager_id<br>LEFT JOIN employees g ON g.employee_id = m.manager_id</code><br>LEFT JOINs, so an employee near the top keeps their row, with NULL where the chain runs out."
+
+  - basic:
+      front: "Why can't self-joins alone walk from any employee up to the top of an org chart?"
+      back: "Each self-join climbs one level, so you need one copy per level and must know the depth when you write the query. A chart of any depth needs a recursive query."
+
+  # ── 5. PEOPLE PER MANAGER, WITH THE ZEROS ──
+  - basic:
+      front: "Grouping <code>employees e JOIN employees m ON m.employee_id = e.manager_id</code> by the manager counts each manager's people. Who is not in the result?"
+      back: "Everyone who manages nobody: no employee's manager_id points at them, so the inner join has no row for them. Their count of 0 never appears."
+
+  - basic:
+      front: "<code>employees</code> has <code>employee_id</code>, <code>name</code> and <code>manager_id</code>. Write the count of reports for every employee, zeros included."
+      back: "<code>SELECT m.name, COUNT(e.employee_id) AS reports<br>FROM employees m<br>LEFT JOIN employees e ON e.manager_id = m.employee_id<br>GROUP BY m.employee_id, m.name;</code><br><br>Every employee goes first, as the possible manager; the LEFT JOIN brings their reports."
+
+  - cloze: "Grouped by <code>m</code>, after <code>employees m LEFT JOIN employees e ON e.manager_id = m.employee_id</code>: {{c1::COUNT(*)}} gives someone with no reports 1, their own row; {{c2::COUNT(e.employee_id)}} skips the NULL and gives 0."
+
+  # ── 6. PAIRS ON THE SAME ORDER ──
+  - basic:
+      front: "An order has three different products. Its order lines joined to themselves on order_id: how many rows? With <code>b.product_id &lt;&gt; a.product_id</code>? With <code>a.product_id &lt; b.product_id</code>?"
+      back: "9: every product with every product, itself included. 6: no product with itself, but every pair twice, once each way round. 3: each pair once."
+
+  - cloze: "In a self-join for pairs, <code>a.id {{c1::&lt;}} b.id</code> does two jobs at once: no row paired with {{c2::itself}}, and no pair {{c3::twice}}."
+
+  - basic:
+      front: "Across every order, product pairs counted with <code>&lt;&gt;</code> give 56,530; with <code>&lt;</code>, 28,265. How many pairs are there, and why is one count exactly twice the other?"
+      back: "28,265. With <code>&lt;&gt;</code> each pair comes back twice, A with B and B with A, so every pair is counted both ways."
+
+  - basic:
+      front: "Why is a pair count from a self-join built on <code>&lt;&gt;</code> dangerous in a report?"
+      back: "No error warns you, and a doubled count looks just as right as the real one: a report built on it shows every pair twice."
+
+  - basic:
+      front: "Two products appear together on 137 orders, the most of any pair. Can you tell the shop that buying one makes people buy the other?"
+      back: "No. The count shows what is bought together often, not why: it does not show that buying one makes people buy the other."
+
+  # ── 7. A WITH STEP JOINED TO ITSELF ──
+  - basic:
+      front: "<code>monthly</code> is a WITH step with one row per month: <code>month</code> (the first day) and <code>orders</code>. Put each month beside the month before, without window functions."
+      back: "<code>SELECT m.month, m.orders, p.orders AS month_before<br>FROM monthly m<br>LEFT JOIN monthly p<br>&nbsp;&nbsp;ON p.month = m.month - INTERVAL '1 month';</code><br><br>A self-join can join on any column, dates too. LEFT, so the first month keeps its row with a NULL beside it."
+
+  # ── 8. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+  - basic:
+      front: "Write the query. <code>order_lines</code> has <code>order_id</code> and <code>product_id</code> (one line per product on an order); <code>products</code> has <code>product_id</code> and <code>name</code>. List the five pairs of products that appear together on the most orders, each pair once, with the number of orders."
+      back: "<code>SELECT pa.name, pb.name, COUNT(*) AS orders<br>FROM order_lines a<br>JOIN order_lines b<br>&nbsp;&nbsp;ON b.order_id = a.order_id<br>&nbsp;AND a.product_id &lt; b.product_id<br>JOIN products pa ON pa.product_id = a.product_id<br>JOIN products pb ON pb.product_id = b.product_id<br>GROUP BY pa.name, pb.name<br>ORDER BY orders DESC<br>LIMIT 5;</code><br><br>The order lines joined to themselves on the order; <code>&lt;</code> keeps each pair once and no product with itself."

@@ -1,0 +1,689 @@
+---
+title: "Self-JOINs & Hierarchies — Relating Rows to Other Rows in the Same Table"
+description: "Join a table to itself under two names to put each employee beside their manager, keep the one at the top with a LEFT JOIN, climb one level per extra copy, count the people under each manager, find the products bought together on the same orders with each pair once, and put each month beside the one before."
+topic: "learn-sql"
+tags: ["sql", "intermediate", "self-join", "hierarchy", "table-alias", "left-join"]
+level: "intermediate"
+module: "series2-intermediate"
+order: 30
+date: "2026-12-04"
+published: false
+videoId: "learnsql-series2-30-self-joins-and-hierarchies"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:predict, koan:complete — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series2/_30/SelfJoinsAndHierarchiesKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+Four tables carry this lesson. **Employees** has one row per employee, and `ReportsTo` holds the `EmployeeID` of their manager: a column that points back into its own table. **Order Details** has one row per order line, with the product on it. **Products** gives each product its name. **Orders** has one row per order, with its date.
+
+<DataModel tables={[{"name":"Employees","x":10,"y":20,"cols":["EmployeeID","FirstName","LastName","Title","ReportsTo"],"keys":["EmployeeID"]},{"name":"Orders","x":277,"y":20,"cols":["OrderID","CustomerID","OrderDate"],"keys":["OrderID"]},{"name":"Order Details","x":543,"y":20,"cols":["OrderID","ProductID","Quantity"]},{"name":"Products","x":810,"y":20,"cols":["ProductID","ProductName"],"keys":["ProductID"]}]} links={[{"from":["Orders","OrderID"],"to":["Order Details","OrderID"]},{"from":["Products","ProductID"],"to":["Order Details","ProductID"]}]} notes={[{"x":10,"y":226,"text":"ReportsTo: the manager's EmployeeID, another row of Employees. NULL for the CEO."}]} label="Tables used in this lesson: Employees, where ReportsTo holds the EmployeeID of another employee, the manager, and is NULL for the chief executive; Orders and Order Details, related by OrderID; Products, related to Order Details by ProductID" />
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- How do you put each employee beside their manager, when both are rows of the same table?
+- Why does the chief executive disappear, and how do you keep her?
+- How do you find two employees entered as each other's manager, and list them once?
+- How do you reach the manager's manager?
+- How many people report to each manager, including the ones who manage nobody?
+- Which products are bought together on the same order, and why does a pair come back twice?
+- How do you put each month beside the month before?
+
+</Point>
+{/* /keep */}
+
+<Beat title="Employee beside manager" />
+
+<Say who="leo" pose="excited">
+
+**Mnemosyne, at the end of the EXISTS lesson I said each employee's manager is another row of the same employees table.** So I join the employees to the employees: one copy for the employee, one for the manager.
+
+</Say>
+
+```sql {5}#good
+SELECT e."EmployeeID",
+       e."FirstName" || ' ' || e."LastName" AS "Employee",
+       m."FirstName" || ' ' || m."LastName" AS "Manager"
+FROM "Employees" e
+JOIN "Employees" m ON m."EmployeeID" = e."ReportsTo"
+ORDER BY e."EmployeeID";
+```
+
+<ResultCard label={"\"Employees\" e (the employee)"} spec={{"columns":["EmployeeID","FirstName","LastName","ReportsTo"],"rows":[[1,"Maya","Bauer","[NULL]"],[2,"Anna","Jansen",1],[3,"Hugo","Vargas",1]],"marks":[[1,3],[2,3]]}} />
+
+<ResultCard label={"\"Employees\" m (the manager)"} spec={{"columns":["EmployeeID","FirstName","LastName","ReportsTo"],"rows":[[1,"Maya","Bauer","[NULL]"],[2,"Anna","Jansen",1],[3,"Hugo","Vargas",1]],"marks":[[0,0]]}} />
+
+> The ON clause, `m."EmployeeID" = e."ReportsTo"`, ties the lit cells: Anna Jansen's 1 meets Maya Bauer's 1, Hugo Vargas's 1 meets Maya Bauer's 1.
+
+{/* keep:the-ask:1 */}
+<Point title="SQL technique" side="left">
+
+A self-join is an ordinary join whose two sides happen to be the same table: there is no SELF JOIN keyword. Because both sides have the same name, each one needs an alias, and the alias says the role: `e` for the employee, `m` for the manager. The ON clause then links a column of one role to the key of the other: the employee's `ReportsTo` to the manager's `EmployeeID`.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**That's a self-join.** Two copies of one table, so each copy needs its own name: `e` for the employee, `m` for the manager.
+
+</Say>
+
+<ResultCard label={"the first 3 of 28 rows"} spec={{"columns":["EmployeeID","Employee","Manager"],"rows":[[2,"Anna Jansen","Maya Bauer"],[3,"Hugo Vargas","Maya Bauer"],[4,"Ravi Keller","Anna Jansen"]],"highlight":{"row":0,"tone":"grey"}}} />
+
+<Say who="leo" pose="excited">
+
+**So the employee's** `ReportsTo` **meets the manager's** `EmployeeID`. Anna Jansen, a sales manager, under Maya Bauer. 28 rows, each one an employee beside their manager.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, the list starts at employee 2. Who's missing?**
+
+</Say>
+
+<Beat title="LEFT JOIN keeps the CEO" />
+
+<Say who="leo" pose="thinking">
+
+**The one with no manager: Maya Bauer, the chief executive.** In the EXISTS lesson her `ReportsTo` was NULL, so there's no manager row for her to meet. A LEFT JOIN would keep her, like in the joins lesson of the beginner series.
+
+</Say>
+
+```sql {5}#good
+SELECT e."EmployeeID",
+       e."FirstName" || ' ' || e."LastName" AS "Employee",
+       m."FirstName" || ' ' || m."LastName" AS "Manager"
+FROM "Employees" e
+LEFT JOIN "Employees" m ON m."EmployeeID" = e."ReportsTo"
+ORDER BY e."EmployeeID";
+```
+
+<ResultCard label={"29 rows: the first 2 and the last 2"} spec={{"columns":["EmployeeID","Employee","Manager"],"rows":[[1,"Maya Bauer","[NULL]"],[2,"Anna Jansen","Maya Bauer"],["…","…","…"],[28,"Klara Ivanova","Anna Nakamura"],[29,"Anna Nakamura","Klara Ivanova"]],"marks":[[0,1],[0,2],[3,1],[4,2],[4,1],[3,2]]}} />
+
+{/* keep:keep-the-ceo:1 */}
+<Point title="SQL point" side="left">
+
+Every hierarchy has a row at the top whose parent column is empty, so an inner self-join always loses it. A LEFT JOIN keeps every row of the side written first, here the employees, and fills the manager's columns with NULL where there is no manager row to meet.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Right: 29 rows now, and her manager is NULL.** The org chart has its chief executive back.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Look at the last two rows: Klara Ivanova and Anna Nakamura report to each other.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**They do. Are there more pairs like them?**
+
+</Say>
+
+<Beat title="A loop in the org chart" />
+
+<Say who="leo" pose="questioning">
+
+**Let me see. I'll ask for every employee whose manager reports back to them.**
+
+</Say>
+
+```sql {5}
+SELECT e."FirstName" || ' ' || e."LastName" AS "Employee",
+       m."FirstName" || ' ' || m."LastName" AS "Manager"
+FROM "Employees" e
+JOIN "Employees" m ON m."EmployeeID" = e."ReportsTo"
+WHERE m."ReportsTo" = e."EmployeeID"
+ORDER BY e."EmployeeID";
+```
+
+<ResultCard spec={{"columns":["Employee","Manager"],"rows":[["Klara Ivanova","Anna Nakamura"],["Anna Nakamura","Klara Ivanova"]],"highlight":{"row":0,"rows":[0,1],"tone":"neutral"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Only two rows came back.** How many loops is that?
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**Just one.** It's the same two people, seen from each side.
+
+</Say>
+
+<Beat />
+
+{/* keep:loop-once:0 */}
+<Point title="SQL technique" side="right">
+
+When a pair can be found from either side, keep one side with a comparison on the IDs: the employee's ID smaller than the manager's. Of the two rows, only the one whose first ID is the smaller one passes, so each pair comes back once.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="thinking">
+
+**Then I keep only the side where the employee's ID is the smaller one.** Each pair comes back once.
+
+</Say>
+
+```sql {6}#good
+SELECT e."FirstName" || ' ' || e."LastName" AS "Employee",
+       m."FirstName" || ' ' || m."LastName" AS "Manager"
+FROM "Employees" e
+JOIN "Employees" m ON m."EmployeeID" = e."ReportsTo"
+WHERE m."ReportsTo" = e."EmployeeID"
+  AND e."EmployeeID" < m."EmployeeID";
+```
+
+<ResultCard spec={{"columns":["Employee","Manager"],"rows":[["Klara Ivanova","Anna Nakamura"]],"highlight":{"row":0,"tone":"neutral"}}} />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Yes, Leo: one row, and the loop shows once.**
+
+</Say>
+
+{/* keep:loop-once:2 */}
+<Point title="SQL habit" side="right">
+
+Two people who report to each other is not something a query can fix: it is a fault in the data, and the query is how you find it. Run the check whenever an org chart is loaded or changed. A chart with a loop in it has no top for anyone in the loop.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="thinking">
+
+**So Klara and Anna are two interim sales managers, each the other's boss.** That's a fault in the data. Whoever keeps the org chart has to fix it; the query can only find it.
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Right. Each row looks fine on its own;** only joining the table to itself shows the loop.
+
+</Say>
+
+<Beat title="The manager's manager" />
+
+<Say who="leo" pose="thinking">
+
+**Mnemosyne, what about the manager's manager? I'd add one more copy of the table, joined to the manager.**
+
+</Say>
+
+```sql {6}#good
+SELECT e."FirstName" || ' ' || e."LastName" AS "Employee",
+       m."FirstName" || ' ' || m."LastName" AS "Manager",
+       g."FirstName" || ' ' || g."LastName" AS "Manager's manager"
+FROM "Employees" e
+LEFT JOIN "Employees" m ON m."EmployeeID" = e."ReportsTo"
+LEFT JOIN "Employees" g ON g."EmployeeID" = m."ReportsTo"
+WHERE e."Title" = 'Warehouse Operative'
+ORDER BY e."EmployeeID";
+```
+
+<ResultCard spec={{"columns":["Employee","Manager","Manager's manager"],"rows":[["Ravi Nakamura","Sofia Zeller","Hugo Silva"],["Paula Andersen","Sofia Zeller","Hugo Silva"],["Olga Nakamura","Omar Keller","Vera Torres"]]}} />
+
+{/* keep:two-levels:1 */}
+<Point title="SQL technique" side="left">
+
+Each level up is one more copy of the table, with its own alias, joined on the `ReportsTo` of the copy before it. Written as LEFT JOINs, an employee near the top keeps their row, with NULL where the chain runs out.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Yes: a third copy, named** `g`**, joined on the manager's** `ReportsTo`. Try it on the warehouse operatives, at the bottom of the org chart.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**It works: three operatives, each with a team leader and a shift supervisor above.** But to reach Maya Bauer at the top, I'd need one more join for every level, and I'd have to know how many levels there are.
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Exactly: one self-join per level.** To go up any number of levels, you need a recursive query, in Series 3.
+
+</Say>
+
+{/* keep:two-levels:end */}
+<Point title="Five levels, five copies">
+
+Ravi Nakamura, a warehouse operative, is five levels below Maya Bauer: a team leader, a shift supervisor, the warehouse manager and the operations director sit between them. Written out, that is five copies of the employees table, each joined on the `ReportsTo` of the copy before it.
+
+</Point>
+
+```sql
+SELECT e."FirstName" || ' ' || e."LastName" AS "Employee",
+       m1."FirstName" || ' ' || m1."LastName" AS "Level 1",
+       m2."FirstName" || ' ' || m2."LastName" AS "Level 2",
+       m3."FirstName" || ' ' || m3."LastName" AS "Level 3",
+       m4."FirstName" || ' ' || m4."LastName" AS "Level 4",
+       m5."FirstName" || ' ' || m5."LastName" AS "Level 5"
+FROM "Employees" e
+LEFT JOIN "Employees" m1 ON m1."EmployeeID" = e."ReportsTo"
+LEFT JOIN "Employees" m2 ON m2."EmployeeID" = m1."ReportsTo"
+LEFT JOIN "Employees" m3 ON m3."EmployeeID" = m2."ReportsTo"
+LEFT JOIN "Employees" m4 ON m4."EmployeeID" = m3."ReportsTo"
+LEFT JOIN "Employees" m5 ON m5."EmployeeID" = m4."ReportsTo"
+WHERE e."FirstName" = 'Ravi' AND e."LastName" = 'Nakamura';
+```
+
+<ResultCard spec={{"columns":["Employee","Level 1","Level 2","Level 3","Level 4","Level 5"],"rows":[["Ravi Nakamura","Sofia Zeller","Hugo Silva","Vera Olsen","Anna Eriksen","Maya Bauer"]]}} />
+
+The number of copies is fixed when the query is written. For an employee nearer the top, the columns past Maya Bauer come back NULL; for one more than five levels down, the query stops before it reaches her.
+{/* /keep */}
+
+<Beat title="People per manager" />
+
+<Say who="leo" pose="thinking">
+
+**Now, how many people report to each manager? I'll use the same self-join, grouped by the manager.**
+
+</Say>
+
+```sql {5}
+SELECT m."FirstName" || ' ' || m."LastName" AS "Manager",
+       COUNT(*) AS "Reports"
+FROM "Employees" e
+JOIN "Employees" m ON m."EmployeeID" = e."ReportsTo"
+GROUP BY m."EmployeeID", m."FirstName", m."LastName"
+ORDER BY "Reports" DESC, m."EmployeeID";
+```
+
+<ResultCard label={"the first 3 of 14 rows"} spec={{"columns":["Manager","Reports"],"rows":[["Anna Jansen",5],["Maya Bauer",4],["Hugo Vargas",4]]}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, only fourteen managers came back, out of 29 employees.** Where are the other fifteen?
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**They're the fifteen who manage nobody, from the EXISTS lesson.** The inner join drops them, the way it dropped Maya.
+
+</Say>
+
+<Beat />
+
+**The query on the left:** COUNT(*) counts the rows
+
+```sql {2}
+SELECT m."FirstName" || ' ' || m."LastName" AS "Employee",
+       COUNT(*) AS "Reports"
+FROM "Employees" m
+LEFT JOIN "Employees" e ON e."ReportsTo" = m."EmployeeID"
+GROUP BY m."EmployeeID", m."FirstName", m."LastName"
+ORDER BY "Reports", m."EmployeeID";
+```
+
+<ResultCard label={"the first 3 of 29 rows"} spec={{"columns":["Employee","Reports"],"rows":[["Ravi Keller",1],["Sven Keller",1],["Lukas Young",1]],"highlight":{"row":0,"rows":[0,1,2],"col":1,"tone":"fault"}}} />
+
+**The query on the right:** COUNT of the reports' IDs
+
+```sql {2}
+SELECT m."FirstName" || ' ' || m."LastName" AS "Employee",
+       COUNT(e."EmployeeID") AS "Reports"
+FROM "Employees" m
+LEFT JOIN "Employees" e ON e."ReportsTo" = m."EmployeeID"
+GROUP BY m."EmployeeID", m."FirstName", m."LastName"
+ORDER BY "Reports", m."EmployeeID";
+```
+
+<Say who="leo" pose="excited">
+
+**So I start from every employee, as a possible manager, and a LEFT JOIN brings their reports.**
+
+</Say>
+
+<ResultCard label={"the first 3 of 29 rows"} spec={{"columns":["Employee","Reports"],"rows":[["Ravi Keller",0],["Sven Keller",0],["Lukas Young",0]],"highlight":{"row":0,"rows":[0,1,2],"col":1,"tone":"grey"}}} />
+
+{/* keep:team-size-zero:1 */}
+<Point title="SQL point" side="left">
+
+After a LEFT JOIN, `COUNT(*)` counts rows, and a manager with no reports still has one row: their own, with NULLs on the reports' side. Count a column of the reports' side instead, their `EmployeeID`: COUNT of a column skips the NULLs, so that manager gets 0.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Good. Now count the reports' IDs instead, on the right.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Look at Ravi Keller: one report on the left, zero on the right.** Nobody reports to him. COUNT star counted the empty row the LEFT JOIN added.
+
+</Say>
+
+<Beat title="Products bought together" />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Leo, let me show you another good use for a self-join, this time on orders, not employees.** The shop wants to know which products are bought together: join the order lines to themselves, on the order ID. Here's one order, 9760, from Quayside Traders in Germany: three products, 22, 28 and 30.
+
+</Say>
+
+```sql {3}
+SELECT a."ProductID", b."ProductID" AS "Bought with"
+FROM "Order Details" a
+JOIN "Order Details" b ON b."OrderID" = a."OrderID"
+WHERE a."OrderID" = 9760
+ORDER BY a."ProductID", b."ProductID";
+```
+
+<ResultCard spec={{"columns":["ProductID","Bought with"],"rows":[[22,22],[22,28],[22,30],[28,22],[28,28],[28,30],[30,22],[30,28],[30,30]],"highlight":{"row":0,"rows":[0,4,8],"tone":"fault"}}} />
+
+<Say who="leo" pose="questioning">
+
+**Hmm, nine rows for only three products.** And every product is paired with itself: 22 with 22.
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**So what would you add?**
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="surprised">
+
+**I'd keep different products only: no product paired with itself.**
+
+</Say>
+
+```sql {4}
+SELECT a."ProductID", b."ProductID" AS "Bought with"
+FROM "Order Details" a
+JOIN "Order Details" b ON b."OrderID" = a."OrderID"
+                      AND b."ProductID" <> a."ProductID"
+WHERE a."OrderID" = 9760
+ORDER BY a."ProductID", b."ProductID";
+```
+
+<ResultCard spec={{"columns":["ProductID","Bought with"],"rows":[[22,28],[22,30],[28,22],[28,30],[30,22],[30,28]],"highlight":{"row":2,"rows":[2,4,5],"tone":"neutral"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Six rows now. With three products, how many pairs is that?**
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**Only three. Every pair is here twice: 22 with 28, and 28 with 22.** Like Klara Ivanova and Anna Nakamura.
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="excited">
+
+**Then I'll use the same fix as for the loop: keep the pair where the first product's ID is the smaller.** Three rows, three pairs.
+
+</Say>
+
+```sql {4}#good
+SELECT a."ProductID", b."ProductID" AS "Bought with"
+FROM "Order Details" a
+JOIN "Order Details" b ON b."OrderID" = a."OrderID"
+                      AND a."ProductID" < b."ProductID"
+WHERE a."OrderID" = 9760
+ORDER BY a."ProductID", b."ProductID";
+```
+
+<ResultCard spec={{"columns":["ProductID","Bought with"],"rows":[[22,28],[22,30],[28,30]]}} />
+
+{/* keep:pairs-once:1 */}
+<Point title="SQL technique" side="left">
+
+On the same order, `<>` removes each product paired with itself but keeps every pair twice, once each way round. `<` removes both at once: a product is never smaller than itself, and of 22 with 28 and 28 with 22 only the first passes.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="proud">
+
+**And the less-than does two jobs at once:** no product with itself, and no pair twice.
+
+</Say>
+
+<Beat title="Every order, counted twice" />
+
+**The query on the left:** not the same product
+
+```sql {5}
+SELECT COUNT(*) AS "Pairs"
+FROM "Order Details" a
+JOIN "Order Details" b
+  ON b."OrderID" = a."OrderID"
+ AND b."ProductID" <> a."ProductID";
+```
+
+**The query on the right:** the smaller product first
+
+```sql {5}
+SELECT COUNT(*) AS "Pairs"
+FROM "Order Details" a
+JOIN "Order Details" b
+  ON b."OrderID" = a."OrderID"
+ AND a."ProductID" < b."ProductID";
+```
+
+<Say who="leo" pose="thinking">
+
+**Mnemosyne, now let me count every order of the five years, with** `<>` **on the left and** `<` **on the right.**
+
+</Say>
+
+<ResultCard label={"the query on the left"} spec={{"columns":["Pairs"],"rows":[[56530]],"grid":true,"highlight":{"row":0,"tone":"fault"}}} />
+
+<ResultCard label={"the query on the right"} spec={{"columns":["Pairs"],"rows":[[28265]],"grid":true,"highlight":{"row":0,"tone":"grey"}}} />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Go on, Leo. Compare the two counts.**
+
+</Say>
+
+{/* keep:whole-table:2 */}
+<Point title="SQL habit" side="right">
+
+A doubled count raises no error and looks as right as the real one. When you count pairs from a self-join, check which comparison the join uses before you report the number: with `<>`, every pair is counted twice.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="thinking">
+
+**It's exactly twice: 56,530 on the left, 28,265 on the right.** And no error warns you: a report built on the left count shows every pair twice.
+
+</Say>
+
+<Beat title="Pairs bought together most" />
+
+<Say who="leo" pose="thinking">
+
+**So, with the smaller ID first, I find the pairs bought together most:** I group by the pair, count the orders and keep the top five.
+
+</Say>
+
+```sql {4}#good
+SELECT pa."ProductName" AS "Product", pb."ProductName" AS "Bought with", COUNT(*) AS "Orders"
+FROM "Order Details" a
+JOIN "Order Details" b
+  ON b."OrderID" = a."OrderID" AND a."ProductID" < b."ProductID"
+JOIN "Products" pa ON pa."ProductID" = a."ProductID"
+JOIN "Products" pb ON pb."ProductID" = b."ProductID"
+GROUP BY pa."ProductName", pb."ProductName"
+ORDER BY "Orders" DESC LIMIT 5;
+```
+
+<ResultCard spec={{"columns":["Product","Bought with","Orders"],"rows":[["Island Sausages","Rustic Granola",137],["Island Sausages","Orchard Salami",136],["Orchard Salami","Rustic Granola",132],["Island Sausages","Island Shrimp",130],["Island Shrimp","Rustic Granola",129]],"highlight":{"row":0,"tone":"pick"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**The top pair is Island Sausages and Rustic Granola, on 137 orders. What would you tell the shop?**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**That these pairs are bought together often.** The next four are within eight orders of the top one. It doesn't show that buying one makes people buy the other.
+
+</Say>
+
+{/* keep:top-pairs:3 */}
+<Point title="SQL argument" side="left">
+
+Does "bought together on 137 orders" mean one product sells the other? The count cannot say. Both products may simply be popular, or bought on the same schedule. It tells the shop where to look, not why.
+
+</Point>
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Right: it shows what goes together, not why.**
+
+</Say>
+
+<Beat title="Each month and the one before" />
+
+<Say who="leo" pose="excited">
+
+**Mnemo, one more question.** A monthly sales report often shows each month's orders beside the month before, so you see at once whether they went up or down. Could a self-join do that?
+
+</Say>
+
+```sql {7}#good
+WITH monthly AS (
+  SELECT date_trunc('month', "OrderDate") AS "Month", COUNT(*) AS "Orders"
+  FROM "Orders"
+  GROUP BY "Month")
+SELECT m."Month", m."Orders", p."Orders" AS "Month before"
+FROM monthly m
+LEFT JOIN monthly p ON p."Month" = m."Month" - INTERVAL '1 month'
+WHERE m."Month" >= DATE '2024-01-01' AND m."Month" < DATE '2025-01-01'
+ORDER BY m."Month";
+```
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Yes. So far we joined on IDs, but a self-join can join on any column, dates too.** Count the orders per month in a WITH step, then join the step to itself: each month meets the month before it.
+
+</Say>
+
+<ResultCard label={"the first 3 of 12 rows"} spec={{"columns":["Month","Orders","Month before"],"rows":[["2024-01-01 00:00:00.000",189,234],["2024-02-01 00:00:00.000",182,189],["2024-03-01 00:00:00.000",204,182]]}} />
+
+{/* keep:month-before:2 */}
+<Point title="SQL point" side="right">
+
+Why does January 2024 find December 2023, when the WHERE keeps only 2024? The WHERE filters the result after the join. The WITH step still holds every month, so the copy `p` can find December. Filter inside the WITH step instead, and January would have no month before it.
+
+</Point>
+{/* /keep */}
+
+<Say who="leo" pose="excited">
+
+**That works: January 2024 has 189 orders, beside 234 in December 2023.** So January had fewer orders than December. And each month after it sits beside the one before.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Exactly. Whenever a report compares a period with the one before, like this month with last month, or this year with last year, a self-join on the date can do it.** In the second lesson on window functions, LAG does the same without the second copy.
+
+</Say>
+
+<Beat title="What to take away, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, four rules.** A self-join is one table under two names, one for each role. A LEFT JOIN keeps the row with no partner. **For pairs, the smaller ID first: no row with itself, and each pair once.** And one self-join reaches one level.
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**The pairs one is the one I'd have got wrong: a doubled count looks just as right.**
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series2 _30
+```
+
+- [x] self-join: suppliers in the same country
+- [x] predict: one city's customers, joined to themselves
+- [ ] each pair once: customers in the same city
+- [ ] …and more, ending with one you write yourself
+
+`…/learnsql/series2/_30/SelfJoinsAndHierarchiesKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was self-joins.** One table under two names, a LEFT JOIN for the one at the top, and the smaller ID first for pairs. **Next lesson: window functions.** They put a group's figure beside every row, with no row folded away.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Like the team sizes: every employee kept, with the size of their team beside them.**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. [CTEs (WITH) — a long query, in named steps](/academy/learn-sql/ctes)
+6. [VIEWs, CREATE TABLE AS & Temp Tables — query or answer](/academy/learn-sql/views)
+7. [EXISTS & Correlated Subqueries — and the NOT IN trap](/academy/learn-sql/exists-and-correlated-subqueries)
+8. <span className="text-brand"><strong>Self-JOINs & Hierarchies — rows in the same table</strong> (this lesson)</span>
+9. Window Functions I: OVER, PARTITION BY & ROW_NUMBER
+10. String Functions, LIKE & Regex — clean up messy data
+11. Window Functions II: LAG/LEAD, Running Totals & Frames
+12. UNION, INTERSECT, EXCEPT — stack and reconcile lists
+13. GROUPING SETS, ROLLUP & CUBE — subtotals in one pass
+14. INSERT, UPDATE, DELETE & Transactions — safely
+15. UPSERT & MERGE — insert or update, safely re-run
+16. Median and Percentiles — WITHIN GROUP, not AVG
+17. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}
