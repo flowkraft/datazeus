@@ -1,0 +1,1158 @@
+---
+title: "Window Functions I: OVER, PARTITION BY & ROW_NUMBER — The Latest Row per Customer"
+description: "Put each row beside its group's figure with OVER and PARTITION BY, number the rows of each group with ROW_NUMBER to keep the latest one per customer, filter on the number outside a WITH step, give the numbering a second key that cannot tie, choose between ROW_NUMBER, RANK and DENSE_RANK by what a tie should do, and find duplicate rows."
+topic: "learn-sql"
+tags: ["sql", "intermediate", "window-functions", "row-number", "rank", "partition-by"]
+level: "intermediate"
+module: "series2-intermediate"
+order: 35
+date: "2026-12-04"
+published: false
+videoId: "learnsql-series2-35-window-functions-i"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:predict, koan:complete — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series2/_35/WindowFunctionsIKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+Five tables carry this lesson. **Employees** has one row per employee, and `ReportsTo` holds their manager's `EmployeeID`. **Customers** has one row per customer, with its country. **Orders** has one row per order, with the customer and the date. **OrderStatusHistory** has one row per change of an order's status, with the minute it happened. **CourierConfirmations** is a courier's file: one row per delivery confirmation it sent, and some orders are in it more than once.
+
+<DataModel tables={[{"name":"Employees","x":10,"y":20,"cols":["EmployeeID","FirstName","LastName","ReportsTo"],"keys":["EmployeeID"],"alone":true},{"name":"Customers","x":277,"y":20,"cols":["CustomerID","CompanyName","Country"],"keys":["CustomerID"]},{"name":"Orders","x":543,"y":20,"cols":["OrderID","CustomerID","OrderDate"],"keys":["OrderID"]},{"name":"OrderStatusHistory","x":810,"y":20,"cols":["StatusChangeID","OrderID","Status","ChangedAt"],"keys":["StatusChangeID"]},{"name":"CourierConfirmations","x":543,"y":180,"cols":["ConfirmationID","OrderID","ReceivedDate"],"keys":["ConfirmationID"]}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]},{"from":["Orders","OrderID"],"to":["OrderStatusHistory","OrderID"]},{"from":["Orders","OrderID"],"to":["CourierConfirmations","OrderID"]}]} notes={[{"x":10,"y":196,"text":"ReportsTo: the manager's EmployeeID."},{"x":10,"y":218,"text":"ChangedAt: to the minute, so two changes can tie."}]} label="Tables used in this lesson: Employees, where ReportsTo holds the manager's EmployeeID; Customers and Orders, related by CustomerID; OrderStatusHistory and CourierConfirmations, each related to Orders by OrderID" />
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- How do you put each row beside its group's count or total, without folding the rows?
+- How do you number each customer's orders, newest first?
+- Why can't the WHERE keep number one, and where does the filter go instead?
+- How do you keep the latest order of each customer, and the latest status of each order?
+- What happens when two rows tie on the sort key, and how do you stop it?
+- What is the difference between ROW_NUMBER, RANK and DENSE_RANK?
+- How do you find the duplicate rows in a table?
+- When do you use GROUP BY, and when a window function?
+
+</Point>
+{/* /keep */}
+
+<Beat title="GROUP BY folds the rows" />
+
+<Say who="leo" pose="thinking">
+
+**Mnemosyne, at the end of the self-joins lesson I wanted the team sizes, a count for each group, without losing the individual rows.** So first the way I know: group the employees by their manager, and count.
+
+</Say>
+
+```sql {3}
+SELECT "ReportsTo", COUNT(*) AS "Team size"
+FROM "Employees"
+GROUP BY "ReportsTo"
+ORDER BY "ReportsTo";
+```
+
+<ResultCard label={"15 rows: the first 3 and the last"} spec={{"columns":["ReportsTo","Team size"],"rows":[[1,4],[2,5],[3,4],["…","…"],["[NULL]",1]],"highlight":{"row":4,"rows":[4],"tone":"grey"},"rowTags":[{"row":4,"text":"Maya Bauer (CEO)"}],"footNote":"15 rows (the company has 29 employees)"}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Look what came back: fifteen rows, one per manager, and one for Maya Bauer, whose `ReportsTo` is NULL.** But the company has twenty-nine employees. Where are they?
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**They're folded into their groups.** GROUP BY gives one row per manager, and the people are gone. So grouping keeps the count, but loses the individual rows it counted.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Then how would you put each person's team size beside them, with what you know so far?**
+
+</Say>
+
+<Beat title="Without OVER: join the counts back" />
+
+<Say who="leo" pose="thinking">
+
+**Join the counts back to the people: the GROUP BY goes in brackets, matched on the manager.**
+
+</Say>
+
+```sql {6}#warn
+SELECT e."EmployeeID", e."FirstName" || ' ' || e."LastName" AS "Employee",
+       e."ReportsTo", t."Team size"
+FROM "Employees" e
+JOIN (SELECT "ReportsTo", COUNT(*) AS "Team size"
+      FROM "Employees" GROUP BY "ReportsTo") t
+  ON t."ReportsTo" = e."ReportsTo"
+ORDER BY e."EmployeeID";
+```
+
+<ResultCard label={"the first 3 of 28 rows"} spec={{"columns":["EmployeeID","Employee","ReportsTo","Team size"],"rows":[[2,"Anna Jansen",1,4],[3,"Hugo Vargas",1,4],[4,"Ravi Keller",2,5]],"highlight":{"row":0,"col":0,"tone":"fault"},"footNote":"28 rows (the company has 29 employees)"}} />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**It runs: twenty-eight rows.** But the company has twenty-nine employees.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Maya Bauer is missing: she's EmployeeID 1, and the rows start at 2.** Her `ReportsTo` is NULL, and in a join NULL never matches anything, not even another NULL. So her row finds no team.
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**And there's a second problem: the Employees table is read twice, once inside the brackets to count, once outside to list the people.** A window function fixes both: one read, and nobody lost.
+
+</Say>
+
+<Beat title="OVER keeps every row" />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Here it is: the same COUNT, with OVER instead of GROUP BY.** `PARTITION BY` says which rows count together: the ones with the same manager.
+
+</Say>
+
+```sql {3}#good
+SELECT "FirstName" || ' ' || "LastName" AS "Employee",
+       "ReportsTo",
+       COUNT(*) OVER (PARTITION BY "ReportsTo") AS "Team size"
+FROM "Employees"
+ORDER BY "EmployeeID";
+```
+
+<ResultCard label={"the first 4 of 29 rows"} spec={{"columns":["Employee","ReportsTo","Team size"],"rows":[["Maya Bauer","[NULL]",1],["Anna Jansen",1,4],["Hugo Vargas",1,4],["Ravi Keller",2,5]],"highlight":{"row":0,"rows":[0,1,2],"tone":"neutral"}}} />
+
+<Say who="leo" pose="excited">
+
+**It works: twenty-nine rows, every employee kept, and Maya Bauer is back.** But why does she get one? Anna Jansen and Hugo Vargas report to her.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**It's the size of the team each person is in, not the team they lead.** Anna and Hugo are in Maya's team, so they get four. Maya has no manager, and she's the only one without, so she gets one.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**I see: each row counts the people who share its manager.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, that's a window function.** GROUP BY folds the rows into one per group. **A window function keeps every row, and puts the group's figure beside it.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**So it's the best of both: every employee's own row, as a plain SELECT lists it, and the team's count, as GROUP BY gives it, on the same line.** But why is it called a window function?
+
+</Say>
+
+{/* keep:team-sizes:end */}
+<Point title="SQL point" side="left">
+
+GROUP BY and PARTITION BY both split the rows into groups by a column. GROUP BY then returns one row per group, so only the grouped columns and the aggregates are left. PARTITION BY, inside OVER, returns every row, and the aggregate is worked out over the row's group and written beside it.
+
+</Point>
+{/* /keep */}
+
+<Beat title="What the window is" />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Because of what each row can see.** Here are the same rows, sorted by manager. Anna Jansen's manager is 1, Maya Bauer, so her window is every row with manager 1: these four.
+
+</Say>
+
+```sql {4}
+SELECT "FirstName" || ' ' || "LastName" AS "Employee", "ReportsTo",
+       COUNT(*) OVER (PARTITION BY "ReportsTo") AS "Team size"
+FROM "Employees"
+ORDER BY "ReportsTo", "EmployeeID";
+```
+
+<ResultCard label={"the first 5 of 29 rows"} spec={{"columns":["Employee","ReportsTo","Team size"],"rows":[["Anna Jansen",1,4],["Hugo Vargas",1,4],["Anna Eriksen",1,4],["Maya Lindqvist",1,4],["Ravi Keller",2,5]],"highlight":{"row":0,"rows":[0,1,2,3],"tone":"pick"}}} />
+
+<Say who="leo" pose="thinking">
+
+**So COUNT counts the rows in her window, four, and writes it on her row.** Hugo Vargas has the same window, so he gets four too. Ravi Keller has manager 2: another window, with five rows.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Right: PARTITION BY draws the window's edges.** GROUP BY would fold those four rows into one line that says 4. OVER leaves every row where it is, and each one looks through its window.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Then it's the same groups and the same COUNT.** Only what comes back is different: one row per team, or every employee. When do I use which?
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, earlier you called it the best of both. But a window function isn't better than GROUP BY: each is the right tool for its own job.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**One line per group, like a summary: GROUP BY.** Every row kept, with its group's figure, its place in the group, or one row picked from each group: a window function. And they work together: later in this lesson, GROUP BY counts each customer's orders, and a window function ranks them.
+
+</Say>
+
+<Beat title="How a window function is written" />
+
+<Say who="leo" pose="questioning">
+
+**So how is a window function written?**
+
+</Say>
+
+```
+<window_function>(…) OVER (
+    PARTITION BY <the column(s) you would GROUP BY>
+    ORDER BY <how rows are sorted inside each window>
+)
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**Every window function is written the same way.** First the function: what to work out, like COUNT. Then OVER: that word makes it a window function, and keeps the rows.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**Then, inside the brackets, PARTITION BY: the window's edges.** The manager, in my query. And the ORDER BY?
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**The order of the rows inside each window.** COUNT didn't need one, but numbering and ranking do: something has to come first. And with no PARTITION BY at all, the whole result is one window.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, does it only work with COUNT?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**No: SUM, AVG, MIN and MAX work the same way with OVER.** Here, SUM writes each customer's total freight on every one of its orders, AVG its average freight, MIN the date of its first order, and MAX the date of its last. And some functions work only with OVER.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**Which ones?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+`ROW_NUMBER`, `RANK` and `DENSE_RANK`, in this lesson: **each writes the order's place in its window, newest first.** You'll see where the three differ later on. They take nothing in their brackets, and they need the ORDER BY.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**Are there more?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Yes.** `LAG` puts the previous order's date beside each one, `LEAD` the next one's. `LAG`, `LEAD` and running totals come in window functions, part two.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**And window functions — are they standard SQL, or only something PostgreSQL has?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Standard: they've been in ANSI SQL since 2003.** Oracle, SQL Server, PostgreSQL and DuckDB all have them. **MySQL and SQLite only since 2018,** so an older MySQL or SQLite refuses `OVER`.
+
+</Say>
+
+<Beat title="Number the orders" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Now the question in this lesson's title: the latest order of each customer.**
+
+</Say>
+
+```sql {2-3}
+SELECT c."CompanyName", o."OrderID", o."OrderDate",
+       ROW_NUMBER() OVER (PARTITION BY o."CustomerID"
+         ORDER BY o."OrderDate" DESC, o."OrderID" DESC) AS rn
+FROM "Orders" o
+JOIN "Customers" c ON c."CustomerID" = o."CustomerID"
+WHERE o."CustomerID" = 'QUAY3'
+ORDER BY rn;
+```
+
+<ResultCard label={"the first 3 rows"} spec={{"columns":["CompanyName","OrderID","OrderDate","rn"],"rows":[["Quayside Wholefoods",8742,"2024-07-03 00:00:00.000",1],["Quayside Wholefoods",8472,"2024-05-19 00:00:00.000",2],["Quayside Wholefoods",8415,"2024-05-08 00:00:00.000",3]],"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="leo" pose="thinking">
+
+**Let me start with one customer I know: Quayside Wholefoods, from the CTEs lesson.** Number its orders, newest first: `ROW_NUMBER`, partitioned by customer, ordered by the date.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Number one is its latest order: 8742, on the 3rd of July 2024.**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Wait — do I even need a window function here? Let me write it without one, on the right:** a plain join, sorted the same way as inside the `OVER`, by date, then by order ID, newest first.
+
+</Say>
+
+```sql {5}
+SELECT c."CompanyName", o."OrderID", o."OrderDate"
+FROM "Orders" o
+JOIN "Customers" c ON c."CustomerID" = o."CustomerID"
+WHERE o."CustomerID" = 'QUAY3'
+ORDER BY o."OrderDate" DESC, o."OrderID" DESC;
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**Try it, Leo, and compare the two lists.**
+
+</Say>
+
+<ResultCard label={"the first 3 rows"} spec={{"columns":["CompanyName","OrderID","OrderDate"],"rows":[["Quayside Wholefoods",8742,"2024-07-03 00:00:00.000"],["Quayside Wholefoods",8472,"2024-05-19 00:00:00.000"],["Quayside Wholefoods",8415,"2024-05-08 00:00:00.000"]],"highlight":{"row":0,"rows":[0,1,2],"tone":"good"}}} />
+
+<Say who="leo" pose="thinking">
+
+**Same three orders, in the same order: 8742, 8472, 8415.** Only the number column, `rn`, is gone. So for one customer, a sort is enough.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**For one customer, yes. Now every customer at once: keep only each one's latest order.** Which column tells you which row that is?
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**None.** Sorted by customer, then by date, each customer's latest comes first in its block, but nothing in the row says so, and `LIMIT 1` would keep one row for the whole table. `ROW_NUMBER` **lets each row look at its customer's orders, lined up newest first, and write its own place: 1 again for every customer. A number I can keep.**
+
+</Say>
+
+{/* keep:number-orders:end */}
+<Point title="SQL technique" side="left">
+
+The ORDER BY inside OVER decides the numbering: which row gets number 1. The query's own ORDER BY, at the end, only sorts the result. Without PARTITION BY, ROW_NUMBER numbers all the rows in one sequence; with it, the count starts again at 1 for each customer.
+
+</Point>
+{/* /keep */}
+
+<Beat title="Why WHERE can't see it" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Then keep number one, for every customer.** Start from your Quayside query: what do you change?
+
+</Say>
+
+```sql
+SELECT c."CompanyName", o."OrderID", o."OrderDate",
+       ROW_NUMBER() OVER (PARTITION BY o."CustomerID"
+         ORDER BY o."OrderDate" DESC, o."OrderID" DESC) AS rn
+FROM "Orders" o
+JOIN "Customers" c ON c."CustomerID" = o."CustomerID"
+WHERE o."CustomerID" = 'QUAY3'
+ORDER BY rn;
+```
+
+<Say who="leo" pose="surprised">
+
+**I drop the Quayside filter, and keep number one in the WHERE.** The customer ID is enough to tell them apart, so the join goes too.
+
+</Say>
+
+```sql {3}#err
+SELECT o."CustomerID", o."OrderID", o."OrderDate"
+FROM "Orders" o
+WHERE ROW_NUMBER() OVER (PARTITION BY o."CustomerID"
+                         ORDER BY o."OrderDate" DESC, o."OrderID" DESC) = 1;
+```
+
+```
+SQL Error [42P20]: ERROR: window functions are not allowed in WHERE
+  Position: 73
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**Run it.**
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**Mnemosyne, an error: window functions are not allowed in WHERE.** But the number is right there in the query.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**It is. But when does the database work out that number?**
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**After the WHERE, like the totals in the HAVING lesson of Series 1.** It filters the rows, then groups them, then numbers them, then sorts. **So I number them in a WITH step, and keep number one outside it.**
+
+</Say>
+
+{/* keep:where-trap:end */}
+<Point title="SQL point" side="right">
+
+A query is worked out in an order: FROM and the joins, then WHERE, GROUP BY and HAVING, then the window functions, then the SELECT list and the final ORDER BY. The WHERE runs before the numbers exist, so it cannot test them, and neither can HAVING. A WITH step finishes first, so the outer query can filter on its column like on any other.
+
+</Point>
+{/* /keep */}
+
+<Beat title="The latest order per customer" />
+
+<Say who="leo" pose="excited">
+
+**That works: one hundred and nineteen rows, one per customer.** Alpine Fine Foods' latest order is 9959.
+
+</Say>
+
+```sql {10}#good
+WITH numbered AS (
+  SELECT c."CompanyName", o."OrderID", o."OrderDate",
+         ROW_NUMBER() OVER (PARTITION BY o."CustomerID"
+                            ORDER BY o."OrderDate" DESC, o."OrderID" DESC) AS rn
+  FROM "Orders" o
+  JOIN "Customers" c ON c."CustomerID" = o."CustomerID"
+)
+SELECT "CompanyName", "OrderID", "OrderDate"
+FROM numbered
+WHERE rn = 1
+ORDER BY "CompanyName";
+```
+
+<ResultCard label={"the first 3 of 119 rows"} spec={{"columns":["CompanyName","OrderID","OrderDate"],"rows":[["Alpine Fine Foods",9959,"2024-12-26 00:00:00.000"],["Alpine Kitchen",9975,"2024-12-29 00:00:00.000"],["Alpine Provisions",9995,"2024-12-31 00:00:00.000"]]}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, there are 120 customers.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Then one has no order to number: Yarrow Supermarket**, the customer from the EXISTS lesson that never ordered.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Right.** PostgreSQL and DuckDB also have a shorter way, without the WITH step: `DISTINCT ON`. If you want to see it, the article linked in the video description shows it. `ROW_NUMBER` works on every database, and the rest of this lesson builds on it.
+
+</Say>
+
+{/* keep:latest-order:end */}
+<Point title="Two shortcuts, and when they are worth it">
+
+The WITH step and ROW_NUMBER run on every database this course meets. PostgreSQL and DuckDB also have `DISTINCT ON`: it keeps the first row of each customer, in the order the ORDER BY gives, and that ORDER BY must start with the `DISTINCT ON` columns. It keeps the same 119 orders.
+
+</Point>
+
+```sql
+SELECT DISTINCT ON (o."CustomerID") o."CustomerID", o."OrderID", o."OrderDate"
+FROM "Orders" o
+ORDER BY o."CustomerID", o."OrderDate" DESC, o."OrderID" DESC;
+```
+
+<ResultCard label={"the first 3 of 119 rows"} spec={{"columns":["CustomerID","OrderID","OrderDate"],"rows":[["ALPI1",9874,"2024-12-18 00:00:00.000"],["ALPI2",9995,"2024-12-31 00:00:00.000"],["ALPI3",9975,"2024-12-29 00:00:00.000"]]}} />
+
+DuckDB has one more: a `QUALIFY ROW_NUMBER() OVER (…) = 1` clause, written after the WHERE, GROUP BY and HAVING, filters on the window function with no WITH step. PostgreSQL does not have QUALIFY, and refuses it as a syntax error.
+
+A shortcut like these is worth it when the query will only ever run on that one database and the shorter form is easier to read; when the query may move to another database, write the WITH step.
+
+<Point title="Join each customer to their latest order">
+
+The same question can be asked from the customers' side: for each customer, the one order that comes first newest first. A `LATERAL` subquery may use the columns of the table before it, so it can sort each customer's orders and keep one with `LIMIT 1`. `LIMIT 3` would keep each customer's latest three: the top N per group. It runs on PostgreSQL and DuckDB.
+
+</Point>
+
+```sql
+SELECT c."CompanyName", o."OrderID", o."OrderDate"
+FROM "Customers" c
+CROSS JOIN LATERAL (
+  SELECT x."OrderID", x."OrderDate"
+  FROM "Orders" x
+  WHERE x."CustomerID" = c."CustomerID"
+  ORDER BY x."OrderDate" DESC, x."OrderID" DESC
+  LIMIT 1
+) o
+ORDER BY c."CompanyName";
+```
+
+<ResultCard label={"the first 3 of 119 rows"} spec={{"columns":["CompanyName","OrderID","OrderDate"],"rows":[["Alpine Fine Foods",9959,"2024-12-26 00:00:00.000"],["Alpine Kitchen",9975,"2024-12-29 00:00:00.000"],["Alpine Provisions",9995,"2024-12-31 00:00:00.000"]]}} />
+
+The same 119 rows. Written as `LEFT JOIN LATERAL (…) o ON true` instead, it returns 120: Yarrow Supermarket too, with a NULL order.
+{/* /keep */}
+
+<Beat title="Two orders on the last day" />
+
+**joined back to the latest date**
+
+```sql
+SELECT COUNT(*) AS "Rows"
+FROM "Orders" o
+JOIN (SELECT "CustomerID", MAX("OrderDate") AS "Latest"
+      FROM "Orders" GROUP BY "CustomerID") l
+  ON l."CustomerID" = o."CustomerID"
+ AND o."OrderDate" = l."Latest";
+```
+
+Result: **125**
+
+**number one per customer**
+
+```sql
+WITH numbered AS (
+  SELECT ROW_NUMBER() OVER (PARTITION BY "CustomerID"
+    ORDER BY "OrderDate" DESC, "OrderID" DESC) AS rn
+  FROM "Orders")
+SELECT COUNT(*) AS "Rows"
+FROM numbered WHERE rn = 1;
+```
+
+Result: **119**
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Look at your query's ORDER BY:** what is the `OrderID` doing there?
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Breaking ties, I think.** I'll check it the way I'd have done it before: each customer's latest date, joined back to their orders.
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+Your check gives 125 rows; your `ROW_NUMBER` query gives 119, one per customer. **Why are the two counts different?**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Because a customer with more than one order on their last day comes back once for each: six rows too many.** `ROW_NUMBER` gives one row each, and the order ID says which one: the highest.
+
+</Say>
+
+{/* keep:same-day:end */}
+<Point title="SQL habit" side="left">
+
+When a query keeps one row per group, count its rows and compare them with the number of groups. Joined back to the latest date, 125 rows for 119 customers says the date ties for some of them. ROW_NUMBER always returns one row per group, so it never shows the tie: the second key is what makes its choice the right one.
+
+</Point>
+{/* /keep */}
+
+<Beat title="The latest status per order" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, here's the order status history: every change of an order's status, with the minute it happened.** 19,897 rows, for 10,000 orders.
+
+</Say>
+
+```sql {4}#warn
+WITH numbered AS (
+  SELECT "OrderID", "Status",
+         ROW_NUMBER() OVER (PARTITION BY "OrderID"
+                            ORDER BY "ChangedAt" DESC) AS rn
+  FROM "OrderStatusHistory"
+)
+SELECT "Status", COUNT(*) AS "Orders"
+FROM numbered
+WHERE rn = 1
+GROUP BY "Status";
+```
+
+<Say who="leo" pose="excited">
+
+**Then the latest status is number one again: the newest change first.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**And what's the latest status of order 101?**
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="surprised">
+
+**Mnemosyne, it has two rows in the same minute: Open and Shipped.** So which one is the latest?
+
+</Say>
+
+```sql
+SELECT "StatusChangeID", "OrderID", "Status", "ChangedAt"
+FROM "OrderStatusHistory"
+WHERE "OrderID" = 101
+ORDER BY "StatusChangeID";
+```
+
+<ResultCard spec={{"columns":["StatusChangeID","OrderID","Status","ChangedAt"],"rows":[[201,101,"Open","2020-01-28 08:49:00.000"],[202,101,"Shipped","2020-01-28 08:49:00.000"]],"highlight":{"row":0,"rows":[0,1],"tone":"neutral"}}} />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**The one written later: the higher status change ID.** And 263 orders have two rows in one minute.
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**So for those 263, my query can pick either row: Open or Shipped.** The ORDER BY needs a second key that can't tie.
+
+</Say>
+
+{/* keep:same-instant:end */}
+<Point title="SQL point" side="right">
+
+A second sort key only settles a tie if it cannot tie itself. The table's own ID can't: every row has a different one. Here the IDs were given out in the order the changes were written, so the higher one is the later change.
+
+</Point>
+{/* /keep */}
+
+<Beat />
+
+<Say who="leo" pose="proud">
+
+**With the second key, each of the 10,000 orders has one latest status: 9,720 shipped, 175 cancelled, and 105 still open.**
+
+</Say>
+
+```sql {4}#good
+WITH numbered AS (
+  SELECT "OrderID", "Status",
+         ROW_NUMBER() OVER (PARTITION BY "OrderID"
+                            ORDER BY "ChangedAt" DESC, "StatusChangeID" DESC) AS rn
+  FROM "OrderStatusHistory"
+)
+SELECT "Status", COUNT(*) AS "Orders"
+FROM numbered
+WHERE rn = 1
+GROUP BY "Status"
+ORDER BY "Orders" DESC;
+```
+
+<ResultCard spec={{"columns":["Status","Orders"],"rows":[["Shipped",9720],["Cancelled",175],["Open",105]]}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, 176 orders have a Cancelled row somewhere in their history.**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Then one of them didn't stay cancelled: its latest row says something else.** An order's status is its latest row, not any row that once said Cancelled.
+
+</Say>
+
+{/* keep:status-fixed:end */}
+<Point title="The order that was cancelled and shipped">
+
+Order 9720, Juniper Trading's, has four rows: opened on the 28th of November 2024, cancelled the next day, opened again on the 30th and shipped on the 15th of December. It is one of the 176 orders with a cancelled row, and its latest row says Shipped, so it counts with the shipped ones.
+
+</Point>
+
+<Point title="Why not GROUP BY with MAX?">
+
+One of the most asked questions on this topic is how to keep the row with the highest value in each group, and the first answer people try is GROUP BY with MAX on every column. MAX is worked out for each column on its own, so the columns can come from different rows. Here MAX of the status is the one that comes last in the alphabet, not the latest one.
+
+</Point>
+
+```sql
+SELECT "Status", COUNT(*) AS "Orders"
+FROM (SELECT "OrderID", MAX("Status") AS "Status"
+      FROM "OrderStatusHistory"
+      GROUP BY "OrderID") m
+GROUP BY "Status"
+ORDER BY "Orders" DESC;
+```
+
+<ResultCard spec={{"columns":["Status","Orders"],"rows":[["Shipped",9720],["Open",280]],"highlight":{"row":1,"tone":"bad"}}} />
+
+No order is cancelled any more: each of the 175 also has an Open row, and Open comes after Cancelled in the alphabet. The 280 open orders are the 105 still open and those 175.
+{/* /keep */}
+
+<Beat title="ROW_NUMBER, RANK, DENSE_RANK" />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Now the customers, ranked by their number of orders: here's Switzerland, ranked three ways.**
+
+</Say>
+
+```sql {7-9}
+WITH per_customer AS (
+  SELECT c."Country", c."CompanyName", COUNT(*) AS "Orders"
+  FROM "Customers" c JOIN "Orders" o ON o."CustomerID" = c."CustomerID"
+  GROUP BY c."Country", c."CustomerID", c."CompanyName"
+)
+SELECT "CompanyName", "Orders",
+       ROW_NUMBER() OVER (ORDER BY "Orders" DESC, "CompanyName") AS "Row number",
+       RANK() OVER (ORDER BY "Orders" DESC) AS "Rank",
+       DENSE_RANK() OVER (ORDER BY "Orders" DESC) AS "Dense rank"
+FROM per_customer WHERE "Country" = 'Switzerland'
+ORDER BY "Orders" DESC, "CompanyName";
+```
+
+<ResultCard label={"the first 6 of 7 rows"} spec={{"columns":["CompanyName","Orders","Row number","Rank","Dense rank"],"rows":[["Quayside Supermarket",31,1,1,1],["Lakeside Grocers",10,2,2,2],["Kestrel Fine Foods",7,3,3,3],["Saffron Pantry",7,4,3,3],["Zenith Traders",7,5,3,3],["Quayside Stores",3,6,6,4]],"highlight":{"row":2,"rows":[2,3,4],"tone":"neutral"}}} />
+
+<Say who="leo" pose="thinking">
+
+**Look at the tie: three customers on seven orders.** `ROW_NUMBER` gives them three, four and five.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+`RANK` gives all three third place, then jumps to six, like a race with three runners tied for third. `DENSE_RANK` gives them third, and goes on with four.
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Exactly: the three only differ on ties.** So choose by what a tie should do.
+
+</Say>
+
+{/* keep:ranks:end */}
+<Point title="SQL point" side="right">
+
+Switzerland has a seventh customer, Willow Wholefoods, with 1 order: row number 7, rank 7, dense rank 5. After a tie, RANK skips the places the tied rows used and DENSE_RANK does not, so the further down the list, the further apart the two are.
+
+</Point>
+{/* /keep */}
+
+<Beat title="Top 3 per country: 62 or 64" />
+
+<Say who="leo" pose="proud">
+
+**Mnemo, let me try row number and rank on a real list: the top three customers per country, for the sales team to call.** By row number, 62. By rank, 64.
+
+</Say>
+
+```sql {6-7}
+WITH per_customer AS (
+  SELECT c."Country", c."CompanyName", COUNT(*) AS "Orders"
+  FROM "Customers" c JOIN "Orders" o ON o."CustomerID" = c."CustomerID"
+  GROUP BY c."Country", c."CustomerID", c."CompanyName"
+), ranked AS (
+  SELECT ROW_NUMBER() OVER (PARTITION BY "Country" ORDER BY "Orders" DESC, "CompanyName") AS rn,
+         RANK() OVER (PARTITION BY "Country" ORDER BY "Orders" DESC) AS rk
+  FROM per_customer
+)
+SELECT SUM(CASE WHEN rn <= 3 THEN 1 ELSE 0 END) AS "By row number",
+       SUM(CASE WHEN rk <= 3 THEN 1 ELSE 0 END) AS "By rank"
+FROM ranked;
+```
+
+<ResultCard spec={{"columns":["By row number","By rank"],"rows":[[62,64]]}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Which two customers make the difference?**
+
+</Say>
+
+<ResultCard spec={{"columns":["CompanyName","Orders","Row number","Rank","Dense rank"],"rows":[["Saffron Pantry",7,4,3,3],["Zenith Traders",7,5,3,3]],"marks":[[0,2],[1,2],[0,3],[1,3]]}} />
+
+<Say who="leo" pose="proud">
+
+**Saffron Pantry and Zenith Traders, the two Swiss customers we just ranked: row number put them fourth and fifth, rank put them third.** A call list shouldn't drop a customer with as many orders as one it keeps. So rank.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, top three per country can be two different lists, depending on how the customers are ranked.** So say clearly which one you mean.
+
+</Say>
+
+{/* keep:top-three:end */}
+<Point title="SQL argument" side="left">
+
+Which function is right for "the top three"? It depends on what the list is for. ROW_NUMBER gives exactly three rows per group, and picks among the tied ones. RANK keeps every row tied with the third, so a group can return more. DENSE_RANK keeps the three highest values, with every row that has one of them. Whoever asks for the list should say which they mean.
+
+</Point>
+{/* /keep */}
+
+<Beat title="A row beside its total" />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**One more thing a window function does: a row beside its group's total.**
+
+</Say>
+
+```sql {7}#good
+WITH per_customer AS (
+  SELECT c."Country", c."CompanyName", COUNT(*) AS "Orders"
+  FROM "Customers" c JOIN "Orders" o ON o."CustomerID" = c."CustomerID"
+  GROUP BY c."Country", c."CustomerID", c."CompanyName"
+)
+SELECT "CompanyName", "Orders",
+       SUM("Orders") OVER (PARTITION BY "Country") AS "Country orders",
+       ROUND(100.0 * "Orders" / SUM("Orders") OVER (PARTITION BY "Country"), 1) AS "Share %"
+FROM per_customer WHERE "Country" = 'Switzerland'
+ORDER BY "Orders" DESC, "CompanyName";
+```
+
+<ResultCard label={"the first 3 of 7 rows"} spec={{"columns":["CompanyName","Orders","Country orders","Share %"],"rows":[["Quayside Supermarket",31,66,47],["Lakeside Grocers",10,66,15.2],["Kestrel Fine Foods",7,66,10.6]],"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="leo" pose="excited">
+
+**The SUM over the country adds up all its customers' orders and writes the total on each row: Switzerland's 66, beside every Swiss customer.** So the share is one division on the same row: Quayside Supermarket's 31 of 66 is 47 percent.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Yes: every Swiss row carries its country's total.** Without a window function, you'd need a second query for the country totals, and a join to bring them back to these rows.
+
+</Say>
+
+{/* keep:share-of-country:end */}
+<Point title="SQL technique" side="left">
+
+`SUM(…) OVER (PARTITION BY "Country")` gives each row the same total that GROUP BY "Country" would give the whole group, so the share can be worked out on the same row. `100.0` makes the division a decimal one: PostgreSQL divides two whole numbers to a whole number, so every share under 100 % would come out as 0.
+
+</Point>
+{/* /keep */}
+
+<Beat title="Finding duplicate rows" />
+
+**The query on the left:** every row in the file
+
+```sql {1}
+SELECT COUNT(*) AS "Rows"
+FROM "CourierConfirmations";
+```
+
+<ResultCard label={"the query on the left"} spec={{"columns":["Rows"],"rows":[[189]]}} />
+
+**The query on the right:** number one of each order
+
+```sql {10}#good
+WITH numbered AS (
+  SELECT ROW_NUMBER() OVER (
+           PARTITION BY "OrderID"
+           ORDER BY "ReceivedDate", "ConfirmationID"
+         ) AS rn
+  FROM "CourierConfirmations"
+)
+SELECT COUNT(*) AS "Rows"
+FROM numbered
+WHERE rn = 1;
+```
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**One last job for ROW_NUMBER: a courier's file of delivery confirmations.** On the left, a count of every row in it: 189. But only 172 different orders are in the file.
+
+</Say>
+
+<ResultCard label={"the query on the right"} spec={{"columns":["Rows"],"rows":[[172]]}} />
+
+<Say who="leo" pose="thinking">
+
+**So some orders were confirmed twice, or three times.** On the right, I number each order's rows, the first one received first, and count only number one: 172, one row per order.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Right: the left counts every copy, the right counts each order once.** The 17 rows between them are the extra copies. Deleting them comes in a later lesson of this series.
+
+</Say>
+
+{/* keep:duplicates:end */}
+<Point title="SQL habit" side="right">
+
+Before you count copies, decide what makes two rows the same. Here it is the order: 11 orders came twice and 3 came three times, which is the 17 extra rows. PARTITION BY names those columns, and the ORDER BY inside OVER says which copy is number 1, the one to keep: here the first received, and the lower ID if two came the same day.
+
+</Point>
+{/* /keep */}
+
+<Beat title="COUNT DISTINCT or ROW_NUMBER?" />
+
+**The query on the left:** how many orders
+
+```sql {1}
+SELECT COUNT(DISTINCT "OrderID") AS "Orders"
+FROM "CourierConfirmations";
+```
+
+<ResultCard label={"the query on the left"} spec={{"columns":["Orders"],"rows":[[172]]}} />
+
+**The query on the right:** which row is which
+
+```sql {2-3}#good
+SELECT "OrderID", "ReceivedDate",
+       ROW_NUMBER() OVER (PARTITION BY "OrderID"
+         ORDER BY "ReceivedDate", "ConfirmationID") AS rn
+FROM "CourierConfirmations"
+ORDER BY "OrderID", rn;
+```
+
+<Say who="leo" pose="questioning">
+
+**Wait: couldn't I get 172 without a window function?** On the left, a count of the different order IDs: 172, in two lines.
+
+</Say>
+
+<ResultCard label={"the first 3 of 189 rows"} spec={{"columns":["OrderID","ReceivedDate","rn"],"rows":[[8000,"2024-12-16",1],[8000,"2024-12-18",2],[8006,"2024-12-16",1]],"highlight":{"row":0,"rows":[0,1],"tone":"pick"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**You could, and for a count, that's the simpler way.** But a count can't point at a row. The numbering can: on the right, every row stays, numbered inside its order. Order 8000 came twice: 1 is the copy received first, 2 is the extra one.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**So for a figure, a count or GROUP BY is enough.** When I need the rows themselves, I number them.
+
+</Say>
+
+<Beat title="Anything only a window function can do?" />
+
+<Say who="leo" pose="questioning">
+
+**Then, Mnemosyne, is there anything only a window function can do?**
+
+</Say>
+
+```
+-- the ways without a window function
+    how many orders?              →  COUNT(DISTINCT …): 172
+    team size, per employee?      →  JOIN counts back: Maya Bauer lost
+    latest orders, per customer?  →  JOIN dates back: 125 rows for 119
+-- a window function
+    says it once, every row stays
+```
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Almost everything a window function does can also be done without one,** with a count, a join or a subquery. The 172 orders came from a plain count.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**Then why do I need one at all?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Because the ways without are longer, and easy to get wrong.** Remember when you joined the team counts back to the employees? Maya Bauer was lost: she reports to no one, so her `ReportsTo` is NULL, and a join never matches NULL.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**And my check on the latest orders:** joining each customer's latest date back gave 125 rows for 119 customers.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Right: a window function says it once, and keeps every row.**
+
+</Say>
+
+<Beat title="Which tool? Count the rows" />
+
+```
+-- how many rows should come back?
+    one row per customer, per country  →  GROUP BY
+    every row kept, a figure beside it →  … OVER (PARTITION BY …)
+    one whole row picked out of each   →  ROW_NUMBER, keep rn = 1
+-- what does each row look at?
+    its whole window                   →  COUNT, SUM, AVG … OVER (…)
+    its place, lined up                →  ROW_NUMBER, RANK, DENSE_RANK
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, one test before the rules: how many rows should come back?** That tells you the tool. Try it: how many orders did each country place?
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**One row per country: GROUP BY.** The orders fold into their country.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+Each customer, with their country's orders beside them?
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Every row kept, with a figure beside it: a window function.** SUM over each country, as for the shares.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+Each customer's latest order, the whole row?
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**One whole row picked out of each customer: ROW_NUMBER, and keep number 1.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+And the customers with more than ten orders?
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**One row per customer: GROUP BY again, with HAVING.** No window function there.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**That's the test.** If the rows must stay, or one whole row must be picked, it's a window function. **For one line per group, GROUP BY is still the tool.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**And once it's a window function, which one?**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Ask what each row looks at.** Its whole window: COUNT, SUM or AVG, like the team sizes. Its place, lined up: ROW_NUMBER, or RANK when a tie should share a place.
+
+</Say>
+
+<Beat title="What to take away, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, four rules.** A window function works like GROUP BY, but every row stays, with its group's figure beside it. It runs after the WHERE, so filter on it outside, in a WITH step. **Give ROW_NUMBER an ORDER BY that can't tie.** And ROW_NUMBER, RANK and DENSE_RANK only differ on ties.
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**The tie one is the one I got wrong: I sorted by the minute alone.**
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series2 _35
+```
+
+- [x] window function: suppliers beside their country's count
+- [x] predict: GROUP BY or OVER
+- [ ] ROW_NUMBER: the latest price change of each drink
+- [ ] …and more, ending with one you write yourself
+
+`…/learnsql/series2/_35/WindowFunctionsIKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was window functions.** OVER keeps the rows, PARTITION BY draws each row's window, and ROW_NUMBER picks one per group. **Next lesson: string functions.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Good: the phone numbers on that call list are written in all sorts of ways.**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. [CTEs (WITH) — a long query, in named steps](/academy/learn-sql/ctes)
+6. [VIEWs, CREATE TABLE AS & Temp Tables — query or answer](/academy/learn-sql/views)
+7. [EXISTS & Correlated Subqueries — and the NOT IN trap](/academy/learn-sql/exists-and-correlated-subqueries)
+8. [Self-JOINs & Hierarchies — rows in the same table](/academy/learn-sql/self-joins-and-hierarchies)
+9. <span className="text-brand"><strong>Window Functions I: OVER, PARTITION BY & ROW_NUMBER</strong> (this lesson)</span>
+10. String Functions, LIKE & Regex — clean up messy data
+11. Window Functions II: LAG/LEAD, Running Totals & Frames
+12. UNION, INTERSECT, EXCEPT — stack and reconcile lists
+13. GROUPING SETS, ROLLUP & CUBE — subtotals in one pass
+14. INSERT, UPDATE, DELETE & Transactions — safely
+15. UPSERT & MERGE — insert or update, safely re-run
+16. Median and Percentiles — WITHIN GROUP, not AVG
+17. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}

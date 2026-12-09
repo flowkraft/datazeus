@@ -1,0 +1,177 @@
+# Flashcards for Learn SQL · Series 2 · 35 — Window Functions I: OVER, PARTITION BY & ROW_NUMBER
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
+# a card needs a number (29 employees in 15 groups and 28 joined back, 120 customers and 119 rows, 125 rows for 119
+# customers, 19,897 rows for 10,000 orders, order counts 31, 10, 7, 7, 7, 3, 1, 62 against 64,
+# 176 orders with a Cancelled row against 175 cancelled now, 189 rows for 172 orders) the FRONT states it, and the card tests the REASONING. No card names a
+# Northwind table as something to remember. Those numbers are the lesson's, asserted by
+# WindowFunctionsISpec.
+#
+# FILE ORDER IS THE CURRICULUM, in the lesson's order: GROUP BY folds, the way without (the counts joined back)
+# and OVER keeps, what the window is and
+# when GROUP BY is the tool instead, the parts a window function is written with, numbering the rows
+# of each group, why the WHERE cannot see the number, the latest row per group (and when a shortcut is worth
+# it), the tie a second key settles, the latest row against any row, ROW_NUMBER / RANK / DENSE_RANK, the
+# top N, a row beside its group's total, the duplicates (and when a count is enough), which tool (the row test),
+# and last the production card.
+# Only the video's points (owner, S2·05: cards = the video's points): DISTINCT ON's syntax, LATERAL and
+# the GROUP BY with MAX trap are in the article only, so no card asks for them (cut 2026-12-08).
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - Series 2 · 30 owns the self-join and Series 2 · 15 the WITH step; the cards here use a WITH step
+#     only as the place the filter on the number goes.
+#   - LAG, LEAD, running totals and frames belong to Series 2 · 45: no card puts a row beside the one
+#     before, or adds up "so far".
+#   - Deleting the extra copies belongs to Series 2 · 55: the duplicates cards only find and number them.
+
+deck: "DataZeus::Learn SQL::Series 2::35 Window Functions I"
+guid: "datazeus-learn-sql-series2-35-window-functions-i"
+tags: ["datazeus", "learn-sql", "series-2", "sql"]
+
+cards:
+  # ── 1. GROUP BY FOLDS, OVER KEEPS ──
+  - basic:
+      front: "29 employees, grouped by <code>manager_id</code> with <code>COUNT(*)</code>, give 15 rows. With <code>COUNT(*) OVER (PARTITION BY manager_id)</code> instead, how many rows, and what is in the count column?"
+      back: "29: every employee keeps their row. Beside each one is the size of their group, the same number the GROUP BY gave that group, written on every row of it."
+
+  - basic:
+      front: "With <code>COUNT(*) OVER (PARTITION BY manager_id)</code>, the CEO leads four people, yet the CEO's own row says 1. Why?"
+      back: "Each row counts the rows that share its own <code>manager_id</code>: the team the person is in, not the team they lead. The CEO has no manager and is the only one without, so that group is just the CEO. The four people the CEO leads get 4, on their own rows."
+
+  - basic:
+      front: "29 employees, one of them with <code>manager_id</code> NULL. Without a window function, how do you put each one's team size on their row, and what goes wrong?"
+      back: "Count per <code>manager_id</code> with GROUP BY in brackets, and join the counts back to the employees on <code>manager_id</code>. 28 rows come back: NULL never matches NULL, so the employee with no manager finds no group and drops out. And the table is read twice. <code>COUNT(*) OVER (PARTITION BY manager_id)</code> reads it once and keeps all 29."
+
+  - cloze: "GROUP BY and PARTITION BY both split the rows into groups. {{c1::GROUP BY}} returns one row per group; {{c2::PARTITION BY}}, inside OVER, returns every row with the group's figure beside it."
+
+  - basic:
+      front: "After a GROUP BY on <code>manager_id</code>, why can't the SELECT list also show each employee's name?"
+      back: "The group is folded into one row, and a group has many names: the database cannot pick one. Only the grouped columns and aggregates are left. A window function keeps the rows, so the name stays."
+
+  - basic:
+      front: "Why is it called a <i>window</i> function?"
+      back: "For each row, the database looks at the rows that belong with it, its window: with <code>PARTITION BY manager_id</code>, every row with the same manager. The function works its figure out over that window and writes it on the row; the row itself stays."
+
+  - basic:
+      front: "One line per manager with the team's head count, or every employee with their team's size beside them: which is GROUP BY, and which a window function?"
+      back: "One line per group, a summary: GROUP BY. Every row kept, with its group's figure, its place in the group, or one row picked from each group: a window function. They also work together: GROUP BY counts each customer's orders, then a window function ranks those counts."
+
+  - cloze: "A window function is written <code>window_function(…) OVER (PARTITION BY … ORDER BY …)</code>. {{c1::OVER}} keeps every row, {{c2::PARTITION BY}} takes the column(s) you would GROUP BY, and {{c3::ORDER BY}} says how rows are sorted inside each window."
+
+  # ── 2. NUMBER THE ROWS OF EACH GROUP ──
+  - basic:
+      front: "<code>orders</code> has <code>order_id</code>, <code>customer_id</code> and <code>order_date</code>. Number each customer's orders, newest first."
+      back: "<code>SELECT customer_id, order_id, order_date,<br>&nbsp;&nbsp;ROW_NUMBER() OVER (PARTITION BY customer_id<br>&nbsp;&nbsp;&nbsp;&nbsp;ORDER BY order_date DESC, order_id DESC) AS rn<br>FROM orders;</code><br><br>The count starts again at 1 for each customer."
+
+  - cloze: "The ORDER BY {{c1::inside OVER}} decides which row gets number 1; the ORDER BY {{c2::at the end of the query}} only sorts the result."
+
+  - basic:
+      front: "ROW_NUMBER() OVER (ORDER BY order_date DESC), with no PARTITION BY: what do you get?"
+      back: "One sequence over all the rows: 1 for the newest order of all, 2 for the next, and so on. PARTITION BY is what restarts the count for each group."
+
+  # ── 3. WHY THE WHERE CAN'T SEE IT ──
+  - basic:
+      front: "<code>WHERE ROW_NUMBER() OVER (…) = 1</code>: what happens, and why?"
+      back: "The database refuses it. The WHERE runs before the window functions: the numbers do not exist yet when it filters. HAVING runs before them too."
+
+  - cloze: "A query is worked out in an order: FROM and the joins, then {{c1::WHERE, GROUP BY and HAVING}}, then {{c2::the window functions}}, then the SELECT list and the final ORDER BY."
+
+  - basic:
+      front: "The WHERE runs before the window functions. Where does the filter on the row number go, then?"
+      back: "Outside: number the rows in a WITH step (or a subquery), then filter on its column in the outer query.<br><code>WITH numbered AS (SELECT …, ROW_NUMBER() OVER (…) AS rn FROM orders)<br>SELECT * FROM numbered WHERE rn = 1;</code>"
+
+  # ── 4. THE LATEST ROW PER GROUP ──
+  - basic:
+      front: "A shop has 120 customers. Keeping row number 1 of each customer's orders, newest first, returns 119 rows. Who is missing?"
+      back: "A customer with no orders: the numbering runs over the orders table, so a customer with no order row has nothing to number. To list them too, start from the customers."
+
+  - basic:
+      front: "PostgreSQL and DuckDB have a shorter way to keep each customer's latest order, DISTINCT ON. When is a shortcut like that worth it over a WITH step and ROW_NUMBER?"
+      back: "When the query will only ever run on that one database and the shorter form is easier to read. When it may move to another database, write the WITH step and ROW_NUMBER: they run on every database."
+
+  # ── 5. A TIE, AND THE SECOND KEY ──
+  - basic:
+      front: "Each customer's latest order date, joined back to the orders on that date, returns 125 rows for 119 customers. What does that say?"
+      back: "Some customers have two or more orders on their latest date: the date ties. Count the rows and compare them with the number of groups whenever a query keeps one row per group."
+
+  - basic:
+      front: "<code>ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_date DESC)</code> and two orders on the last day. Which one gets number 1?"
+      back: "Either: the database picks one, and may pick the other next time. ROW_NUMBER always returns one row per group, so it never shows the tie. Add a second key that cannot tie, like <code>order_id DESC</code>."
+
+  - basic:
+      front: "A status history has 19,897 rows for 10,000 orders, and <code>changed_at</code> is to the minute: some orders have two rows in their latest minute. Which second sort key settles it, and why that one?"
+      back: "The table's own ID, <code>status_change_id DESC</code>: every row has a different one, so it cannot tie itself, and here the IDs were given out in the order the changes were written. A second key settles a tie only if it cannot tie itself."
+
+  # ── 6. THE LATEST ROW, NOT ANY ROW ──
+  - basic:
+      front: "In a status history, 176 orders have a 'Cancelled' row. Counting each order's latest status gives 175 cancelled. How can both be true?"
+      back: "One order did not stay cancelled: a newer row came after its 'Cancelled' one. An order's status now is its latest row. Counting every order with any 'Cancelled' row also counts orders that moved on."
+
+  # ── 7. ROW_NUMBER, RANK, DENSE_RANK ──
+  - basic:
+      front: "Seven customers with 31, 10, 7, 7, 7, 3 and 1 orders, sorted by orders. Give ROW_NUMBER, RANK and DENSE_RANK for each."
+      back: "ROW_NUMBER: 1 2 3 4 5 6 7 (the three tied ones get any order).<br>RANK: 1 2 3 3 3 6 7, like a race with three runners tied for third: the next one is sixth.<br>DENSE_RANK: 1 2 3 3 3 4 5."
+
+  - cloze: "After a tie, {{c1::RANK}} skips the places the tied rows used; {{c2::DENSE_RANK}} does not; {{c3::ROW_NUMBER}} gives the tied rows different numbers anyway."
+
+  # ── 8. THE TOP N PER GROUP ──
+  - basic:
+      front: "The top three customers per country: kept with ROW_NUMBER &lt;= 3 it is 62 rows, with RANK &lt;= 3 it is 64. Where do the two extra rows come from?"
+      back: "Ties at third place: RANK keeps every row tied with the third, ROW_NUMBER keeps exactly three per group and picks among the tied ones. Neither is wrong: whoever asks for the list should say which they mean."
+
+  # ── 9. A ROW BESIDE ITS GROUP'S TOTAL ──
+  - basic:
+      front: "Each customer's share of their country's orders. <code>customer_orders</code> has <code>customer</code>, <code>country</code> and <code>orders</code>."
+      back: "<code>SELECT customer, country, orders,<br>&nbsp;&nbsp;SUM(orders) OVER (PARTITION BY country) AS country_orders,<br>&nbsp;&nbsp;ROUND(100.0 * orders / SUM(orders) OVER (PARTITION BY country), 1) AS share<br>FROM customer_orders;</code>"
+
+  # ── 10. DUPLICATE ROWS ──
+  - basic:
+      front: "A courier's file has 189 confirmation rows for 172 orders. How do you number the copies, and how many rows have a number above 1?"
+      back: "<code>ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY received_date, confirmation_id) AS rn</code><br>rn = 1 keeps one per order: 172. rn &gt; 1 are the extra copies: 17, which is 189 − 172."
+
+  - basic:
+      front: "Before you count duplicate rows, what do you have to decide, and where does it go in the query?"
+      back: "What makes two rows the same: those columns go in PARTITION BY. Then which copy to keep: the ORDER BY inside OVER makes it number 1 (here the first received, and the lower ID on the same day)."
+
+  - basic:
+      front: "189 confirmation rows for 172 orders. To get the 172, do you need ROW_NUMBER?"
+      back: "No: <code>COUNT(DISTINCT order_id)</code> gives 172, and for a count it is the simpler way. ROW_NUMBER is for when you need the rows themselves: it numbers each order's copies, so you can see which one is first and which are the extra ones."
+
+  - basic:
+      front: "Is there much that ONLY a window function can do?"
+      back: "Almost everything a window function does can also be done without one, with a count, a join or a subquery. But the ways without are longer and easy to get wrong: join counts back to the rows, and a row whose key is NULL is lost; join each customer's latest date back to the orders, and two orders on that day both come back. A window function says it once, and keeps every row."
+
+  # ── 11. WHICH TOOL: HOW MANY ROWS SHOULD COME BACK? ──
+  - cloze: "Which tool? Ask how many rows should come back. {{c1::One per group}}: GROUP BY. {{c2::Every row, with a figure beside it}}: a window function. {{c3::One whole row picked from each group}}: ROW_NUMBER, then keep rn = 1."
+
+  - cloze: "Which window function? Ask what each row looks at. {{c1::Its whole window}}: COUNT, SUM or AVG with OVER. {{c2::Its place, lined up}}: ROW_NUMBER, RANK or DENSE_RANK."
+
+  - basic:
+      front: "How many orders did each country place? GROUP BY, or a window function?"
+      back: "GROUP BY: one row per country comes back."
+
+  - basic:
+      front: "Each customer, with their country's order count beside them? GROUP BY, or a window function?"
+      back: "A window function: every customer's row stays, with <code>SUM(orders) OVER (PARTITION BY country)</code> beside it."
+
+  - basic:
+      front: "Each customer's latest order, the whole row? GROUP BY, or a window function?"
+      back: "A window function: <code>ROW_NUMBER()</code> over each customer's orders, newest first with a tie-break, then keep rn = 1. One whole row is picked out of each customer."
+
+  - basic:
+      front: "The customers with more than ten orders? GROUP BY, or a window function?"
+      back: "GROUP BY customer, with <code>HAVING COUNT(*) &gt; 10</code>: one row per customer. No window function needed."
+
+  # ── 12. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+  - basic:
+      front: "Write the query. <code>status_history</code> has <code>status_change_id</code> (given out in the order changes were written), <code>order_id</code>, <code>status</code> and <code>changed_at</code> (to the minute). Count the orders by their latest status."
+      back: "<code>WITH numbered AS (<br>&nbsp;&nbsp;SELECT order_id, status,<br>&nbsp;&nbsp;&nbsp;&nbsp;ROW_NUMBER() OVER (PARTITION BY order_id<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;ORDER BY changed_at DESC, status_change_id DESC) AS rn<br>&nbsp;&nbsp;FROM status_history<br>)<br>SELECT status, COUNT(*) AS orders<br>FROM numbered<br>WHERE rn = 1<br>GROUP BY status<br>ORDER BY orders DESC;</code><br><br>The filter on rn sits outside the WITH step; the ID settles two changes in the same minute."
