@@ -28,11 +28,11 @@ Everything runs on your own machine.
      The URL is https://datapallas.com/academy/<course>/<slug> and the title is the
      one in that course's curriculum.yaml — a wrong one here is a dead link in the most
      visible part of the page. -->
-- **2026-12-01** — [Dates & Times — Getting Ranges and Boundaries Right](https://datapallas.com/academy/learn-sql/dates-and-times)  ·  *Intermediate SQL*
-- **2026-11-26** — [CASE — SQL's If/Then for Labels & Buckets](https://datapallas.com/academy/learn-sql/case-expressions)  ·  *Intermediate SQL*
-- **2026-11-25** — [Subqueries — Using One Query's Result Inside Another](https://datapallas.com/academy/learn-sql/subqueries)  ·  *Intermediate SQL*
-- **2026-09-14** — [SELECT + JOIN + GROUP BY — Building Your First Real Report](https://datapallas.com/academy/learn-sql/select-sum-join-group-by-order-by-limit-project)  ·  *SQL Fundamentals*
-- **2026-09-09** — [NULL & Three-Valued Logic — How Missing Values Change Your Results](https://datapallas.com/academy/learn-sql/null-and-three-valued-logic)  ·  *SQL Fundamentals*
+- **2026-12-08** — [Self-JOINs & Hierarchies — Relating Rows to Other Rows in the Same Table](https://datapallas.com/academy/learn-sql/self-joins-and-hierarchies)  ·  *Intermediate SQL*
+- **2026-12-07** — [EXISTS & Correlated Subqueries — Questions About Each Row, and the NOT IN Trap](https://datapallas.com/academy/learn-sql/exists-and-correlated-subqueries)  ·  *Intermediate SQL*
+- **2026-12-07** — [VIEWs, CREATE TABLE AS & Temp Tables — Save the Query, or Save Its Answer](https://datapallas.com/academy/learn-sql/views)  ·  *Intermediate SQL*
+- **2026-12-04** — [CTEs (WITH) — Breaking a Long Query Into Named Steps](https://datapallas.com/academy/learn-sql/ctes)  ·  *Intermediate SQL*
+- **2026-12-02** — [Multi-Table JOINs & Grain — When a Join Silently Drops or Multiplies Your Rows](https://datapallas.com/academy/learn-sql/multi-table-joins-duplicate-rows)  ·  *Intermediate SQL*
 
 ⭐ **Star this repo** so you don't miss new lessons.
 
@@ -114,17 +114,17 @@ tells you what it returned versus what it should have — so you debug SQL, not 
 | Course | What you learn |
 |---|---|
 | **[Learn SQL](https://datapallas.com/academy/learn-sql)** | Query one table, then join two — `SELECT` through window functions, on five different databases |
-| **[Python for Data](https://datapallas.com/academy/learn-python)** | The half of the job SQL cannot do — read a file nobody cleaned, call an API, reshape it |
-| **[Java & Groovy for Data](https://datapallas.com/academy/learn-java-groovy)** | The data half of the job, in the language your company already runs |
-| **[Data Modeling](https://datapallas.com/academy/learn-data-modeling)** | Decide what the tables should be, before anyone writes a query against them |
-| **[Data Model Patterns](https://datapallas.com/academy/learn-data-model-patterns)** | The patterns under almost every business schema — Party and roles, effective dating, order to cash |
-| **[Schema Teardowns](https://datapallas.com/academy/learn-schema-teardowns)** | Read the schemas real teams actually shipped, and judge them against the patterns |
-| **[ETL & Data Pipelines](https://datapallas.com/academy/learn-etl-pipelines)** | Get data from where it is to where it is useful — repeatedly, without losing or duplicating a row |
-| **[Analytics Engineering with dbt](https://datapallas.com/academy/learn-dbt)** | Turn a folder of ad-hoc SELECTs into a version-controlled, tested, documented project |
-| **[Data Warehousing](https://datapallas.com/academy/learn-data-warehousing)** | Build the place the questions get answered fast — star schemas, columnar engines, cubes |
-| **[Data Ops](https://datapallas.com/academy/learn-data-ops)** | Keep it running — the terminal, PostgreSQL in production, and the job that dies at 3 a.m. |
-| **[BI & Data Visualization](https://datapallas.com/academy/learn-bi)** | Pick the right chart, agree what a metric means, and build a dashboard people act on |
-| **[AI for Data](https://datapallas.com/academy/learn-ai)** | Use AI on data you are responsible for — and be able to prove the answer is right |
+| **Python for Data** · *Planned* <!-- https://datapallas.com/academy/learn-python --> | The half of the job SQL cannot do — read a file nobody cleaned, call an API, reshape it |
+| **Java & Groovy for Data** · *Planned* <!-- https://datapallas.com/academy/learn-java-groovy --> | The data half of the job, in the language your company already runs |
+| **Data Modeling** · *Planned* <!-- https://datapallas.com/academy/learn-data-modeling --> | Decide what the tables should be, before anyone writes a query against them |
+| **Data Model Patterns** · *Planned* <!-- https://datapallas.com/academy/learn-data-model-patterns --> | The patterns under almost every business schema — Party and roles, effective dating, order to cash |
+| **Schema Teardowns** · *Planned* <!-- https://datapallas.com/academy/learn-schema-teardowns --> | Read the schemas real teams actually shipped, and judge them against the patterns |
+| **ETL & Data Pipelines** · *Planned* <!-- https://datapallas.com/academy/learn-etl-pipelines --> | Get data from where it is to where it is useful — repeatedly, without losing or duplicating a row |
+| **Analytics Engineering with dbt** · *Planned* <!-- https://datapallas.com/academy/learn-dbt --> | Turn a folder of ad-hoc SELECTs into a version-controlled, tested, documented project |
+| **Data Warehousing** · *Planned* <!-- https://datapallas.com/academy/learn-data-warehousing --> | Build the place the questions get answered fast — star schemas, columnar engines, cubes |
+| **Data Ops** · *Planned* <!-- https://datapallas.com/academy/learn-data-ops --> | Keep it running — the terminal, PostgreSQL in production, and the job that dies at 3 a.m. |
+| **BI & Data Visualization** · *Planned* <!-- https://datapallas.com/academy/learn-bi --> | Pick the right chart, agree what a metric means, and build a dashboard people act on |
+| **AI for Data** · *Planned* <!-- https://datapallas.com/academy/learn-ai --> | Use AI on data you are responsible for — and be able to prove the answer is right |
 
 **Hundreds of episodes planned across all courses.** Being straight with you about where
 that stands: **Learn SQL is publishing now**, series by series — the rest is written as roadmaps and is
