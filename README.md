@@ -22,11 +22,11 @@ green when you get it right.
      The URL is https://datapallas.com/academy/<course>/<slug> and the title is the
      one in that course's curriculum.yaml — a wrong one here is a dead link in the most
      visible part of the page. -->
+- **2026-12-10** — [Learn SQL in 20 Minutes (Part 1/3): SELECT, WHERE, ORDER BY](https://datapallas.com/academy/learn-sql/in-20minutes-1)  ·  *Learn SQL in 20 Minutes*
+- **2026-12-09** — [Window Functions I: OVER, PARTITION BY & ROW_NUMBER — The Latest Row per Customer](https://datapallas.com/academy/learn-sql/window-functions-i)  ·  *Intermediate SQL*
 - **2026-12-08** — [Self-JOINs & Hierarchies — Relating Rows to Other Rows in the Same Table](https://datapallas.com/academy/learn-sql/self-joins-and-hierarchies)  ·  *Intermediate SQL*
 - **2026-12-07** — [EXISTS & Correlated Subqueries — Questions About Each Row, and the NOT IN Trap](https://datapallas.com/academy/learn-sql/exists-and-correlated-subqueries)  ·  *Intermediate SQL*
 - **2026-12-07** — [VIEWs, CREATE TABLE AS & Temp Tables — Save the Query, or Save Its Answer](https://datapallas.com/academy/learn-sql/views)  ·  *Intermediate SQL*
-- **2026-12-04** — [CTEs (WITH) — Breaking a Long Query Into Named Steps](https://datapallas.com/academy/learn-sql/ctes)  ·  *Intermediate SQL*
-- **2026-12-02** — [Multi-Table JOINs & Grain — When a Join Silently Drops or Multiplies Your Rows](https://datapallas.com/academy/learn-sql/multi-table-joins-duplicate-rows)  ·  *Intermediate SQL*
 
 ⭐ **Star this repo** so you don't miss new lessons.
 
