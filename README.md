@@ -14,13 +14,9 @@ green when you get it right.
   <img src=".github/learn-mnemosyne-sql-tutor.gif" alt="Finding Mnemo in action: Leo asks Mnemosyne which lesson his query comes from. He runs it (53 weekly rows), she asks for the same numbers per month, his first try fails because line 9 still groups by week, she explains why, he fixes it (12 monthly rows) and she congratulates him">
 </a>
 
-Stuck on a koan, or not sure what a query from an episode does? Ask **Mnemosyne**, the DataPallas
-data tutor. She knows every lesson and koan — you write and run the SQL, she explains and reviews
-it. Optional: the lessons and koans work without her.
+## Get started
 
-Clone this repo and you have it all: the lessons, the sample data and the koans. The koans run on
-DuckDB, a database in a single file, so there is no server to install and nothing to sign up for.
-Everything runs on your own machine.
+**[5 Minutes Setup Instructions →](https://datapallas.com/docs/learn-data)**
 
 ## News (Just Shipped)
 
@@ -35,6 +31,27 @@ Everything runs on your own machine.
 - **2026-12-02** — [Multi-Table JOINs & Grain — When a Join Silently Drops or Multiplies Your Rows](https://datapallas.com/academy/learn-sql/multi-table-joins-duplicate-rows)  ·  *Intermediate SQL*
 
 ⭐ **Star this repo** so you don't miss new lessons.
+
+## The courses
+
+| Course | What you learn |
+|---|---|
+| **[Learn SQL](https://datapallas.com/academy/learn-sql)** | Query one table, then join two — `SELECT` through window functions, on five different databases |
+| **Python for Data** · *Planned* <!-- https://datapallas.com/academy/learn-python --> | The half of the job SQL cannot do — read a file nobody cleaned, call an API, reshape it |
+| **Java & Groovy for Data** · *Planned* <!-- https://datapallas.com/academy/learn-java-groovy --> | The data half of the job, in the language your company already runs |
+| **Data Modeling** · *Planned* <!-- https://datapallas.com/academy/learn-data-modeling --> | Decide what the tables should be, before anyone writes a query against them |
+| **Data Model Patterns** · *Planned* <!-- https://datapallas.com/academy/learn-data-model-patterns --> | The patterns under almost every business schema — Party and roles, effective dating, order to cash |
+| **Schema Teardowns** · *Planned* <!-- https://datapallas.com/academy/learn-schema-teardowns --> | Read the schemas real teams actually shipped, and judge them against the patterns |
+| **ETL & Data Pipelines** · *Planned* <!-- https://datapallas.com/academy/learn-etl-pipelines --> | Get data from where it is to where it is useful — repeatedly, without losing or duplicating a row |
+| **Analytics Engineering with dbt** · *Planned* <!-- https://datapallas.com/academy/learn-dbt --> | Turn a folder of ad-hoc SELECTs into a version-controlled, tested, documented project |
+| **Data Warehousing** · *Planned* <!-- https://datapallas.com/academy/learn-data-warehousing --> | Build the place the questions get answered fast — star schemas, columnar engines, cubes |
+| **Data Ops** · *Planned* <!-- https://datapallas.com/academy/learn-data-ops --> | Keep it running — the terminal, PostgreSQL in production, and the job that dies at 3 a.m. |
+| **BI & Data Visualization** · *Planned* <!-- https://datapallas.com/academy/learn-bi --> | Pick the right chart, agree what a metric means, and build a dashboard people act on |
+| **AI for Data** · *Planned* <!-- https://datapallas.com/academy/learn-ai --> | Use AI on data you are responsible for — and be able to prove the answer is right |
+
+**Hundreds of episodes planned across all courses.** Being straight with you about where
+that stands: **Learn SQL is publishing now**, series by series — the rest is written as roadmaps and is
+being turned into lessons one at a time. Star the repo and you will see them as they land.
 
 ## How a lesson works
 
@@ -108,50 +125,6 @@ tells you what it returned versus what it should have — so you debug SQL, not 
 | `tests/src/verify/` | the specs that prove every answer, on **DuckDB and PostgreSQL both** |
 | `datasets/` | Northwind — a production-like schema with the data to match, shared by every course |
 | `zeus.sh` / `zeus.bat` | the runner — `zeus koans <course> <series> <episode>`, `zeus update`, `zeus help`. Needs Java 17 or newer |
-
-## The courses
-
-| Course | What you learn |
-|---|---|
-| **[Learn SQL](https://datapallas.com/academy/learn-sql)** | Query one table, then join two — `SELECT` through window functions, on five different databases |
-| **Python for Data** · *Planned* <!-- https://datapallas.com/academy/learn-python --> | The half of the job SQL cannot do — read a file nobody cleaned, call an API, reshape it |
-| **Java & Groovy for Data** · *Planned* <!-- https://datapallas.com/academy/learn-java-groovy --> | The data half of the job, in the language your company already runs |
-| **Data Modeling** · *Planned* <!-- https://datapallas.com/academy/learn-data-modeling --> | Decide what the tables should be, before anyone writes a query against them |
-| **Data Model Patterns** · *Planned* <!-- https://datapallas.com/academy/learn-data-model-patterns --> | The patterns under almost every business schema — Party and roles, effective dating, order to cash |
-| **Schema Teardowns** · *Planned* <!-- https://datapallas.com/academy/learn-schema-teardowns --> | Read the schemas real teams actually shipped, and judge them against the patterns |
-| **ETL & Data Pipelines** · *Planned* <!-- https://datapallas.com/academy/learn-etl-pipelines --> | Get data from where it is to where it is useful — repeatedly, without losing or duplicating a row |
-| **Analytics Engineering with dbt** · *Planned* <!-- https://datapallas.com/academy/learn-dbt --> | Turn a folder of ad-hoc SELECTs into a version-controlled, tested, documented project |
-| **Data Warehousing** · *Planned* <!-- https://datapallas.com/academy/learn-data-warehousing --> | Build the place the questions get answered fast — star schemas, columnar engines, cubes |
-| **Data Ops** · *Planned* <!-- https://datapallas.com/academy/learn-data-ops --> | Keep it running — the terminal, PostgreSQL in production, and the job that dies at 3 a.m. |
-| **BI & Data Visualization** · *Planned* <!-- https://datapallas.com/academy/learn-bi --> | Pick the right chart, agree what a metric means, and build a dashboard people act on |
-| **AI for Data** · *Planned* <!-- https://datapallas.com/academy/learn-ai --> | Use AI on data you are responsible for — and be able to prove the answer is right |
-
-**Hundreds of episodes planned across all courses.** Being straight with you about where
-that stands: **Learn SQL is publishing now**, series by series — the rest is written as roadmaps and is
-being turned into lessons one at a time. Star the repo and you will see them as they land.
-
-## Get started
-
-**[Install DataPallas, start CloudBeaver and run your first koans →](https://datapallas.com/docs/learn-data)**
-
-A few minutes, once. Then you have a real database on your own machine and every lesson is
-ready to run.
-
-**Or, just the koans.** You need **git** and **Java 17 or newer**; the runner fetches its own build tool.
-
-```bash
-git clone https://github.com/flowkraft/datazeus
-cd datazeus
-./zeus.sh koans learnsql series1 _00      # Windows: zeus.bat koans learnsql series1 _00
-```
-
-The first run downloads what the koans need, so give it a minute; after that it is quick.
-`zeus help` lists every command, and `zeus update` brings in new lessons while keeping the koans
-you have already edited.
-
-To type a lesson's queries yourself, open the DuckDB files in `datasets/` in any SQL editor that
-reads DuckDB (`datasets/README.md` says which lesson uses which). Every figure a lesson shows is checked on
-DuckDB and PostgreSQL both, so you get the same answers.
 
 ## Links
 
