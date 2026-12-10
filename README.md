@@ -8,13 +8,11 @@ green when you get it right.
 
 ## The best hands on way to learn SQL and many other data topics
 
-<a href="https://datapallas.com/docs/learn-data" target="_blank">Start Learning Data →</a>
-
 <a href="https://datapallas.com/docs/learn-data#learn-with-mnemosyne-ai-tutor" target="_blank">
   <img src=".github/learn-mnemosyne-sql-tutor.gif" alt="Finding Mnemo in action: Leo asks Mnemosyne which lesson his query comes from. He runs it (53 weekly rows), she asks for the same numbers per month, his first try fails because line 9 still groups by week, she explains why, he fixes it (12 monthly rows) and she congratulates him">
 </a>
 
-## Get started
+## Getting Started
 
 **[5 Minutes Setup Instructions →](https://datapallas.com/docs/learn-data)**
 
