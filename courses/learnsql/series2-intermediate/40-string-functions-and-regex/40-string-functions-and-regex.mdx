@@ -1,0 +1,890 @@
+---
+title: "String Functions, LIKE & Regex — Clean Up Messy Real-World Data"
+description: "Match text with LIKE's % and _, escape a real underscore, keep only the digits of a phone number, compare and count text after lower and trim, clean names with TRIM and REPLACE, build a label that survives a NULL with CONCAT_WS, cast numbers kept as text, and put many rows of text in one cell with STRING_AGG."
+topic: "learn-sql"
+tags: ["sql", "intermediate", "string-functions", "like", "regexp-replace", "string-agg"]
+level: "intermediate"
+module: "series2-intermediate"
+order: 40
+date: "2026-12-04"
+published: false
+videoId: "learnsql-series2-40-string-functions-and-regex"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:complete — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series2/_40/StringFunctionsAndRegexKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+Three tables carry this lesson. **Customers** has one row per customer, with its contact's name, its address, its country and its phone number, all typed in by hand. **Orders** has one row per order, and `DeliveryNotes` holds the note the customer wrote, when there is one. **Products** has one row per product, and `QuantityPerUnit` says how it is packed, in free text. The text in this dataset was messed up on purpose, the way real data arrives.
+
+<DataModel tables={[{"name":"Customers","x":10,"y":20,"cols":["CustomerID","CompanyName","ContactName","Address","City","Region","PostalCode","Country","Phone"],"keys":["CustomerID"]},{"name":"Orders","x":277,"y":20,"cols":["OrderID","CustomerID","DeliveryNotes"],"keys":["OrderID"]},{"name":"Products","x":543,"y":20,"cols":["ProductID","ProductName","QuantityPerUnit"],"keys":["ProductID"],"alone":true}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]}]} notes={[{"x":277,"y":140,"text":"DeliveryNotes: NULL on most orders."},{"x":277,"y":162,"text":"Region: NULL for 105 of the 120 customers."}]} label="Tables used in this lesson: Customers and Orders, related by CustomerID, where Orders carries the delivery notes; Products, on its own, with the free-text QuantityPerUnit" />
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- How do you find text that starts with, ends with or contains something, and what do `%` and `_` stand for?
+- How do you search for a real underscore or percent sign?
+- How do you keep only the digits of a phone number?
+- How do you compare and count text that was typed in different cases, with stray spaces?
+- How do you search without caring about capital letters?
+- How do you join text columns into one when one of them can be NULL?
+- How do you sort numbers that are kept as text?
+- How do you put the text of many rows into one cell, in an order you choose?
+
+</Point>
+{/* /keep */}
+
+<Beat title="A break: string functions" />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, the last lesson was window functions, the hardest topic in this series, and there's a second part still to come.** Before it, on purpose, we take a break from the hard things with an easy lesson: string functions. **Easy, but you'll need them all the time,** because text rarely arrives clean.
+
+</Say>
+
+<Beat title="Everyday string functions, ANSI or not" />
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, a break sounds good: window functions were hard work.** Which string functions will I need?
+
+</Say>
+
+```
+'Tampere' LIKE 'Tam%'
+→ true
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**Five of them come up all the time. The first is the LIKE operator: it finds text by a pattern.** A percent sign stands for any number of characters, so 'Tam%' matches every text that starts with Tam.
+
+</Say>
+
+```
+lower('TAMPERE')
+→ 'tampere'
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**Second, lower: it turns every letter into lower case.** Use it to compare text that is in capitals in one row and not in the next.
+
+</Say>
+
+```
+trim('Tampere ')
+→ 'Tampere'
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**Third, trim: it removes the spaces at the start and the end.** A space you can't see still counts when you compare or group text.
+
+</Say>
+
+```
+replace('Ana  Trujillo', '  ', ' ')
+→ 'Ana Trujillo'
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**Fourth, replace: it swaps every copy of one exact text for another,** such as two spaces for one.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**And if what I want to take out isn't always the same?** For example, the brackets, dashes and spaces in a phone number.
+
+</Say>
+
+```
+regexp_replace('(31) 397-7415', '[^0-9]', '', 'g')
+→ '313977415'
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**Then regexp_replace: it swaps whatever fits a pattern.** Here the pattern is every character that isn't a digit, so only the digits are left.
+
+</Say>
+
+```
+'Tampere' || ', ' || 'Finland'
+→ 'Tampere, Finland'
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**And fifth, the two bars: they join pieces of text into one,** such as a city, a comma and its country.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, are they written the same way in every database?**
+
+</Say>
+
+```
+ANSI SQL:      LIKE  lower  trim  ||
+non-standard:  replace  regexp_replace
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**Most of them are.** The LIKE operator, lower, trim and the two bars are ANSI SQL, the standard, though MySQL joins text with CONCAT instead of the two bars. replace isn't, but every major database has it. regexp_replace differs the most: here the 'g' makes it replace every match, MySQL replaces them all without it, and SQLite doesn't have it at all.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**OK, let's move on and learn a bit more about each one, with examples.**
+
+</Say>
+
+<Beat title="Phone numbers, written 4 ways" />
+
+<Say who="leo" pose="thinking">
+
+**I already have messy text for the examples:** last lesson's call list for the sales team, the top three customers in each country. Its phone numbers are written in all sorts of ways, so first I count all our customers' phones by how they start.
+
+</Say>
+
+```sql {1-3} ansi="LIKE"
+SELECT CASE WHEN "Phone" LIKE '+%' THEN 'starts with +'
+            WHEN "Phone" LIKE '(%' THEN 'starts with ('
+            WHEN "Phone" LIKE '00%' THEN 'starts with 00'
+            ELSE 'digits and spaces' END AS "Written",
+       COUNT(*) AS "Phones"
+FROM "Customers"
+GROUP BY 1
+ORDER BY "Phones" DESC;
+```
+
+<ResultCard spec={{"columns":["Written","Phones"],"rows":[["starts with +",52],["digits and spaces",28],["starts with (",23],["starts with 00",17]]}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, all sorts indeed: 52 start with a plus, 28 are only digits and spaces, 23 open a bracket, and 17 start with 00.** The text in this dataset was messed up on purpose, the way real data arrives.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Then let me find one country's numbers: the Dutch ones, +31.**
+
+</Say>
+
+{/* keep:call-list:end */}
+<Point title="See how a column is written">
+
+To see the shapes a column comes in, replace every digit with a 9 and count what is left. The 120 phone numbers come in 13 shapes, and no shape is written by most customers. The four biggest:
+
+</Point>
+
+```sql
+SELECT regexp_replace("Phone", '[0-9]', '9', 'g') AS "Shape", COUNT(*) AS "Phones"
+FROM "Customers"
+GROUP BY 1
+ORDER BY 2 DESC, 1;
+```
+
+<ResultCard label={"the first 4 of 13 rows"} spec={{"columns":["Shape","Phones"],"rows":[["999 9999",28],["+99-9999999",25],["(99) 999-9999",19],["+99 999 9999",14]]}} />
+{/* /keep */}
+
+<Beat title="LIKE '+31%' misses two" />
+
+<Say who="leo" pose="excited">
+
+**It finds three Dutch numbers: Amber Fine Foods, Upland Wholefoods and Willow Pantry.**
+
+</Say>
+
+```sql {3} ansi="LIKE"
+SELECT "CompanyName", "Country", "Phone"
+FROM "Customers"
+WHERE "Phone" LIKE '+31%'
+ORDER BY "CustomerID";
+```
+
+<ResultCard spec={{"columns":["CompanyName","Country","Phone"],"rows":[["Amber Fine Foods","Netherlands","+31-7317358"],["Upland Wholefoods","Netherlands","+31-8288789"],["Willow Pantry","Netherlands","+31 876 1251"]]}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**And how many Dutch customers are there?**
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="thinking">
+
+**Five.** Kestrel Trading wrote its code in brackets, and Amber Kitchen wrote no code at all. **So a LIKE pattern matches the characters, not the number.**
+
+</Say>
+
+```sql {3}
+SELECT "CompanyName", "Phone"
+FROM "Customers"
+WHERE "Country" = 'Netherlands'
+ORDER BY "CustomerID";
+```
+
+<ResultCard spec={{"columns":["CompanyName","Phone"],"rows":[["Amber Kitchen","601 5357"],["Amber Fine Foods","+31-7317358"],["Kestrel Trading","(31) 397-7415"],["Upland Wholefoods","+31-8288789"],["Willow Pantry","+31 876 1251"]],"highlight":{"row":0,"rows":[0,2],"tone":"neutral"}}} />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Then you need the second wildcard: an underscore stands for exactly one character.** The filtering lesson of the beginner series only mentioned it.
+
+</Say>
+
+<Beat title="_ is one character" />
+
+<Say who="leo" pose="excited">
+
+**Let me try it: a bracket, two underscores for a two-digit code, a bracket and a space.**
+
+</Say>
+
+```sql {2} ansi="LIKE"
+SELECT COUNT(*) AS "Brackets",
+       SUM(CASE WHEN "Phone" LIKE '(__) %' THEN 1 ELSE 0 END) AS "Two digits"
+FROM "Customers"
+WHERE "Phone" LIKE '(%';
+```
+
+<ResultCard spec={{"columns":["Brackets","Two digits"],"rows":[[23,19]]}} />
+
+<Say who="leo" pose="excited">
+
+**That works: of the 23 numbers that start with a bracket, 19 fit.** So the other four have a code of one digit, or three.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Right, Leo: one pattern for each shape, joined with the keyword OR.**
+
+</Say>
+
+{/* keep:underscore:end */}
+<Point title="The other four numbers in brackets">
+
+Four of the 23 numbers in brackets have a code of one digit or three, so `'(__) %'` does not fit them:
+
+</Point>
+
+```sql ansi="LIKE"
+SELECT "CompanyName", "Country", "Phone"
+FROM "Customers"
+WHERE "Phone" LIKE '(%'
+  AND "Phone" NOT LIKE '(__) %'
+ORDER BY "CustomerID";
+```
+
+<ResultCard spec={{"columns":["CompanyName","Country","Phone"],"rows":[["Baltic Market","USA","(1) 173-9980"],["Baltic Kitchen","Portugal","(351) 453-5579"],["Coastal Stores","Ireland","(353) 448-6691"],["Quayside Grocers","Portugal","(351) 907-9669"]]}} />
+
+To match several forms at once, join the patterns with OR, one LIKE for each: `"Phone" LIKE '(__) %' OR "Phone" LIKE '(___) %'` finds 22 of the 23. The 23rd, Baltic Market's, has a code of one digit.
+{/* /keep */}
+
+<Beat title="ESCAPE: a real underscore" />
+
+**the underscore as typed**
+
+```sql ansi="LIKE"
+SELECT COUNT(*) AS "Names"
+FROM "Customers"
+WHERE "CompanyName" LIKE '%_%';
+```
+
+Result: **120**
+
+**the underscore escaped**
+
+```sql ansi="LIKE · ESCAPE"
+SELECT COUNT(*) AS "Names"
+FROM "Customers"
+WHERE "CompanyName" LIKE '%\_%' ESCAPE '\';
+```
+
+Result: **0**
+
+<Say who="leo" pose="surprised">
+
+**One more check: did any company name get an underscore instead of a space?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**120 names: all of them.** The underscore is still a wildcard there, so any name with one character or more matches.
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**Mnemosyne, then how do I look for the underscore itself?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Escape it: a backslash in front of it, and ESCAPE says the backslash is the escape character.** The same goes for a percent sign.
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**Good: zero. No company name has one.**
+
+</Say>
+
+{/* keep:escape:end */}
+<Point title="A real percent sign, and why ESCAPE is always written">
+
+The percent sign works the same way. `"DeliveryNotes" LIKE '%%%'` matches all 526 notes, because each `%` stands for any run of characters, none at all included. `LIKE '%!%%' ESCAPE '!'` looks for a real percent sign, and no note has one: ESCAPE names the character that turns the next one back into itself, and it can be any character.
+
+Write the ESCAPE clause every time. Without it, PostgreSQL still takes a backslash as the escape character and DuckDB takes it as an ordinary one, so `'a_b' LIKE 'a\_b'` is true on PostgreSQL and false on DuckDB. With `ESCAPE '\'` written, both say true.
+
+</Point>
+{/* /keep */}
+
+<Beat title="regexp_replace: the digits only" />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**One pattern can handle every shape: keep only the digits.** `regexp_replace`, with the pattern "not a digit", takes out everything else.
+
+</Say>
+
+```sql {2}
+SELECT "CustomerID", "Country", "Phone",
+       regexp_replace("Phone", '[^0-9]', '', 'g') AS "Digits"
+FROM "Customers"
+WHERE regexp_replace("Phone", '[^0-9]', '', 'g') LIKE '31%'
+ORDER BY "CustomerID";
+```
+
+<ResultCard spec={{"columns":["CustomerID","Country","Phone","Digits"],"rows":[["AMBER","Netherlands","+31-7317358","317317358"],["KEST1","USA","312 1994","3121994"],["KEST3","Netherlands","(31) 397-7415","313977415"],["UPLAN","Netherlands","+31-8288789","318288789"],["WILLO","Netherlands","+31 876 1251","318761251"]],"highlight":{"row":1,"tone":"neutral"}}} />
+
+<Say who="leo" pose="surprised">
+
+**Now the digits that start with 31: five rows.** Four Dutch, written three ways, **and one in the USA.**
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**A local number that happens to start with 31.** A pattern can't tell me the country: the Country column can.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**And Amber Kitchen's number has no code to find at all.**
+
+</Say>
+
+{/* keep:digits:end */}
+<Point title="SQL point" side="left">
+
+The digits are a fair way to compare phone numbers. The 120 phones are 120 different numbers as written, and still 120 as digits, so no customer was entered twice with its number written another way. The digits say nothing about the country, though: that is what the Country column is for.
+
+</Point>
+{/* /keep */}
+
+<Beat title="Tampere: 1 customer or 3" />
+
+<Say who="leo" pose="thinking">
+
+**The cities are text too. The customers in Tampere: one, Olive Pantry.**
+
+</Say>
+
+```sql {3}#warn
+SELECT "CompanyName", "City"
+FROM "Customers"
+WHERE "City" = 'Tampere';
+```
+
+<ResultCard spec={{"columns":["CompanyName","City"],"rows":[["Olive Pantry","Tampere"]]}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, is Tampere written only one way?**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**After the phone numbers? I doubt it.** Lower case and the spaces trimmed off, then compare.
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="surprised">
+
+**Now three customers: Tampere in capitals, Tampere, and Tampere with a space at the end.** The brackets show the space.
+
+</Say>
+
+```sql {3} ansi="LOWER · TRIM"
+SELECT "CompanyName", '[' || "City" || ']' AS "City as written"
+FROM "Customers"
+WHERE lower(trim("City")) = 'tampere'
+ORDER BY "CustomerID";
+```
+
+<ResultCard spec={{"columns":["CompanyName","City as written"],"rows":[["Coastal Grocers","[TAMPERE]"],["Olive Pantry","[Tampere]"],["Yarrow Pantry","[Tampere ]"]]}} />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**And nothing in the first result said two were missing.**
+
+</Say>
+
+<Beat title="58 cities, 45 real ones" />
+
+<Say who="leo" pose="excited">
+
+**Then the whole column: the cities counted as written, and counted cleaned.**
+
+</Say>
+
+```sql {2} ansi="LOWER · TRIM"
+SELECT COUNT(DISTINCT "City") AS "As written",
+       COUNT(DISTINCT lower(trim("City"))) AS "Cleaned"
+FROM "Customers";
+```
+
+<ResultCard spec={{"columns":["As written","Cleaned"],"rows":[[58,45]]}} />
+
+<Say who="leo" pose="excited">
+
+**58 as written, and 45 cleaned.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**That's thirteen extra spellings of the same cities.** A report grouped by city would print each one as a city of its own.
+
+</Say>
+
+{/* keep:city-count:end */}
+<Point title="Where the extra cities are">
+
+Ten countries have more spellings than cities. Finland's 5 spellings are 2 cities, and Germany's 5 are 4:
+
+</Point>
+
+```sql ansi="LOWER · TRIM"
+SELECT "Country", COUNT(DISTINCT "City") AS "As written",
+       COUNT(DISTINCT lower(trim("City"))) AS "Cleaned"
+FROM "Customers"
+GROUP BY "Country"
+HAVING COUNT(DISTINCT "City") > COUNT(DISTINCT lower(trim("City")))
+ORDER BY "Country";
+```
+
+<ResultCard spec={{"columns":["Country","As written","Cleaned"],"rows":[["Argentina",3,2],["Canada",3,2],["Denmark",3,2],["Finland",5,2],["Germany",5,4],["Netherlands",3,2],["Norway",3,2],["Portugal",3,2],["Spain",4,3],["Sweden",4,2]]}} />
+
+The countries are sorted here, not the cities. Text that differs only in capitals or spaces sorts differently from one database to the next: DuckDB compares the characters' codes, so 'Munich' comes before 'munich', and PostgreSQL follows its language rules, so it does not. Clean the text first, and both agree.
+{/* /keep */}
+
+<Beat title="A capital L: 0 rows or 65" />
+
+**as typed**
+
+```sql ansi="LIKE"
+SELECT COUNT(*) AS "Orders"
+FROM "Orders"
+WHERE "DeliveryNotes" LIKE '%leave%';
+```
+
+Result: **0**
+
+**lower case first**
+
+```sql ansi="LOWER · LIKE"
+SELECT COUNT(*) AS "Orders"
+FROM "Orders"
+WHERE lower("DeliveryNotes") LIKE '%leave%';
+```
+
+Result: **65**
+
+<Say who="leo" pose="surprised">
+
+**The delivery notes next: which orders say to leave the goods somewhere?**
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**Hmm, zero. So nobody asked.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Or the note starts with a capital L.**
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+With `lower`, **sixty-five orders.** My first query found nothing, and gave no warning.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**ILIKE does the same in one word, on DuckDB and PostgreSQL.** It isn't standard SQL, though; `lower` works in every database.
+
+</Say>
+
+{/* keep:leave-notes:end */}
+<Point title="SQL point" side="right">
+
+526 of the 10,000 orders have a note: 65 say leave, 461 do not, and the 9,474 orders with no note are in neither count. NOT LIKE on a NULL is not true either: the NULL rule of the beginner series.
+
+</Point>
+{/* /keep */}
+
+<Beat title="TRIM and REPLACE" />
+
+<Say who="leo" pose="thinking">
+
+**The contact names: TRIM cuts the spaces at the ends, and REPLACE turns two spaces into one.**
+
+</Say>
+
+```sql {2} ansi="TRIM"
+SELECT '[' || "ContactName" || ']' AS "As written", length("ContactName") AS "Length",
+       length(replace(trim("ContactName"), '  ', ' ')) AS "Cleaned length"
+FROM "Customers"
+WHERE "ContactName" <> replace(trim("ContactName"), '  ', ' ')
+ORDER BY "CustomerID";
+```
+
+<ResultCard spec={{"columns":["As written","Length","Cleaned length"],"rows":[["[Umberto Keller ]",15,14],["[Maria Fischer ]",14,13],["[Maya  Rossi]",11,10],["[Maria  Novak]",12,11],["[Olga  Okafor]",12,11],["[Paula  Rossi]",12,11],["[Ravi Olsen ]",11,10]]}} />
+
+<Say who="leo" pose="thinking">
+
+**That works: seven names change, each one character shorter: a space at the end, or two spaces in the middle.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Leo, TRIM alone would have fixed only the ends.** Some names are also all in capitals: PostgreSQL's `initcap` capitalises each word, but DuckDB doesn't have it.
+
+</Say>
+
+{/* keep:names:end */}
+<Point title="SQL point" side="left">
+
+TRIM only cuts the ends. A double space inside a name stays until REPLACE takes it out. Case is the other mess in these names: 5 are written all in small letters and 4 all in capitals. PostgreSQL's initcap gives each word a capital, 'maya rossi' becomes 'Maya Rossi'; DuckDB has no initcap, so this course does not use it.
+
+</Point>
+{/* /keep */}
+
+<Beat title="One NULL, no label: CONCAT_WS" />
+
+**joined with ||**
+
+```sql ansi="||"
+SELECT COUNT("Address" || ', ' || "City"
+  || ', ' || "Region"
+  || ', ' || "PostalCode") AS "Labels"
+FROM "Customers";
+```
+
+Result: **15**
+
+**joined with CONCAT_WS**
+
+```sql
+SELECT COUNT(CONCAT_WS(', ',
+  "Address", "City", "Region", "PostalCode"))
+  AS "Labels"
+FROM "Customers";
+```
+
+Result: **120**
+
+<Say who="leo" pose="proud">
+
+**Now a mailing label for every customer, from the address to the postcode.** Fifteen labels, for 120 customers.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Where did the other 105 go?**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Mnemosyne, it's the NULL lesson of the beginner series again: one NULL piece empties the whole line, and most customers have no region.** COALESCE around the region and its comma fixes it.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Or CONCAT_WS: it puts the separator between the pieces, and skips the NULLs by itself.**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+With `CONCAT_WS`: **120 labels.**
+
+</Say>
+
+{/* keep:label:end */}
+<Point title="Leo's way: COALESCE around the piece that can be missing">
+
+The region piece carries its own comma, so when the region is missing, COALESCE turns the whole piece into an empty text and the label has no empty slot. All 120 customers get a label:
+
+</Point>
+
+```sql ansi="|| · COALESCE"
+SELECT COUNT("Address" || ', ' || "City"
+  || COALESCE(', ' || "Region", '')
+  || ', ' || "PostalCode") AS "Labels"
+FROM "Customers";
+```
+
+<ResultCard spec={{"columns":["Labels"],"rows":[[120]]}} />
+
+CONCAT_WS does the same for every piece at once, and puts the separator only between the pieces that are there:
+
+```sql
+SELECT "CompanyName",
+       CONCAT_WS(', ', "Address", "City", "Region", "PostalCode") AS "Label"
+FROM "Customers"
+ORDER BY "CustomerID"
+LIMIT 3;
+```
+
+<ResultCard spec={{"columns":["CompanyName","Label"],"rows":[["Alpine Stores","181 Garden Walk, Cork, W73 E2T4"],["Alpine Provisions","205 Mill Lane, Guadalajara, 27594"],["Alpine Kitchen","51 Mill Lane, Madrid, 21808"]]}} />
+{/* /keep */}
+
+<Beat title="Numbers in text: split_part, CAST" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**The products' quantity per unit is free text too: "10 boxes x 20 bags", "24 - 12 oz bottles".**
+
+</Say>
+
+```sql {1}
+SELECT split_part("QuantityPerUnit", ' ', 1) AS "Pack size", COUNT(*) AS "Products"
+FROM "Products"
+GROUP BY 1
+ORDER BY 1;
+```
+
+<ResultCard spec={{"columns":["Pack size","Products"],"rows":[["10",14],["12",16],["20",12],["24",14],["36",9],["48",8],["5",7]],"highlight":{"row":6,"tone":"neutral"}}} />
+
+<Say who="leo" pose="thinking">
+
+**Then the pack size is the first word:** `split_part`, at the first space. **Seven sizes, from 10 to 48, and then 5.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Is 5 bigger than 48?**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**As text it is.** Text is compared character by character, and 5 comes after 4.
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="proud">
+
+**CAST it to a whole number, and 5 comes first.**
+
+</Say>
+
+```sql {1} ansi="CAST"
+SELECT CAST(split_part("QuantityPerUnit", ' ', 1) AS INTEGER) AS "Pack size", COUNT(*) AS "Products"
+FROM "Products"
+GROUP BY 1
+ORDER BY 1;
+```
+
+<ResultCard spec={{"columns":["Pack size","Products"],"rows":[[5,7],[10,14],[12,16],[20,12],[24,14],[36,9],[48,8]],"highlight":{"row":0,"tone":"neutral"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Numbers stored as text sort as text.** CAST them before you sort, compare or add them up.
+
+</Say>
+
+{/* keep:pack-cast:end */}
+<Point title="SQL point" side="right">
+
+Text is compared one character at a time, so '9' is greater than '10' as text: 9 comes after 1. As numbers it is not. Cast numbers kept as text before you sort them, compare them or take their MAX.
+
+</Point>
+{/* /keep */}
+
+<Beat title="STRING_AGG: many rows, one cell" />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Leo, one more tool: STRING_AGG joins the text of many rows into one, the way the SUM function adds up their numbers.**
+
+</Say>
+
+```sql {2-3}
+SELECT "Country",
+       STRING_AGG(DISTINCT lower(trim("City")), ', '
+                  ORDER BY lower(trim("City"))) AS "Cities"
+FROM "Customers"
+WHERE "Country" IN ('Finland', 'Germany', 'Sweden')
+GROUP BY "Country"
+ORDER BY "Country";
+```
+
+<ResultCard spec={{"columns":["Country","Cities"],"rows":[["Finland","helsinki, tampere"],["Germany","berlin, cologne, hamburg, munich"],["Sweden","gothenburg, stockholm"]],"highlight":{"row":1,"tone":"neutral"}}} />
+
+<Say who="leo" pose="excited">
+
+**Then I'll put each country's cities in one cell, cleaned inside it so each city comes once.** Germany has four.
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**And the ORDER BY goes inside it too.** Without it, nothing promises the order, and it can change from one run to the next.
+
+</Say>
+
+{/* keep:string-agg:end */}
+<Point title="SQL habit" side="left">
+
+Write the ORDER BY inside STRING_AGG whenever the list will be read or compared. Without it, the names come in whatever order the database read the rows, and two databases, or two runs, can give the same list in a different order.
+
+</Point>
+{/* /keep */}
+
+<Beat title="What to take away, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Four rules.** A text match is exact, so compare lower-case, trimmed text on both sides. In a LIKE pattern, an underscore is one character and a percent sign any number of them. To find the signs themselves, escape them. **Clean the text before you compare, count or sort it.** And STRING_AGG needs its ORDER BY written inside.
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**The capital L is the one I'd have missed: zero rows, and no warning.**
+
+</Say>
+
+{/* keep:the-rule:end */}
+<Point title="A cheat sheet">
+
+The functions of this lesson, each on a value you can type into CloudBeaver as it is. Every one runs on PostgreSQL and DuckDB, except where the last column says otherwise.
+
+</Point>
+
+| To | Write | You get |
+| --- | --- | --- |
+| match any run of characters | `"Phone" LIKE '+31%'` | starts with +31 |
+| match exactly one character | `"Phone" LIKE '(__) %'` | a two-digit code in brackets |
+| match a real `_` or `%` | `LIKE '%!_%' ESCAPE '!'` | write the ESCAPE every time |
+| search ignoring capitals | `lower("DeliveryNotes") LIKE '%leave%'` | ILIKE does the same, in PostgreSQL and DuckDB only |
+| make small letters or capitals | `lower('TAMPERE')`, `upper('tampere')` | tampere, TAMPERE |
+| cut spaces at the ends | `trim(' Tampere ')` | 'Tampere' (ltrim and rtrim cut one end) |
+| swap a piece of text | `replace('+31-7317358', '-', ' ')` | +31 7317358 |
+| count characters | `length('Paula Rossi')` | 11 |
+| take characters by position | `substring('+31-7317358', 2, 2)` | 31 |
+| take the first or last characters | `left('+31-7317358', 3)`, `right('+31-7317358', 7)` | +31, 7317358 |
+| find where a character is | `strpos('+31-7317358', '-')` | 4 |
+| take the nth piece | `split_part('24 - 12 oz bottles', ' ', 1)` | 24 |
+| keep only the digits | `regexp_replace('(31) 397-7415', '[^0-9]', '', 'g')` | 313977415 |
+| join, skipping NULLs | `CONCAT_WS(', ', 'Cork', NULL, 'W73 E2T4')` | Cork, W73 E2T4 |
+| turn text into a number | `CAST('48' AS INTEGER)` | 48 |
+| write a quote inside text | `'O''Brien'` | O'Brien |
+| round a number | `ROUND(12.345, 2)` | 12.35 |
+| many rows into one cell | `STRING_AGG("City", ', ' ORDER BY "City")` | one list per group |
+| give each word a capital | `initcap('maya rossi')` | Maya Rossi, PostgreSQL only |
+
+Joining with two bars, `'Cork' || ', ' || NULL`, gives NULL: one missing piece empties the whole result.
+{/* /keep */}
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series2 _40
+```
+
+- [x] LIKE: the sales staff
+- [x] predict: one character with _
+- [ ] ESCAPE: an underscore that means an underscore
+- [ ] …and more, ending with one you write yourself
+
+`…/learnsql/series2/_40/StringFunctionsAndRegexKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was string functions.** The LIKE patterns and their wildcards, keeping only the digits, TRIM and lower case, and STRING_AGG. **Next lesson: window functions, the second part.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Good: a running total of the orders, month by month.**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. [CTEs (WITH) — a long query, in named steps](/academy/learn-sql/ctes)
+6. [VIEWs, CREATE TABLE AS & Temp Tables — query or answer](/academy/learn-sql/views)
+7. [EXISTS & Correlated Subqueries — and the NOT IN trap](/academy/learn-sql/exists-and-correlated-subqueries)
+8. [Self-JOINs & Hierarchies — rows in the same table](/academy/learn-sql/self-joins-and-hierarchies)
+9. [Window Functions I: OVER, PARTITION BY & ROW_NUMBER](/academy/learn-sql/window-functions-i)
+10. <span className="text-brand"><strong>String Functions, LIKE & Regex — clean up messy data</strong> (this lesson)</span>
+11. Window Functions II: LAG/LEAD, Running Totals & Frames
+12. UNION, INTERSECT, EXCEPT — stack and reconcile lists
+13. GROUPING SETS, ROLLUP & CUBE — subtotals in one pass
+14. INSERT, UPDATE, DELETE & Transactions — safely
+15. UPSERT & MERGE — insert or update, safely re-run
+16. Median and Percentiles — WITHIN GROUP, not AVG
+17. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}

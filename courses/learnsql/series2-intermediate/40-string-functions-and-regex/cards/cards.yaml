@@ -1,0 +1,144 @@
+# Flashcards for Learn SQL · Series 2 · 40 — String Functions, LIKE & Regex
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
+# a card needs a number (1 customer against 3, 3 of 5 Dutch numbers, 19 of 23 bracket numbers and
+# 22 with OR, 120 names against 0, 526 notes, 5 numbers starting 31, 0 orders against 65, 58 cities
+# against 45, 15 labels of 120 and 105 regions missing, the pack sizes 10 … 48 then 5) the FRONT
+# states it, and the card tests the REASONING. No card names a Northwind table as something to
+# remember. Those numbers are the lesson's, asserted by
+# StringFunctionsAndRegexSpec.
+#
+# ── SPACES ON A CARD ────────────────────────────────────────────────────────────────────────
+# Anki shows a card as HTML, and HTML shows two spaces as one. Where a card needs a double space it is
+# written &nbsp;&nbsp;, so the learner sees two.
+#
+# FILE ORDER IS THE CURRICULUM, in the lesson's order: which everyday functions are ANSI SQL, a text
+# match is exact, LIKE's % and _, ESCAPE, the digits only, case-insensitive search, counting cleaned
+# text, TRIM and REPLACE, || and NULL against CONCAT_WS, split_part and CAST, STRING_AGG, and last the
+# production card. Every card is a point the video makes (owner 2026-11-25): article-only extras
+# (the digit-shapes trick, NOT LIKE on a NULL, a quote inside a string) were cut 2026-12-10.
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - Series 1 · 10 owns LIKE with % and Series 1 · 20 owns ||: the cards here use them, and teach only
+#     what this lesson adds (_, ESCAPE, case, the NULL that || meets).
+#   - Window functions are Series 2 · 35's and 2 · 45's: no card numbers rows or adds up "so far".
+
+deck: "DataZeus::Learn SQL::Series 2::40 String Functions, LIKE & Regex"
+guid: "datazeus-learn-sql-series2-40-string-functions-and-regex"
+tags: ["datazeus", "learn-sql", "series-2", "sql"]
+
+cards:
+  # ── 1. EVERYDAY FUNCTIONS: ANSI SQL OR NOT ──
+  - basic:
+      front: "LIKE, lower, trim, ||, replace, regexp_replace: which of them are ANSI SQL, the standard?"
+      back: "LIKE, lower, trim and || are ANSI SQL, though MySQL joins text with CONCAT instead of ||. replace isn't, but every major database has it. regexp_replace differs the most: the 'g' makes PostgreSQL and DuckDB replace every match, MySQL replaces them all without it, and SQLite doesn't have it at all."
+
+  # ── 2. A TEXT MATCH IS EXACT ──
+  - basic:
+      front: "<code>WHERE city = 'Tampere'</code> returns 1 customer; <code>WHERE lower(trim(city)) = 'tampere'</code> returns 3. Where do the other two come from, and what did the first query say about them?"
+      back: "The same town typed differently: 'TAMPERE', and 'Tampere ' with a space at the end. = compares text character by character, capitals and spaces included. The first query said nothing: it returned its 1 row and no warning."
+
+  - cloze: "Before you compare, count or group text that was typed in by hand, {{c1::trim}} the spaces at the ends and make it {{c2::lower case}}, on both sides of the comparison."
+
+  # ── 3. LIKE: % AND _ ──
+  - cloze: "In LIKE, {{c1::%}} stands for any run of characters, none at all included; {{c2::_}} stands for exactly one character."
+
+  - basic:
+      front: "There are 5 Dutch customers, and <code>phone LIKE '+31%'</code> finds 3 of them. Why not all 5?"
+      back: "LIKE matches the characters as written, not what they mean. The other two Dutch numbers are written another way: one with the code in brackets, (31) …, one with no country code at all."
+
+  - basic:
+      front: "23 phones start with a bracket. <code>phone LIKE '(__) %'</code> fits 19 of them. What does the pattern say, and why not the other 4?"
+      back: "A bracket, exactly two characters, a closing bracket and a space, then anything. The other four have a code of one digit or three. One LIKE per shape, joined with OR: <code>phone LIKE '(__) %' OR phone LIKE '(___) %'</code> finds 22; the 23rd has a code of one digit."
+
+  # ── 4. ESCAPE: A REAL _ OR % ──
+  - basic:
+      front: "No company name holds an underscore, yet <code>company_name LIKE '%_%'</code> matches all 120. Why, and how do you look for a real underscore?"
+      back: "_ is a wildcard for one character, so '%_%' matches every name at least one character long. Escape it: <code>company_name LIKE '%\\_%' ESCAPE '\\'</code> finds 0. ESCAPE names the character that turns the next one back into itself; it can be any character, <code>'!'</code> too."
+
+  - basic:
+      front: "526 orders have a delivery note. How many does <code>notes LIKE '%%%'</code> match, and how do you look for a real percent sign?"
+      back: "All 526: each % stands for any run of characters, none included. A real one is escaped like the underscore: <code>notes LIKE '%!%%' ESCAPE '!'</code>."
+
+  - basic:
+      front: "Why write the ESCAPE clause every time, even when the escape character is a backslash?"
+      back: "Without it the databases disagree: PostgreSQL takes a backslash as the escape character, DuckDB takes it as an ordinary one. <code>'a_b' LIKE 'a\\_b'</code> is true on PostgreSQL and false on DuckDB. With <code>ESCAPE '\\'</code> written, both say true."
+
+  # ── 5. THE DIGITS ONLY ──
+  - basic:
+      front: "Keep only the digits of the phone number '(31) 397-7415'."
+      back: "<code>regexp_replace('(31) 397-7415', '[^0-9]', '', 'g')</code> gives 313977415.<br>[^0-9] is any character that is not a digit; 'g' replaces every one of them, not just the first."
+
+  - basic:
+      front: "On the phones' digits only, <code>LIKE '31%'</code> finds 5 numbers: 4 Dutch ones and one in the USA. Why the USA one?"
+      back: "Its local number starts with 31: '312 1994'. The digits drop the +, the brackets and the 00 that said where a country code was. Use the digits to compare numbers; use the country column to say the country."
+
+  # ── 6. SEARCH WITHOUT CARING ABOUT CAPITALS ──
+  - basic:
+      front: "<code>notes LIKE '%leave%'</code> returns 0 orders; <code>lower(notes) LIKE '%leave%'</code> returns 65. What happened?"
+      back: "Every note that asks for it starts 'Leave', with a capital L, and LIKE tells capitals from small letters. The first query found nothing and gave no warning. Lower the column, and write the pattern in small letters."
+
+  - basic:
+      front: "ILIKE or <code>lower(column) LIKE …</code>: what is the difference?"
+      back: "ILIKE is a LIKE that ignores capitals, in one word, on PostgreSQL and DuckDB, but it is not standard SQL. <code>lower(column) LIKE 'pattern in small letters'</code> runs on every database."
+
+  # ── 7. COUNT THE CLEANED TEXT ──
+  - basic:
+      front: "<code>COUNT(DISTINCT city)</code> gives 58; <code>COUNT(DISTINCT lower(trim(city)))</code> gives 45. What does a report grouped by the raw city do with the difference?"
+      back: "It prints each spelling as a city of its own: 'Munich' and 'munich' are two rows, and the orders are split between them. Group by the cleaned text: <code>GROUP BY lower(trim(city))</code>."
+
+  # ── 8. TRIM AND REPLACE ──
+  - basic:
+      front: "What does <code>trim('Maya&nbsp;&nbsp;Rossi')</code> return, with its two spaces in the middle?"
+      back: "'Maya&nbsp;&nbsp;Rossi', unchanged: TRIM cuts the spaces at the ends only. The double space inside stays until <code>replace(name, '&nbsp;&nbsp;', ' ')</code>, two spaces into one, takes it out."
+
+  - cloze: "{{c1::TRIM}} cuts the spaces at the ends of a text; {{c2::REPLACE}} swaps every copy of one piece of text for another, in the middle too."
+
+  - basic:
+      front: "You want 'maya rossi' written 'Maya Rossi'. Which function does it, and where does it run?"
+      back: "initcap, which gives each word a capital, on PostgreSQL. DuckDB has no initcap, so a query that must run on both does not use it."
+
+  # ── 9. || AND NULL, CONCAT_WS ──
+  - basic:
+      front: "<code>address || ', ' || city || ', ' || region || ', ' || postal_code</code> for 120 customers, counted with COUNT: 15 labels. 105 customers have no region. Where did their labels go?"
+      back: "One NULL piece makes the whole || result NULL, so their labels are NULL, and COUNT skips NULLs. Missing text is not an empty text."
+
+  - basic:
+      front: "Two ways to give all 120 customers a label when <code>region</code> can be NULL."
+      back: "Wrap the piece that can be missing, with its own comma: <code>… || city || COALESCE(', ' || region, '') || ', ' || postal_code</code>.<br>Or <code>CONCAT_WS(', ', address, city, region, postal_code)</code>: it skips the NULLs and puts the separator only between the pieces that are there."
+
+  - cloze: "<code>CONCAT_WS(', ', 'Cork', NULL, 'W73 E2T4')</code> returns {{c1::Cork, W73 E2T4}}; <code>'Cork' || ', ' || NULL</code> returns {{c2::NULL}}."
+
+  # ── 10. SPLIT_PART AND CAST ──
+  - basic:
+      front: "<code>quantity_per_unit</code> is free text: '10 boxes x 20 bags', '24 - 12 oz bottles', '5 kg pkg.'. Get the pack size as a number."
+      back: "<code>CAST(split_part(quantity_per_unit, ' ', 1) AS INTEGER)</code><br>split_part cuts the text at each space and takes the first piece; CAST turns '24' into 24."
+
+  - basic:
+      front: "The pack sizes, kept as text and sorted, come out 10, 12, 20, 24, 36, 48, 5. Why is 5 last, and what fixes it?"
+      back: "Text is compared one character at a time, and '5' comes after the '4' of 48. CAST it to a whole number before you sort, compare or take the MAX: then 5 comes first."
+
+  - cloze: "As text, '9' is {{c1::greater}} than '10'; as numbers it is {{c2::smaller}}."
+
+  # ── 11. STRING_AGG ──
+  - basic:
+      front: "What does STRING_AGG do, and how do you list a city once when one row says 'Munich' and another 'munich'?"
+      back: "It joins the text of many rows into one, the way SUM adds up their numbers. Clean the text inside it, with DISTINCT: <code>STRING_AGG(DISTINCT lower(trim(city)), ', ' ORDER BY lower(trim(city)))</code> lists 'munich' once."
+
+  - basic:
+      front: "Why write the ORDER BY inside STRING_AGG?"
+      back: "Without it, nothing promises the order: the names come in whatever order the rows were read, and two databases, or two runs, can give the same list in a different order. Write it whenever the list will be read or compared."
+
+  # ── 12. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+  - basic:
+      front: "Write the query. <code>orders</code> has <code>order_id</code>, <code>ship_country</code> and <code>ship_city</code>, typed in by hand (capitals and stray spaces vary). For Denmark, Finland, Norway and Sweden: one row per country, with the cities it ships to in one cell, each once, in small letters, in alphabetical order."
+      back: "<code>SELECT ship_country,<br>&nbsp;&nbsp;STRING_AGG(DISTINCT lower(trim(ship_city)), ', '<br>&nbsp;&nbsp;&nbsp;&nbsp;ORDER BY lower(trim(ship_city))) AS cities<br>FROM orders<br>WHERE ship_country IN ('Denmark', 'Finland', 'Norway', 'Sweden')<br>GROUP BY ship_country<br>ORDER BY ship_country;</code><br>Clean before you count, group or join the text, and write the ORDER BY inside the aggregate."
