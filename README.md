@@ -8,13 +8,13 @@ green when you get it right.
 
 ## The best hands on way to learn SQL and many other data topics
 
-<a href="https://datapallas.com/docs/learn-data#learn-with-mnemosyne-ai-tutor" target="_blank">
+<a href="https://datapallas.com/learn-data#learn-with-mnemosyne-ai-tutor" target="_blank">
   <img src=".github/learn-mnemosyne-sql-tutor.gif" alt="Finding Mnemo in action: Leo asks Mnemosyne which lesson his query comes from. He runs it (53 weekly rows), she asks for the same numbers per month, his first try fails because line 9 still groups by week, she explains why, he fixes it (12 monthly rows) and she congratulates him">
 </a>
 
 ## Getting Started
 
-**[5 Minutes Setup Instructions →](https://datapallas.com/docs/learn-data)**
+**[5 Minutes Setup Instructions →](https://datapallas.com/learn-data)**
 
 ## News (Just Shipped)
 
@@ -127,7 +127,7 @@ tells you what it returned versus what it should have — so you debug SQL, not 
 ## Links
 
 - **The courses, written out** — https://datapallas.com/academy
-- **Setup guide** — https://datapallas.com/docs/learn-data
+- **Setup guide** — https://datapallas.com/learn-data
 - **DataPallas** — everything you need to run the lessons, in one download:
   https://github.com/flowkraft/datapallas
 
