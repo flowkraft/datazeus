@@ -21,7 +21,9 @@ import spock.lang.Unroll
  * (intro.tsx) and the Short (learnsql-series2-46-short-window-frames).
  *
  * The KOANS were split on 2026-12-14 (owner: "yes split them and run both checklists"): WindowFunctionsIiiKoans (_46) is walked
- * here as written, on both engines, with the facts its comments lean on.
+ * here as written, on both engines, with the facts its comments lean on. The same day (owner: "yes, make the koan and card
+ * fixes and run the spec") koan 4 moved to another day, so its rows no longer show koan 3's answers, and koans 10 and 11,
+ * the last practice's two questions, were added.
  *
  * ── THE LESSON'S SCRIPTS, AND THE SECTIONS THAT RUN THEM ─────────────────────────────────────────────────────
  *    orders-running-total-2024                                                             §1 our running total (II's hand-over)
@@ -132,10 +134,7 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
     def "[#engine] once-or-every-row: the subquery adds up 78 months for a table of twelve, the window twelve; for 10,000 orders about fifty million against 10,000"() {
         given:
         def db = sqlFor(engine)
-        def subquery = table(db, '''WITH monthly AS (''' + MONTHLY_2024 + ''')
-            SELECT m."Month", m."Orders",
-                   (SELECT SUM(e."Orders") FROM monthly e WHERE e."Month" <= m."Month") AS "Running total"
-            FROM monthly m ORDER BY m."Month"''', ["Month", "Orders", "Running total"])
+        def subquery = table(db, script("orders-running-total-2024-subquery"), ["Month", "Orders", "Running total"])
         def reads = db.firstRow('''WITH monthly AS (''' + MONTHLY_2024 + ''')
             SELECT SUM(n) AS reads, COUNT(*) AS months
             FROM (SELECT (SELECT COUNT(*) FROM monthly e WHERE e."Month" <= m."Month") AS n FROM monthly m) x''')
@@ -641,6 +640,34 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
         engine << ENGINES
     }
 
+    @Unroll
+    def "[#engine] the Short's running total: the 1st's five orders all say 123.25 with the default frame and climb 28.68, 58.50, 72.72, 117.62, 123.25 with ROWS; the 2nd's first says 764.93 and 193.78; 223 of 254 totals change, 31 agree"() {
+        // shorts/learnsql-series2-46-short-window-frames (a running TOTAL since 2026-12-14, owner: "change the content to be
+        // about totals") draws FREIGHT_CENTS and DAY2_RANGE_CENTS; its DATA_OK checks these totals.
+        given:
+        def db = sqlFor(engine)
+        def december = '''FROM "Orders" WHERE "OrderDate" >= DATE '2024-12-01' AND "OrderDate" < DATE '2025-01-01' '''
+        def slips = table(db, '''SELECT "OrderID", "Freight",
+                                         SUM("Freight") OVER (ORDER BY "OrderDate") AS "Default frame",
+                                         SUM("Freight") OVER (ORDER BY "OrderDate", "OrderID"
+                                                              ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS "ROWS frame"
+                                  ''' + december + '''ORDER BY "OrderDate", "OrderID"''', ["OrderID", "Freight", "Default frame", "ROWS frame"]).take(6)
+        def both = db.firstRow('''WITH d AS (
+                                   SELECT SUM("Freight") OVER (ORDER BY "OrderDate") AS a,
+                                          SUM("Freight") OVER (ORDER BY "OrderDate", "OrderID" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS b
+                                   ''' + december + ''')
+                                 SELECT SUM(CASE WHEN a = b THEN 1 ELSE 0 END) AS agree,
+                                        SUM(CASE WHEN a <> b THEN 1 ELSE 0 END) AS differ FROM d''')
+
+        expect:
+        slips == [[9747, 28.68, 123.25, 28.68], [9748, 29.82, 123.25, 58.50], [9749, 14.22, 123.25, 72.72],
+                  [9750, 44.90, 123.25, 117.62], [9751, 5.63, 123.25, 123.25], [9752, 70.53, 764.93, 193.78]]
+        [both.agree as int, both.differ as int] == [31, 223]
+
+        where:
+        engine << ENGINES
+    }
+
     // --- 8. THE DATA ----------------------------------------------------------------------------------------------
 
     @Unroll
@@ -675,6 +702,12 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
                    WHERE "ProductID" = 1 AND "MovementDate" = DATE '2022-06-08' ORDER BY 1''').collect { [it.id as int, it.t, it.q as int] } ==
                 [[12925, "Sale", -79], [12926, "Receipt", 6]]
 
+        and: "koan 4: 167 in stock after 2022-11-03; on 2022-12-03 a sale of 143 (15614), then a receipt of 6 (15615)"
+        (one('''SELECT SUM("Quantity") FROM "StockMovements" WHERE "ProductID" = 1 AND "MovementDate" <= DATE '2022-12-02' ''') as int) == 167
+        db.rows('''SELECT "MovementID" AS id, "MovementType" AS t, "Quantity" AS q FROM "StockMovements"
+                   WHERE "ProductID" = 1 AND "MovementDate" = DATE '2022-12-03' ORDER BY 1''').collect { [it.id as int, it.t, it.q as int] } ==
+                [[15614, "Sale", -143], [15615, "Receipt", 6]]
+
         and: "koans 5 and 9: 2023's invoices, January 195, February 187, March 186, May 171, June 153, July 176"
         db.rows('''SELECT EXTRACT(MONTH FROM "InvoiceDate") AS m, count(*) AS n FROM "Invoices"
                    WHERE "InvoiceDate" >= DATE '2023-01-01' AND "InvoiceDate" < DATE '2024-01-01' GROUP BY 1 ORDER BY 1''')
@@ -692,7 +725,15 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
                 .collect { dec(it.p) } == [31G, 32.53G, 35.09G, 36.76G, 39.1G]
         dec(one('SELECT "UnitPrice" FROM "Products" WHERE "ProductID" = 17')) == 39.1G
 
-        and: "koan 10: November 2022's freight 12,639.87 and December's 16,463.12"
+        and: "koan 10: the invoices run from January 2020 to December 2024"
+        db.firstRow('''SELECT MIN("InvoiceDate") AS a, MAX("InvoiceDate") AS b FROM "Invoices"''')
+                .values().collect { cell(it).toString().take(7) } == ["2020-01", "2024-12"]
+
+        and: "koan 11: the 80 products sold 928,726 units between them"
+        db.firstRow('''SELECT -SUM("Quantity") AS s, COUNT(DISTINCT "ProductID") AS n FROM "StockMovements" WHERE "MovementType" = 'Sale' ''')
+                .with { [it.s as long, it.n as int] } == [928726L, 80]
+
+        and: "koan 12: November 2022's freight 12,639.87 and December's 16,463.12"
         db.rows('''SELECT ROUND(SUM("Freight"), 2) AS f FROM "Invoices" WHERE "InvoiceDate" >= DATE '2022-11-01' AND "InvoiceDate" < DATE '2023-01-01'
                    GROUP BY date_trunc('month', "InvoiceDate") ORDER BY date_trunc('month', "InvoiceDate")''').collect { dec(it.f) } == [12639.87G, 16463.12G]
 
@@ -701,7 +742,7 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
     }
 
     @Unroll
-    def "[#engine] koan file, as written: all ten koans, in order, return exactly what they claim"() {
+    def "[#engine] koan file, as written: all twelve koans, in order, return exactly what they claim"() {
         expect:
         walkKoans(engine, sqlFor(engine)) == []
 
@@ -737,13 +778,13 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
 
         expect:
         titles == (ANSWERS.keySet() as List)
-        titles.size() == 10
+        titles.size() == 12
         titles[0] == "running total: 2023's freight, month by month"
         titles[1] == "PARTITION BY: each drink's stock, movement by movement"
         titles[2] == "predict: the default frame on a day with two movements"
         titles.findAll { it.startsWith("predict:") } == [titles[2], titles[6], titles[8]]
-        titles[9].startsWith("write the whole thing:")
-        checkSql(titles[9]).trim() == "___"
+        titles[11].startsWith("write the whole thing:")
+        checkSql(titles[11]).trim() == "___"
         koansSource().contains("extends NorthwindCoKoanBase")
     }
 
@@ -845,6 +886,8 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
             "predict: FIRST_VALUE and LAST_VALUE with no frame"                                : ["1", "5"],
             "LAST_VALUE: Alpine Ale's latest price beside every change"                        : ["UNBOUNDED FOLLOWING"],
             "predict: a 3-month average in January"                                            : ["195", "191"],
+            "a frame that stops early: the months that broke the freight record"               : ["ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING"],
+            "not a date: the products that sell half of all the units"                         : ['ORDER BY "Sold" DESC, "ProductID" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW'],
             "write the whole thing: 2023's first quarter of freight, so far this year and on average" : ['''WITH monthly AS (
               SELECT date_trunc('month', "InvoiceDate") AS "Month", SUM("Freight") AS "Freight"
               FROM "Invoices"

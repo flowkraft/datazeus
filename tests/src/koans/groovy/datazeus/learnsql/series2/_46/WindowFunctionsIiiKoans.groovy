@@ -36,15 +36,18 @@ import spock.lang.Stepwise
  *      for the real last value, the frame must reach the end. FIRST_VALUE has no such trap.
  *   5. A WHERE BEFORE THE WINDOW TAKES ROWS AWAY FROM IT, frames too (Window Functions II): when
  *      a frame must reach back past the filter, run the window in a WITH step and filter outside.
+ *   6. THE LINE NEED NOT BE A DATE: order the rows by any value, the biggest first if you like,
+ *      and "so far" means from the top of that line down. A frame can also stop before this row.
  *
  * ── THESE ARE NOT THE LESSON'S QUERIES ──────────────────────────────────────
  *
  * The same ideas, in the same order, on DIFFERENT QUESTIONS. The lesson looks at the orders
  * per month and their running total, December's orders day by day, one customer's orders and
- * freight, and the weeks of 2024. Here you read 2023's invoices and freight, the stock
- * movements of the drinks, and one drink's sales and prices.
+ * freight, the weeks of 2024, the record month, and the customers who bring in half of the
+ * orders. Here you read 2023's invoices and freight, the stock movements of the drinks, one
+ * drink's sales and prices, five years of freight records, and every product's units sold.
  *
- * TEN KOANS, EASIEST FIRST:
+ * TWELVE KOANS, EASIEST FIRST:
  *   1    running total: 2023's freight, month by month
  *   2    PARTITION BY: each drink's stock, movement by movement
  *   3    predict: the default frame on a day with two movements
@@ -54,7 +57,9 @@ import spock.lang.Stepwise
  *   7    predict: FIRST_VALUE and LAST_VALUE with no frame
  *   8    LAST_VALUE: Alpine Ale's latest price beside every change
  *   9    predict: a 3-month average in January
- *  10    write the whole thing: 2023's first quarter of freight, so far this year and on average
+ *  10    a frame that stops early: the months that broke the freight record
+ *  11    not a date: the products that sell half of all the units
+ *  12    write the whole thing: 2023's first quarter of freight, so far this year and on average
  *
  * (LAG, LEAD and month over month are Window Functions II's koans: WindowFunctionsIiKoans, _45.)
  *
@@ -163,20 +168,20 @@ class WindowFunctionsIiiKoans extends NorthwindCoKoanBase {
         day[2] == ___
     }
 
-    // 4) ROWS: ONE MOVEMENT AT A TIME. Highland Cider's running stock, row by row, up to that
-    //    day: the last three movements, newest first. Fill in the frame, from the first row to
-    //    this one, counted in ROWS.
-    //    (On 2022-06-08 the stock went 114, then 35 after the sale, then 41 after the receipt.
-    //    With the movement ID in the ORDER BY nothing ties, so RANGE would give the same rows
-    //    here: say ROWS anyway, it is what you mean.)
+    // 4) ROWS: ONE MOVEMENT AT A TIME. Highland Cider's running stock, row by row, up to
+    //    2022-12-03, another day with two movements: the last three movements, newest first. Fill
+    //    in the frame, from the first row to this one, counted in ROWS.
+    //    (A receipt of 150 on 2022-11-03 took the stock to 167. On 2022-12-03 a sale of 143 took
+    //    it to 24, then a receipt of 6 to 30. With the movement ID in the ORDER BY nothing ties,
+    //    so RANGE would give the same rows here: say ROWS anyway, it is what you mean.)
     def "ROWS: Highland Cider's stock, one movement at a time"() {
         expect:
-        shouldReturn([[12926, 6, 41], [12925, -79, 35], [12763, -104, 114]], '''
+        shouldReturn([[15615, 6, 30], [15614, -143, 24], [15023, 150, 167]], '''
             SELECT "MovementID", "Quantity",
                    SUM("Quantity") OVER (ORDER BY "MovementDate", "MovementID"
                                          ___) AS "Stock"
             FROM "StockMovements"
-            WHERE "ProductID" = 1 AND "MovementDate" <= DATE '2022-06-08'
+            WHERE "ProductID" = 1 AND "MovementDate" <= DATE '2022-12-03'
             ORDER BY "MovementDate" DESC, "MovementID" DESC
             LIMIT 3
         ''')
@@ -305,7 +310,68 @@ class WindowFunctionsIiiKoans extends NorthwindCoKoanBase {
         averages[1] == ___
     }
 
-    // 10) The whole thing — no scaffolding.
+    // 10) A FRAME THAT STOPS EARLY. Every month's freight, January 2020 to December 2024, beside
+    //     the best month BEFORE it: a month whose freight is higher broke the record, and the
+    //     outer query keeps those months. Fill in the frame of the MAX, so that it holds every
+    //     month before this one, and not this one.
+    //     (January 2020 has no month before it, so it has nothing to beat. Seven months broke the
+    //     record; the last, November 2024, beat December 2022's 16463.12.)
+    def "a frame that stops early: the months that broke the freight record"() {
+        expect:
+        shouldReturn([[2020, 3, 10012.69, 8505.19], [2020, 5, 11282.91, 10012.69], [2020, 11, 12031.62, 11282.91],
+                      [2020, 12, 12837.48, 12031.62], [2021, 11, 15015.93, 12837.48], [2022, 12, 16463.12, 15015.93],
+                      [2024, 11, 20241.68, 16463.12]], '''
+            WITH monthly AS (
+              SELECT date_trunc('month', "InvoiceDate") AS "Month", SUM("Freight") AS "Freight"
+              FROM "Invoices"
+              GROUP BY 1
+            ), records AS (
+              SELECT "Month", "Freight",
+                     MAX("Freight") OVER (ORDER BY "Month" ___) AS "Best before"
+              FROM monthly
+            )
+            SELECT EXTRACT(YEAR FROM "Month") AS "Year", EXTRACT(MONTH FROM "Month") AS "Month number",
+                   ROUND("Freight", 2) AS "Freight", ROUND("Best before", 2) AS "Best before"
+            FROM records
+            WHERE "Freight" > "Best before"
+            ORDER BY "Month"
+        ''')
+    }
+
+    // 11) THE LINE NEED NOT BE A DATE. Which products sell half of all the units? Put the
+    //     products in a line, the best seller first, and add up their units as you go down. The
+    //     outer query keeps the line until its total passes half. The 'Sale' movements have a
+    //     negative "Quantity", so -"Quantity" is the number sold. Two products can sell the same
+    //     number of units, and each must still get a total of its own. Fill in the running
+    //     total's OVER (…).
+    //     (All 80 products sold 928,726 units between them, so half is 464,363: the first eleven
+    //     in the line pass it.)
+    def "not a date: the products that sell half of all the units"() {
+        expect:
+        shouldReturn([["Rustic Granola", 79537, 79537], ["Orchard Nougat", 63799, 143336], ["Meadow Cider", 58533, 201869],
+                      ["Island Shrimp", 47977, 249846], ["Heritage Butter", 46011, 295857], ["Orchard Salami", 34519, 330376],
+                      ["Nordic Tomatoes", 29485, 359861], ["Island Olives", 28282, 388143], ["Meadow Tofu", 27922, 416065],
+                      ["Rustic Butter", 25912, 441977], ["Rustic Toffee", 25112, 467089]], '''
+            WITH sold AS (
+              SELECT p."ProductID", p."ProductName", -SUM(m."Quantity") AS "Sold"
+              FROM "StockMovements" m
+              JOIN "Products" p ON p."ProductID" = m."ProductID"
+              WHERE m."MovementType" = 'Sale'
+              GROUP BY p."ProductID", p."ProductName"
+            ), line AS (
+              SELECT "ProductName", "Sold",
+                     SUM("Sold") OVER (___) AS "Sold so far",
+                     SUM("Sold") OVER () AS "All sold"
+              FROM sold
+            )
+            SELECT "ProductName", "Sold", "Sold so far"
+            FROM line
+            WHERE "Sold so far" - "Sold" < "All sold" / 2
+            ORDER BY "Sold so far"
+        ''')
+    }
+
+    // 12) The whole thing — no scaffolding.
     //     THE QUESTION: for the first quarter of 2023, each month's freight, the freight so far that
     //     year, and a 3-month moving average.
     //       · one row per month, January to March 2023: the month's number ("Month", 1 to 3), its

@@ -13,14 +13,17 @@
 # a card needs a number (2024's months, 189, 182, 204 … 205, 277, 78 months added up for twelve,
 # December 2023 ending on 2,180 and January 2024 starting on 189, five orders on one day counted 5,
 # 223 of 254 orders, one order in 30 days against 4 in 30 rows, a 3-month average of 189 then 214.7,
-# 277 beside the old record 240) the FRONT states it, and the card tests the REASONING. No card names
-# a Northwind table as something to remember. Those numbers are the lesson's, asserted by
+# 736 orders from October to the end of the year, 277 beside the old record 240, the twelfth of 119
+# customers passing 5,000 of 10,000 orders) the FRONT states it, and the card tests the REASONING. No
+# card names a Northwind table as something to remember. Those numbers are the lesson's, asserted by
 # WindowFunctionsIIISpec.
 #
 # FILE ORDER IS THE CURRICULUM, in the lesson's order: why an ORDER BY makes a running total, every
-# aggregate runs, once against every row, starting again each year, the default frame and its ties,
-# the frame words, ROWS, ROWS or RANGE, the one-ended frame, which functions use a frame, LAST_VALUE,
-# the moving average and the WHERE before it, the record month, and last the production card.
+# aggregate runs, once against every row, starting again each year, the same day counted together,
+# the frame words, ROWS, ROWS with no tie-break, the default frame is RANGE, ROWS or RANGE, the
+# one-ended frame, which functions use a frame, LAST_VALUE, the moving average and the WHERE before
+# it, the frame to the end of the year, the last four weeks, the record month, the customers who
+# bring in half of the orders, and last the production card.
 # Only the video's points (owner, S2·05: cards = the video's points).
 #
 # WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
@@ -56,9 +59,7 @@ cards:
 
   - basic:
       front: "<code>COUNT(*) OVER (ORDER BY order_date)</code> over December's orders, order by order. Five orders on the 1st all say 5, the ten of the 2nd all say 15. Why?"
-      back: "With an ORDER BY and no frame, the frame is RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW. RANGE takes every row with the same date at once, so the orders of one day share one figure."
-
-  - cloze: "With an ORDER BY in the OVER and no frame written, the default frame is {{c1::RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW}}: rows that {{c2::tie on the ORDER BY}} get one figure between them."
+      back: "With an ORDER BY and no frame, the default frame goes up to this row's date, not only up to this row: every order of the same day comes in together, so they share one figure. The months were fine, because each month is there only once."
 
   # ── 3. THE FRAME, WORD BY WORD ──
 
@@ -71,8 +72,10 @@ cards:
       back: "Say the frame, and give the order a tie-break:<br><code>COUNT(*) OVER (ORDER BY order_date, order_id<br>&nbsp;&nbsp;ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)</code><br>ROWS counts the rows one by one; the order ID says which of one day's orders comes first."
 
   - basic:
-      front: "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW with <code>ORDER BY order_date</code> alone, no tie-break. Do PostgreSQL and DuckDB number one day's orders the same?"
-      back: "Not necessarily: tied rows have no order of their own, so each database picks one. On the lesson's data they number the 1st of December's five differently. Add a key that cannot tie."
+      front: "<code>COUNT(*) OVER (ORDER BY order_date ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)</code>, with no tie-break. Five orders share the 1st of December: which of them gets number 1?"
+      back: "Nothing says. The five tie on the date, so the query puts no order among them, and the database picks one of its own. Put a key that cannot tie after the date, like the order ID: then each order's number is fixed."
+
+  - cloze: "With an ORDER BY in the OVER and no frame written, the default frame is {{c1::RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW}}: rows that {{c2::tie on the ORDER BY}} get one figure between them."
 
   - basic:
       front: "254 orders in December, on all 31 days. The default frame and ROWS give different running counts to 223 of them. Which orders agree, and why 223?"
@@ -107,10 +110,26 @@ cards:
       back: "214.7: it averages November, December and January. With 2024 filtered in the same query, the WHERE left no rows before January, so its frame held one month and February's two. The same cure as LAG: the window over all the rows, the filter outside."
 
   - basic:
+      front: "2024's monthly orders. Beside each month, the orders from that month to the end of the year: from October on, 736. Where does the frame start, and where does it end?"
+      back: "It starts at this row and ends at the last one:<br><code>SUM(orders) OVER (ORDER BY month<br>&nbsp;&nbsp;ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)</code><br>October adds up October, November and December: almost a third of the year."
+
+  # ── 6. PRACTICE ──
+
+  - basic:
+      front: "Weekly orders, one row per week, no week missing. On every week, the sales team wants the orders of the last four weeks, this week included. Why is <code>ROWS BETWEEN 4 PRECEDING AND CURRENT ROW</code> wrong?"
+      back: "Four rows above and this one make five weeks. This week is one of the four, so the frame starts three rows up:<br><code>SUM(orders) OVER (ORDER BY week<br>&nbsp;&nbsp;ROWS BETWEEN 3 PRECEDING AND CURRENT ROW)</code><br>And only while no week is missing: ROWS counts rows, not weeks."
+
+  # ── 7. LAST PRACTICE: TWO QUESTIONS ──
+
+  - basic:
       front: "To see if a month broke the record, put each month beside the best month BEFORE it: November 2024's 277 beside the old record, 240. What frame does the MAX need?"
       back: "<code>MAX(orders) OVER (ORDER BY month<br>&nbsp;&nbsp;ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)</code><br>The frame stops one row early: if it went on to this row, a record month would be compared with itself."
 
-  # ── 6. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+  - basic:
+      front: "10,000 orders from 119 customers. Which customers bring in half of them? Put the customers in a line, the one with the most orders first, and add up their orders as you go down. Write the running total's OVER."
+      back: "<code>SUM(orders) OVER (ORDER BY orders DESC, customer_id<br>&nbsp;&nbsp;ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)</code><br>The ORDER BY isn't a date: 'so far' means from the biggest customer down. Two customers can have the same number of orders, so ROWS and the customer ID give each a total of its own. The twelfth customer passes 5,000: twelve of the 119 bring in half."
+
+  # ── 8. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
 
   - basic:
       front: "Write the query. <code>orders</code> has <code>order_id</code> and <code>order_date</code>, for several years. For each month of 2024: its orders, the orders so far that year, and a 3-month moving average to one decimal. January's average must take in November and December 2023."
