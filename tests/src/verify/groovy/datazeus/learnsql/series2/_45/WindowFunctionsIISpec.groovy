@@ -21,8 +21,8 @@ import spock.lang.Unroll
  * (learnsql-series2-45-short-month-over-month).
  *
  * The KOANS were split on 2026-12-14 (owner: "yes split them and run both checklists"): WindowFunctionsIiKoans (_45) is walked
- * here as written, on both engines, with the facts its comments lean on. The ARTICLE's scripts/ are not split yet: until
- * they are, the slides' SQL is held here.
+ * here as written, on both engines, with the facts its comments lean on. The ARTICLE's scripts/ were split the same day
+ * (each lesson's own folder); this spec does not read them: the slides' SQL is held here.
  *
  * ── THE PROMISES THIS LESSON KEEPS, ASSERTED AGAINST THE LESSONS THAT MADE THEM ────────────────────────────────────
  * Series 2 · 25 put each of Quayside Wholefoods' 2024 orders beside the one before with a correlated subquery and

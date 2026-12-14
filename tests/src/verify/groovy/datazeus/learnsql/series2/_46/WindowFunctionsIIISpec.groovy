@@ -21,8 +21,8 @@ import spock.lang.Unroll
  * (intro.tsx) and the Short (learnsql-series2-46-short-window-frames).
  *
  * The KOANS were split on 2026-12-14 (owner: "yes split them and run both checklists"): WindowFunctionsIiiKoans (_46) is walked
- * here as written, on both engines, with the facts its comments lean on. The ARTICLE's scripts/ are not split yet: until
- * they are, the slides' SQL is held here.
+ * here as written, on both engines, with the facts its comments lean on. The ARTICLE's scripts/ were split the same day
+ * (each lesson's own folder); this spec does not read them: the slides' SQL is held here.
  *
  * ── THE PROMISES THIS LESSON KEEPS ───────────────────────────────────────────────────────────────────────────────
  * II closed on Leo's question, why a simple ORDER BY makes a running total: last-total and why-order open on it, on
