@@ -10,7 +10,7 @@ understand. Not slides you watch.
 
 ## What's covered
 
-Four series, 43 episodes, a natural progression. This is early — lessons are still being built
+Four series, 44 episodes, a natural progression. This is early — lessons are still being built
 out, so the outline below is the direction, not a fixed contract. The ordered, authoritative list
 is [curriculum.yaml](curriculum.yaml), which the course page, the roadmap card in every video and
 the lesson folder names all read; this file is prose about it, and TocSpec keeps the two in step.
@@ -19,9 +19,9 @@ the lesson folder names all read; this file is prose about it, and TocSpec keeps
 types, WHERE, ORDER BY and FETCH FIRST, aliases, expressions and DISTINCT, the aggregates, GROUP
 BY, HAVING, JOINs, and NULL's three-valued logic — ending in your first real report.
 
-**Series 2 — Intermediate SQL** (17 episodes). The intermediate SQL people actually use at work:
+**Series 2 — Intermediate SQL** (18 episodes). The intermediate SQL people actually use at work:
 subqueries and correlated subqueries, CASE, dates and times, multi-table JOINs and **grain**, CTEs,
-views and temp tables, self-joins, **window functions** (two episodes), strings and regex, set
+views and temp tables, self-joins, **window functions** (three episodes), strings and regex, set
 operations, GROUPING SETS / ROLLUP / CUBE, INSERT, UPDATE, DELETE and transactions, UPSERT and
 MERGE, median and percentiles — ending in a project that answers one real business question end to
 end. A case runs through it from time to time: a shipping-record outage that the ordered-sales

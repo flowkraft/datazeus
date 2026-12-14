@@ -1,0 +1,1564 @@
+---
+title: "Window Functions III: Running Totals & Frames — Which Rows Does Each Row Add Up?"
+description: "See why an ORDER BY inside OVER turns a total into a running total, add up counts, averages, the lowest and the highest so far, start again every January with PARTITION BY, write a frame word by word with ROWS BETWEEN, PRECEDING, FOLLOWING and UNBOUNDED, choose ROWS or RANGE when rows share a date, give LAST_VALUE the frame it needs, and pick the frame a real question asks for: a moving average, the rest of the year, the last four weeks, the best month before this one."
+topic: "learn-sql"
+tags: ["sql", "intermediate", "window-functions", "running-total", "window-frame", "rows-between", "last-value"]
+level: "intermediate"
+module: "series2-intermediate"
+order: 46
+date: "2026-12-14"
+published: false
+videoId: "learnsql-series2-46-window-functions-iii"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:predict, koan:complete — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series2/_46/WindowFunctionsIiiKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+One table carries this lesson. **Orders** has one row per order, with the customer, the date and the freight, what the order cost to send. The orders are added up by month, by week and by customer, and many orders share one date: that is where ROWS and RANGE part ways.
+
+<DataModel tables={[{"name":"Orders","x":10,"y":20,"cols":["OrderID","CustomerID","OrderDate","Freight"],"keys":["OrderID"]}]} links={[]} notes={[{"x":10,"y":196,"text":"OrderDate: a day, so many orders share one."}]} label="Table used in this lesson: Orders, one row per order, with its customer, date and freight; many orders share a date" />
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- Why does an ORDER BY inside OVER turn a total into a running total?
+- What else can you add up so far: a count, an average, the lowest, the highest?
+- Is a window function quicker than a subquery that runs again for every row?
+- How do you start the running total again every January?
+- Why do orders of the same day get the same running count, and how do you count one row at a time?
+- How do you write a frame: ROWS BETWEEN, PRECEDING, FOLLOWING, UNBOUNDED, CURRENT ROW?
+- When do you need ROWS, and when RANGE?
+- Why does LAG need no frame, and LAST_VALUE does?
+- Which frame does a question need: a moving average, the rest of the year, the last four weeks?
+
+</Point>
+{/* /keep */}
+
+<Beat title="Our running total" />
+
+<Say who="leo" pose="excited">
+
+**Mnemosyne, at the end of the last lesson I wrote a running total: the orders of each month, then SUM with OVER, and the months in order.** December ends on 2,398, every order of 2024.
+
+</Say>
+
+```sql {8}#good ansi="SUM OVER"
+WITH monthly AS (
+  SELECT date_trunc('month', "OrderDate") AS "Month", COUNT(*) AS "Orders"
+  FROM "Orders"
+  WHERE "OrderDate" >= DATE '2024-01-01' AND "OrderDate" < DATE '2025-01-01'
+  GROUP BY "Month"
+)
+SELECT "Month", "Orders",
+       SUM("Orders") OVER (ORDER BY "Month") AS "Running total"
+FROM monthly
+ORDER BY "Month";
+```
+
+<ResultCard label={"the last 3 of 12 rows"} spec={{"columns":["Month","Orders","Running total"],"rows":[["2024-10-01 00:00:00.000",205,1867],["2024-11-01 00:00:00.000",277,2144],["2024-12-01 00:00:00.000",254,2398]],"highlight":{"row":2,"col":2,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, it all comes from one line, the ORDER BY. Without it, every month said 2,398, because each one looked at the whole year.** With it, each month adds up only the months up to itself.
+
+</Say>
+
+<div className="[&_thead_th:nth-child(4)]:bg-[rgb(var(--hl-pick)/var(--hl-head))] [&_tbody_td:nth-child(4)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_td:nth-child(4)]:font-bold [&_tbody_td:nth-child(4)]:text-[rgb(var(--hl-pick-ink))]">
+
+| Month | Orders | `SUM("Orders") OVER ()` | `SUM("Orders") OVER (ORDER BY "Month")` |
+| --- | --- | --- | --- |
+| 2024-01-01 00:00:00.000 | 189 | 2398 | 189 <span className="ml-2 text-xs font-normal opacity-70">+189</span> |
+| 2024-02-01 00:00:00.000 | 182 | 2398 | 371 <span className="ml-2 text-xs font-normal opacity-70">+182</span> |
+| 2024-03-01 00:00:00.000 | 204 | 2398 | 575 <span className="ml-2 text-xs font-normal opacity-70">+204</span> |
+| 2024-04-01 00:00:00.000 | 195 | 2398 | 770 <span className="ml-2 text-xs font-normal opacity-70">+195</span> |
+| 2024-05-01 00:00:00.000 | 181 | 2398 | 951 <span className="ml-2 text-xs font-normal opacity-70">+181</span> |
+| 2024-06-01 00:00:00.000 | 177 | 2398 | 1128 <span className="ml-2 text-xs font-normal opacity-70">+177</span> |
+| 2024-07-01 00:00:00.000 | 195 | 2398 | 1323 <span className="ml-2 text-xs font-normal opacity-70">+195</span> |
+| 2024-08-01 00:00:00.000 | 171 | 2398 | 1494 <span className="ml-2 text-xs font-normal opacity-70">+171</span> |
+| 2024-09-01 00:00:00.000 | 168 | 2398 | 1662 <span className="ml-2 text-xs font-normal opacity-70">+168</span> |
+| 2024-10-01 00:00:00.000 | 205 | 2398 | 1867 <span className="ml-2 text-xs font-normal opacity-70">+205</span> |
+| 2024-11-01 00:00:00.000 | 277 | 2398 | 2144 <span className="ml-2 text-xs font-normal opacity-70">+277</span> |
+| 2024-12-01 00:00:00.000 | 254 | 2398 | 2398 <span className="ml-2 text-xs font-normal opacity-70">+254</span> |
+
+</div>
+
+> **The whole window:** each month looks at the whole year
+>
+> **Up to each month:** each month looks at the months up to it
+
+<Beat title="Why the ORDER BY makes it run" />
+
+```sql fragment
+SUM("Orders") OVER (ORDER BY "Month")
+```
+
+<Say who="leo" pose="questioning">
+
+**But I only put the months in order. At the end of a query, ORDER BY only sorts the result, so why does it change what SUM adds up here?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Because inside OVER, the rows are put in order before SUM adds them up.** Without an order, the months are like cards in a pile: none of them comes before another, so SUM can only add up all twelve.
+
+</Say>
+
+```sql fragment
+SUM("Orders") OVER ()
+```
+
+> No order: a pile, and no month comes before another
+
+> **SUM: 2398, on every month**
+
+<Say who="leo" pose="questioning">
+
+**And with the ORDER BY, they stand in a line. Now June has five months before it, and six after it.**
+
+</Say>
+
+```sql fragment
+SUM("Orders") OVER (ORDER BY "Month")
+```
+
+> ORDER BY: the months stand in a line
+
+> **Jun:** 5 months before it, 6 months after it
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**That's what a running total needs, because the words 'so far' only make sense in a line.** The database goes down it once, with one number in its hand: on each month, it adds that month's orders and writes the total down.
+
+</Say>
+
+> The database goes down the line once, with the total in its hand
+
+|  | Jan | Feb | Mar | Apr | May | Jun | Jul | Aug | Sep | Oct | Nov | Dec |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Orders | 189 | 182 | 204 | 195 | 181 | 177 | 195 | 171 | 168 | 205 | 277 | 254 |
+| Running total | 189 | 371 | 575 | 770 | 951 | 1128 | 1323 | 1494 | 1662 | 1867 | 2144 | 2398 |
+
+<Say who="leo" pose="questioning">
+
+**Now I see why it needs the order. But once the months are in a line, I could also want the last three months, or still the whole year. Why do I get this one?**
+
+</Say>
+
+> What could June add up?
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Because you didn't say which one, and for that ANSI SQL has a default: from the first row to this one.** With SUM, that gives a running total. The ORDER BY itself only says 'in this order'.
+
+</Say>
+
+> You didn't say, so June gets the default
+
+| What it adds up | Months |
+| --- | --- |
+| **from the first month, to this one** (ANSI: the default) | Jan to Jun |
+| the last three months | Apr to Jun |
+| the whole year | Jan to Dec |
+
+<Say who="leo" pose="questioning">
+
+**Can I choose another part of the line?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**You can, Leo. The part of the window that a row looks at is called its frame. June's frame goes from January to June, and soon you'll write a frame of your own.**
+
+</Say>
+
+> The frame: the part of the window that a row looks at
+
+<Beat title="Not only for SUM" />
+
+**The orders so far**
+
+```sql fragment ansi="SUM OVER"
+SUM("Orders") OVER (
+    ORDER BY "Month"
+)
+```
+
+|  | Month | Orders | Total | Average | Best: UNBOUNDED PRECEDING to CURRENT ROW | Best: UNBOUNDED PRECEDING to UNBOUNDED FOLLOWING |
+| --- | --- | --- | --- | --- | --- | --- |
+|  | 2024-01-01 00:00:00.000 | 189 | 189 | 189 | 189 | 277 |
+|  | 2024-02-01 00:00:00.000 | 182 | 371 | 185.5 | 189 | 277 |
+|  | 2024-03-01 00:00:00.000 | 204 | 575 | 191.7 | 204 | 277 |
+|  | 2024-04-01 00:00:00.000 | 195 | 770 | 192.5 | 204 | 277 |
+|  | 2024-05-01 00:00:00.000 | 181 | 951 | 190.2 | 204 | 277 |
+|  | 2024-06-01 00:00:00.000 | 177 | 1128 | 188 | 204 | 277 |
+|  | 2024-07-01 00:00:00.000 | 195 | 1323 | 189 | 204 | 277 |
+|  | 2024-08-01 00:00:00.000 | 171 | 1494 | 186.8 | 204 | 277 |
+|  | 2024-09-01 00:00:00.000 | 168 | 1662 | 184.7 | 204 | 277 |
+|  | 2024-10-01 00:00:00.000 | 205 | 1867 | 186.7 | 205 | 277 |
+|  | 2024-11-01 00:00:00.000 | 277 | 2144 | 194.9 | 277 | 277 |
+|  | 2024-12-01 00:00:00.000 | 254 | 2398 | 199.8 | 277 | 277 |
+
+<Say who="leo" pose="thinking">
+
+**Is this only for SUM, or can other functions look at the months so far too?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Many of them can: the frame only says which rows, and the function says what to do with them.** Take AVG: June gets 188, the average of January to June.
+
+</Say>
+
+**The average so far**
+
+```sql fragment ansi="AVG OVER"
+AVG("Orders") OVER (
+    ORDER BY "Month"
+)
+```
+
+> The same rows, another function
+
+<Say who="leo" pose="thinking">
+
+**Then MAX gives the best month so far: 204 from March on, then 205 in October and 277 in November.** Without the ORDER BY, every month would say 277.
+
+</Say>
+
+> It only changes when a month has more orders
+
+**The best month of the year**
+
+```sql fragment ansi="MAX OVER"
+MAX("Orders") OVER ()
+```
+
+> No ORDER BY: the whole year, on every row
+
+<Say who="mnemosyne" pose="talking">
+
+**'Running total' is only its name with SUM.** With COUNT you get a running count, with AVG a running average, and with MIN and MAX the lowest and the highest so far.
+
+</Say>
+
+> Each one with OVER (ORDER BY "Month")
+
+**June, beside the months before it**
+
+```sql fragment
+SUM(…)    -- running total
+COUNT(*)  -- running count
+AVG(…)    -- running average
+MIN(…)    -- the lowest so far
+MAX(…)    -- the highest so far
+```
+
+<div className="[&_tbody_tr:nth-child(6)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(6)_td]:font-bold [&_tbody_tr:nth-child(6)_td]:text-[rgb(var(--hl-pick-ink))] [&_tbody_tr:nth-child(1)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(2)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(3)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(4)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(5)]:bg-[rgb(var(--hl-grey)/var(--hl-row))]">
+
+|  | Month | Orders | Total | Count | Average | Lowest | Highest |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| in the frame | 2024-01-01 00:00:00.000 | 189 | 189 | 1 | 189 | 189 | 189 |
+| in the frame | 2024-02-01 00:00:00.000 | 182 | 371 | 2 | 185.5 | 182 | 189 |
+| in the frame | 2024-03-01 00:00:00.000 | 204 | 575 | 3 | 191.7 | 182 | 204 |
+| in the frame | 2024-04-01 00:00:00.000 | 195 | 770 | 4 | 192.5 | 182 | 204 |
+| in the frame | 2024-05-01 00:00:00.000 | 181 | 951 | 5 | 190.2 | 181 | 204 |
+| **this row** | 2024-06-01 00:00:00.000 | 177 | 1128 | 6 | 188 | 177 | 204 |
+|  | 2024-07-01 00:00:00.000 | 195 | 1323 | 7 | 189 | 177 | 204 |
+|  | 2024-08-01 00:00:00.000 | 171 | 1494 | 8 | 186.8 | 171 | 204 |
+|  | 2024-09-01 00:00:00.000 | 168 | 1662 | 9 | 184.7 | 168 | 204 |
+|  | 2024-10-01 00:00:00.000 | 205 | 1867 | 10 | 186.7 | 168 | 205 |
+|  | 2024-11-01 00:00:00.000 | 277 | 2144 | 11 | 194.9 | 168 | 277 |
+|  | 2024-12-01 00:00:00.000 | 254 | 2398 | 12 | 199.8 | 168 | 277 |
+
+</div>
+
+<Beat title="A subquery for every row, or a window" />
+
+<Say who="leo" pose="surprised">
+
+**In the last lesson, I could also write the average freight without a window function: the averages in brackets, joined back to the orders. Could I write this running total without one too?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**You could, with a subquery that adds up the months again for every row.** For January it adds one month, for February two, and for December all twelve.
+
+</Say>
+
+**A subquery for every row:** `(SELECT SUM(e."Orders") … WHERE e."Month" <= m."Month")`
+
+**A window function:** `SUM("Orders") OVER (ORDER BY "Month")`
+
+*Months added up for each row*
+
+| Month | Orders | A subquery for every row | A window function |
+| --- | --- | --- | --- |
+| 2024-01-01 00:00:00.000 | 189 | 1 | 1 |
+| 2024-02-01 00:00:00.000 | 182 | 2 | 1 |
+| 2024-03-01 00:00:00.000 | 204 | 3 | 1 |
+| 2024-04-01 00:00:00.000 | 195 | 4 | 1 |
+| 2024-05-01 00:00:00.000 | 181 | 5 | 1 |
+| 2024-06-01 00:00:00.000 | 177 | 6 | 1 |
+| 2024-07-01 00:00:00.000 | 195 | 7 | 1 |
+| 2024-08-01 00:00:00.000 | 171 | 8 | 1 |
+| 2024-09-01 00:00:00.000 | 168 | 9 | 1 |
+| 2024-10-01 00:00:00.000 | 205 | 10 | 1 |
+| 2024-11-01 00:00:00.000 | 277 | 11 | 1 |
+| 2024-12-01 00:00:00.000 | 254 | 12 | 1 |
+| **Months added up, in all** |  | **78** | **12** |
+
+<Say who="leo" pose="surprised">
+
+**It starts again at January for every row: 78 months added up, for a table of twelve.**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**The window function adds up only twelve, because it keeps its total and goes on from there.**
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**And if I do it for every order, all ten thousand?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Then the subquery adds up about fifty million rows, and the window function ten thousand.** That difference you do feel.
+
+</Say>
+
+> **A subquery for every row:** for 10,000 orders: about 50 million
+>
+> **A window function:** for 10,000 orders: 10,000
+
+<Say who="leo" pose="surprised">
+
+**Then joining the averages back was fine, because it calculated them only once. When a subquery has to run again for every row, I'll write a window function.**
+
+</Say>
+
+<Beat title="Starting again every January" />
+
+**The orders so far, starting again every year**
+
+```sql fragment ansi="SUM OVER"
+SUM("Orders") OVER (
+    PARTITION BY …
+    ORDER BY "Month"
+)
+```
+
+<div className="[&_tbody_tr:nth-child(6)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(6)_td]:font-bold [&_tbody_tr:nth-child(6)_td]:text-[rgb(var(--hl-pick-ink))] [&_tbody_tr:nth-child(4)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(5)]:bg-[rgb(var(--hl-grey)/var(--hl-row))]">
+
+|  | Month | Orders | So far |
+| --- | --- | --- | --- |
+| *2023: one window, from January* | 2023-10-01 00:00:00.000 | 175 | 1725 |
+|  | 2023-11-01 00:00:00.000 | 221 | 1946 |
+|  | 2023-12-01 00:00:00.000 | 234 | 2180 |
+| in the frame · *2024: the next window* | 2024-01-01 00:00:00.000 | 189 | 189 |
+| in the frame | 2024-02-01 00:00:00.000 | 182 | 371 |
+| **this row** | 2024-03-01 00:00:00.000 | 204 | 575 |
+
+</div>
+
+<Say who="leo" pose="excited">
+
+**My running total is only for 2024. If I take every month we have, I'd like it to start again each January.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, which word in the brackets says where one window ends and the next one begins?**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**PARTITION BY, so I partition by the year.** December 2023 ends its window on 2,180 orders, and January 2024 starts again with its own 189.
+
+</Say>
+
+```sql fragment ansi="SUM OVER"
+SUM("Orders") OVER (
+    PARTITION BY date_trunc('year', "Month")
+    ORDER BY "Month"
+)
+```
+
+> One window for each year
+
+> From the first row of its window, to this one
+
+<Say who="mnemosyne" pose="questioning">
+
+**Many reports call that 'year to date'.** Write the customer there instead of the year, and every customer gets a running total of their own.
+
+</Say>
+
+<Beat title="The same day counts together" />
+
+<Say who="leo" pose="surprised">
+
+**Mnemosyne, now let me count single orders instead of months: December's orders, counted as they come.**
+
+</Say>
+
+```sql {2}#warn ansi="COUNT OVER"
+SELECT "OrderID", "OrderDate",
+       COUNT(*) OVER (ORDER BY "OrderDate") AS "Running count"
+FROM "Orders"
+WHERE "OrderDate" >= DATE '2024-12-01' AND "OrderDate" < DATE '2025-01-01'
+ORDER BY "OrderDate", "OrderID";
+```
+
+<ResultCard label={"the first 6 of 254 rows"} spec={{"columns":["OrderID","OrderDate","Running count"],"rows":[[9747,"2024-12-01 00:00:00.000",5],[9748,"2024-12-01 00:00:00.000",5],[9749,"2024-12-01 00:00:00.000",5],[9750,"2024-12-01 00:00:00.000",5],[9751,"2024-12-01 00:00:00.000",5],[9752,"2024-12-02 00:00:00.000",15]],"highlight":{"row":0,"col":2,"tone":"fault","rows":[0,1,2,3,4]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Are you sure that's a running count?** The first five rows all say five.
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**No, it isn't: five orders on the 1st of December, and every one of them gets five.** Then all ten of the 2nd get fifteen.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**The default frame goes up to this row's date, not only up to this row, so every order of the same day comes in together.** Your months were fine, because each month is there only once.
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**But I want to count one order at a time: 1, 2, 3. How do I say that?**
+
+</Say>
+
+<Beat title="The frame, word by word" />
+
+**Which rows does each row look at?**
+
+```sql fragment ansi="ROWS BETWEEN"
+SUM("Orders") OVER (
+    ORDER BY "Month"
+    ROWS BETWEEN <it starts here>
+             AND <it ends here>
+)
+```
+
+<div className="[&_tbody_tr:nth-child(6)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(6)_td]:font-bold [&_tbody_tr:nth-child(6)_td]:text-[rgb(var(--hl-pick-ink))] [&_tbody_tr:nth-child(1)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(4)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(5)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(7)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(8)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(12)]:bg-[rgb(var(--hl-grey)/var(--hl-row))]">
+
+|  | Month | Orders |
+| --- | --- | --- |
+| UNBOUNDED PRECEDING | 2024-01-01 00:00:00.000 | 189 |
+|  | 2024-02-01 00:00:00.000 | 182 |
+|  | 2024-03-01 00:00:00.000 | 204 |
+| 2 PRECEDING | 2024-04-01 00:00:00.000 | 195 |
+| 1 PRECEDING | 2024-05-01 00:00:00.000 | 181 |
+| **CURRENT ROW** | 2024-06-01 00:00:00.000 | 177 |
+| 1 FOLLOWING | 2024-07-01 00:00:00.000 | 195 |
+| 2 FOLLOWING | 2024-08-01 00:00:00.000 | 171 |
+|  | 2024-09-01 00:00:00.000 | 168 |
+|  | 2024-10-01 00:00:00.000 | 205 |
+|  | 2024-11-01 00:00:00.000 | 277 |
+| UNBOUNDED FOLLOWING | 2024-12-01 00:00:00.000 | 254 |
+
+</div>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Leo, you write a frame of your own. It goes after the ORDER BY, and it says two things: at which row to start, and at which row to stop.**
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**BETWEEN one row AND another: that much I can read. But why does it start with the word ROWS?**
+
+</Say>
+
+> BETWEEN … AND …: from … to …
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**ROWS says how we count: one row at a time, even when two have the same date. And we always count from the row we're standing on, which SQL calls the CURRENT ROW.** Here that's June.
+
+</Say>
+
+> ROWS: one row at a time
+
+```sql fragment ansi="ROWS BETWEEN"
+SUM("Orders") OVER (
+    ORDER BY "Month"
+    ROWS BETWEEN <it starts here>
+             AND CURRENT ROW
+)
+```
+
+> CURRENT ROW: the row we're on
+
+<Say who="leo" pose="questioning">
+
+**And if I want to start two rows above June, how do I write that?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**You write 2 PRECEDING. PRECEDING means 'before', so that's two rows up: April, and June adds up April, May and June.** FOLLOWING means 'after': 2 FOLLOWING is two rows down, August.
+
+</Say>
+
+```sql fragment ansi="ROWS BETWEEN"
+SUM("Orders") OVER (
+    ORDER BY "Month"
+    ROWS BETWEEN 2 PRECEDING
+             AND CURRENT ROW
+)
+```
+
+> PRECEDING: before. 2 rows up: April
+
+> April + May + June = 553
+
+> FOLLOWING: after. 2 rows down: August
+
+<Say who="leo" pose="questioning">
+
+**But in a running total, February has one row above it, and December has eleven. Which number do I write?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**None. You write UNBOUNDED instead, which means 'no limit': UNBOUNDED PRECEDING is the first row, however far up it is.** And UNBOUNDED FOLLOWING is the last row.
+
+</Say>
+
+```sql fragment ansi="ROWS BETWEEN"
+SUM("Orders") OVER (
+    ORDER BY "Month"
+    ROWS BETWEEN UNBOUNDED PRECEDING
+             AND CURRENT ROW
+)
+```
+
+> UNBOUNDED: no limit, from the first row
+
+> UNBOUNDED FOLLOWING: the last row
+
+<Say who="leo" pose="questioning">
+
+**Then from June to the end of the year is CURRENT ROW to UNBOUNDED FOLLOWING?**
+
+</Say>
+
+```sql fragment ansi="ROWS BETWEEN"
+SUM("Orders") OVER (
+    ORDER BY "Month"
+    ROWS BETWEEN CURRENT ROW
+             AND UNBOUNDED FOLLOWING
+)
+```
+
+> June to December: 1447
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Yes, and June adds up June to December. So a frame can start or end at only five places, from the first row to the last.** You choose one for the start, and one further down for the end.
+
+</Say>
+
+**Where can a frame start or end?**
+
+```sql fragment ansi="ROWS BETWEEN"
+SUM("Orders") OVER (
+    ORDER BY "Month"
+    ROWS BETWEEN <one of the five>
+             AND <one further down>
+)
+```
+
+> Five places, from the first row to the last
+
+<Beat title="Row by row, not date by date" />
+
+<Say who="leo" pose="excited">
+
+**Then my count starts at the first order, UNBOUNDED PRECEDING, and ends at this one, CURRENT ROW.** And I put the order ID after the date, so the orders of one day have an order too.
+
+</Say>
+
+```sql {4}#good ansi="ROWS BETWEEN"
+SELECT "OrderID", "OrderDate",
+       COUNT(*) OVER (ORDER BY "OrderDate") AS "Default frame",
+       COUNT(*) OVER (ORDER BY "OrderDate", "OrderID"
+                      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS "ROWS frame"
+FROM "Orders"
+WHERE "OrderDate" >= DATE '2024-12-01' AND "OrderDate" < DATE '2025-01-01'
+ORDER BY "OrderDate", "OrderID";
+```
+
+<ResultCard label={"the first 6 of 254 rows"} spec={{"columns":["OrderID","OrderDate","Default frame","ROWS frame"],"rows":[[9747,"2024-12-01 00:00:00.000",5,1],[9748,"2024-12-01 00:00:00.000",5,2],[9749,"2024-12-01 00:00:00.000",5,3],[9750,"2024-12-01 00:00:00.000",5,4],[9751,"2024-12-01 00:00:00.000",5,5],[9752,"2024-12-02 00:00:00.000",15,6]],"highlight":{"row":0,"col":3,"tone":"good","column":true}}} />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Now it counts 1 to 5, and then 6, where the default said 5 and then 15.** Without the order ID, nothing says which of the five orders of the 1st of December gets number 1.
+
+</Say>
+
+{/* keep:rows-frame:end */}
+<Point title="SQL point" side="left">
+
+RANGE takes in every row whose ORDER BY value equals the current row's, so rows that tie get one figure between them. ROWS counts the rows one by one, so it needs an order that cannot tie: with `"OrderDate"` alone, the five orders of 1 December are counted in an order each database picks for itself, and PostgreSQL and DuckDB number them differently. With `"OrderDate", "OrderID"` nothing ties, and RANGE gives the same counts as ROWS.
+
+</Point>
+{/* /keep */}
+
+<Beat title="ROWS or RANGE?" />
+
+**Iberian Pantry's orders of 2022: how many so far?**
+
+```sql fragment ansi="ROWS BETWEEN"
+COUNT(*) OVER (
+    ORDER BY "OrderDate", "OrderID"
+    ROWS BETWEEN UNBOUNDED PRECEDING
+         AND CURRENT ROW
+)
+```
+
+<div className="[&_tbody_tr:nth-child(2)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(2)_td]:font-bold [&_tbody_tr:nth-child(2)_td]:text-[rgb(var(--hl-pick-ink))]">
+
+|  | OrderID | OrderDate | Count: ROWS | Count: RANGE |
+| --- | --- | --- | --- | --- |
+|  | 4383 | 2022-07-05 00:00:00.000 | 1 | 1 |
+| **this row** | 4582 | 2022-08-18 00:00:00.000 | 2 | 3 |
+|  | 4587 | 2022-08-18 00:00:00.000 | 3 | 3 |
+|  | 5072 | 2022-11-16 00:00:00.000 | 4 | 4 |
+|  | 5228 | 2022-12-07 00:00:00.000 | 5 | 5 |
+|  | 5267 | 2022-12-13 00:00:00.000 | 6 | 6 |
+|  | 5416 | 2022-12-31 00:00:00.000 | 7 | 7 |
+
+</div>
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, sometimes I see RANGE where I'd write ROWS. What's the difference?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Leo, both go from the first row to this one, but they stop at a different place. Let's take Iberian Pantry's orders of 2022, and stand on order 4582, from the 18th of August. ROWS counts rows, so it stops right here: 2 orders.**
+
+</Say>
+
+> ROWS: it stops at this row. 2 orders
+
+<Say who="leo" pose="questioning">
+
+**But the next order is from the same day. What if I write RANGE instead?**
+
+</Say>
+
+```sql fragment ansi="RANGE BETWEEN"
+COUNT(*) OVER (
+    ORDER BY "OrderDate"
+    RANGE BETWEEN UNBOUNDED PRECEDING
+          AND CURRENT ROW
+)
+```
+
+> The same frame, with RANGE
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Then it goes by the date, not by the row: every order up to the 18th of August, so 4587 comes in too. 3 orders.** Without the order ID, both orders of that day have the same date, so RANGE takes them together.
+
+</Say>
+
+> RANGE: up to this date, with every order of that day. 3 orders
+
+<Say who="leo" pose="questioning">
+
+**And when I write no frame at all, which one do I get?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**RANGE: that's the ANSI default. That's why all five orders of the 1st of December said 5.** With our months you couldn't see it, because each month is there only once.
+
+</Say>
+
+```sql fragment ansi="the default"
+COUNT(*) OVER (
+    ORDER BY "OrderDate"
+)
+```
+
+> No frame written: RANGE
+
+<Say who="leo" pose="questioning">
+
+**Then which one should I write?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**It depends on the question. Here's one where ROWS can't help: how many orders in the 30 days up to this one?** On the 16th of November, RANGE goes back 30 days and finds only this order: 1.
+
+</Say>
+
+**How many orders in the 30 days up to this one?**
+
+```sql fragment ansi="RANGE BETWEEN"
+COUNT(*) OVER (
+    ORDER BY "OrderDate"
+    RANGE BETWEEN INTERVAL '30 days' PRECEDING
+          AND CURRENT ROW
+)
+```
+
+<div className="[&_tbody_tr:nth-child(4)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(4)_td]:font-bold [&_tbody_tr:nth-child(4)_td]:text-[rgb(var(--hl-pick-ink))]">
+
+|  | OrderID | OrderDate | 30 days | 30 rows |
+| --- | --- | --- | --- | --- |
+|  | 4383 | 2022-07-05 00:00:00.000 | 1 | 1 |
+|  | 4582 | 2022-08-18 00:00:00.000 | 2 | 2 |
+|  | 4587 | 2022-08-18 00:00:00.000 | 2 | 3 |
+| **this row** | 5072 | 2022-11-16 00:00:00.000 | 1 | 4 |
+|  | 5228 | 2022-12-07 00:00:00.000 | 2 | 5 |
+|  | 5267 | 2022-12-13 00:00:00.000 | 3 | 6 |
+|  | 5416 | 2022-12-31 00:00:00.000 | 3 | 7 |
+
+</div>
+
+> RANGE: 30 days back. 1 order
+
+<Say who="leo" pose="questioning">
+
+**And if I write ROWS with 30 PRECEDING?**
+
+</Say>
+
+```sql fragment ansi="ROWS BETWEEN"
+COUNT(*) OVER (
+    ORDER BY "OrderDate", "OrderID"
+    ROWS BETWEEN 30 PRECEDING
+         AND CURRENT ROW
+)
+```
+
+> The same 30, with ROWS
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Then the 30 counts rows: 30 rows back, so every order since July. 4 orders.** That's why RANGE needed its own word: with RANGE, the distance is in days. To count rows, write ROWS; to go by the date, RANGE.
+
+</Say>
+
+> ROWS: 30 rows back, every order since July. 4 orders
+
+**Which one do you need?**
+
+```sql fragment
+ROWS BETWEEN 30 PRECEDING
+     AND CURRENT ROW          -- 30 rows
+RANGE BETWEEN INTERVAL '30 days' PRECEDING
+      AND CURRENT ROW         -- 30 days
+```
+
+> ROWS: the number counts rows. RANGE: a distance in dates.
+
+<Beat title="The short form" />
+
+<Say who="leo" pose="questioning">
+
+**ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW: that's seven words for one frame. Is there a shorter way?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**There is, when the frame ends at this row. You write only where it starts, ROWS UNBOUNDED PRECEDING, and SQL takes the current row as the end.**
+
+</Say>
+
+*From the first row, to this one*
+
+| Word | Means | Needed? |
+| --- | --- | --- |
+| `ROWS` | count rows | yes |
+| ~~`BETWEEN`~~ | from | no |
+| `UNBOUNDED` | no limit | yes |
+| `PRECEDING` | above | yes |
+| ~~`AND`~~ | to | no |
+| ~~`CURRENT ROW`~~ | this row | no |
+
+The short form: `ROWS UNBOUNDED PRECEDING`
+
+<Say who="leo" pose="questioning">
+
+**Can I also shorten the one that goes from this row to the last?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**No, that one needs every word. With only one end, SQL takes it as the start, and a frame can't start at UNBOUNDED FOLLOWING, so you get an error.** In this lesson we write the long form, so you can always read both ends.
+
+</Say>
+
+*From this row, to the last one*
+
+| Word | Means | Needed? |
+| --- | --- | --- |
+| `ROWS` | count rows | yes |
+| `BETWEEN` | from | yes |
+| `CURRENT ROW` | this row | yes |
+| `AND` | to | yes |
+| `UNBOUNDED` | no limit | yes |
+| `FOLLOWING` | below | yes |
+
+```sql fragment
+ROWS UNBOUNDED FOLLOWING
+```
+
+```
+ERROR: frame start cannot be UNBOUNDED FOLLOWING
+```
+
+<Beat title="Why LAG needs no frame" />
+
+**Standing on March**
+
+```sql fragment
+SUM("Orders") OVER (ORDER BY "Month"
+    ROWS BETWEEN … AND …)
+LAG("Orders") OVER (ORDER BY "Month")
+```
+
+<div className="[&_tbody_tr:nth-child(3)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(3)_td]:font-bold [&_tbody_tr:nth-child(3)_td]:text-[rgb(var(--hl-pick-ink))] [&_tbody_tr:nth-child(2)]:bg-[rgb(var(--hl-grey)/var(--hl-row))]">
+
+|  | Month | Orders | SUM: UNBOUNDED PRECEDING to CURRENT ROW | SUM: 1 PRECEDING to CURRENT ROW | SUM: UNBOUNDED PRECEDING to UNBOUNDED FOLLOWING | Place |
+| --- | --- | --- | --- | --- | --- | --- |
+|  | 2024-01-01 00:00:00.000 | 189 |  |  |  | 1 |
+| LAG | 2024-02-01 00:00:00.000 | 182 |  |  |  | 2 |
+| **this row** | 2024-03-01 00:00:00.000 | 204 | 575 | 386 | 770 | 3 |
+|  | 2024-04-01 00:00:00.000 | 195 |  |  |  | 4 |
+
+</div>
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, I'm confused. I wrote a frame for SUM, but I never wrote one for LAG, and LAG worked. Why does one need a frame, and the other one doesn't?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Because SUM works with several rows, and it has to know which ones. Let's stand on March. SUM could add up January to March, only February and March, or all four months, and each choice gives another total.** With the frame, you tell SUM which rows to add up.
+
+</Say>
+
+> January to March: 189 + 182 + 204 = 575
+
+> February and March: 182 + 204 = 386
+
+```sql fragment
+SUM("Orders") OVER (ORDER BY "Month"
+    ROWS BETWEEN UNBOUNDED PRECEDING
+    AND UNBOUNDED FOLLOWING)
+```
+
+> All four months: 770
+
+<Say who="leo" pose="questioning">
+
+**But my first running total had no frame, and SUM still gave me a number.**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Leo, when you don't write a frame, the database uses its default one: from the first row to this one.** So SUM always works with a frame, yours or the default.
+
+</Say>
+
+```sql fragment ansi="the default"
+SUM("Orders") OVER (ORDER BY "Month")
+```
+
+> No frame written: the default, from the first row to this one
+
+<Say who="leo" pose="questioning">
+
+**And how does LAG know which row to take?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**LAG always takes the same one: the row before this one. For March, that's February. There's nothing to choose, so LAG doesn't use a frame.** ROW_NUMBER doesn't use one either: it gives March its place in the line, and March is the third month.
+
+</Say>
+
+> LAG: always the row before. Nothing to choose.
+
+```sql fragment
+LAG("Orders") OVER (ORDER BY "Month")
+ROW_NUMBER() OVER (ORDER BY "Month")
+```
+
+> ROW_NUMBER: its place in the line
+
+<Say who="leo" pose="questioning">
+
+**Then LAST_VALUE shouldn't need a frame either. It always takes the last row.**
+
+</Say>
+
+**LAST_VALUE: always the last row?**
+
+```sql fragment
+LAST_VALUE("Orders") OVER (ORDER BY "Month")
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**Many people think so. Let's try it on a real question, and look at what comes back.**
+
+</Say>
+
+<Beat title="LAST_VALUE: the latest order" />
+
+**Quayside's orders of 2024: each one's freight, beside the latest one's**
+
+<Say who="mnemosyne" pose="questioning">
+
+**Here are Quayside Wholefoods' orders of 2024, from the last lesson. The sales team wants to see what each one cost to send, beside what their latest order cost.** Which function would you take?
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**The latest order is the last row, so I take LAST_VALUE, with no frame.** Hmm, every order only gets its own freight back.
+
+</Say>
+
+```sql fragment ansi="LAST_VALUE"
+LAST_VALUE("Freight") OVER (
+    ORDER BY "OrderDate", "OrderID"
+)
+```
+
+```sql {2-4}#good
+SELECT "OrderID", "OrderDate", "Freight",
+       LAST_VALUE("Freight") OVER (
+         ORDER BY "OrderDate", "OrderID"
+       ) AS "Latest"
+FROM "Orders"
+WHERE "CustomerID" = 'QUAY3'
+  AND "OrderDate" >= DATE '2024-01-01'
+ORDER BY "OrderDate", "OrderID";
+```
+
+<ResultCard label={"all 5 rows"} spec={{"columns":["OrderID","OrderDate","Freight","Latest"],"rows":[[7848,"2024-02-11 00:00:00.000",67.01,67.01],[7887,"2024-02-17 00:00:00.000",25.34,25.34],[8415,"2024-05-08 00:00:00.000",3.86,3.86],[8472,"2024-05-19 00:00:00.000",567.64,567.64],[8742,"2024-07-03 00:00:00.000",35.73,35.73]],"highlight":{"row":-1,"col":3,"tone":"pick","alsoColumns":[{"col":3,"tone":"pick"}]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, you wrote no frame, so LAST_VALUE got the default one: from the first row to this one. In that frame, the last row is always this row.** LAST_VALUE takes the last row of its frame, not of the whole window.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Then it does use a frame, and mine stops too early. How do I make it go on to the last order?**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**End it at UNBOUNDED FOLLOWING. From UNBOUNDED PRECEDING to UNBOUNDED FOLLOWING, the frame is the whole window, so every order sees the same last one.** Now all five have 35.73 beside them.
+
+</Say>
+
+- **Where does the frame start?** At the first row
+- **Where does it end?** At the last row
+
+```sql fragment ansi="LAST_VALUE"
+LAST_VALUE("Freight") OVER (
+    ORDER BY "OrderDate", "OrderID"
+    ROWS BETWEEN UNBOUNDED PRECEDING
+         AND UNBOUNDED FOLLOWING
+)
+```
+
+```sql {2-6}#good
+SELECT "OrderID", "OrderDate", "Freight",
+       LAST_VALUE("Freight") OVER (
+         ORDER BY "OrderDate", "OrderID"
+         ROWS BETWEEN UNBOUNDED PRECEDING
+              AND UNBOUNDED FOLLOWING
+       ) AS "Latest"
+FROM "Orders"
+WHERE "CustomerID" = 'QUAY3'
+  AND "OrderDate" >= DATE '2024-01-01'
+ORDER BY "OrderDate", "OrderID";
+```
+
+<ResultCard label={"all 5 rows"} spec={{"columns":["OrderID","OrderDate","Freight","Latest"],"rows":[[7848,"2024-02-11 00:00:00.000",67.01,35.73],[7887,"2024-02-17 00:00:00.000",25.34,35.73],[8415,"2024-05-08 00:00:00.000",3.86,35.73],[8472,"2024-05-19 00:00:00.000",567.64,35.73],[8742,"2024-07-03 00:00:00.000",35.73,35.73]],"highlight":{"row":4,"col":3,"tone":"pick","alsoColumns":[{"col":3,"tone":"pick"}]}}} />
+
+<Say who="leo" pose="thinking">
+
+**And FIRST_VALUE? In the last lesson it worked without a frame.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**It takes the first row of its frame too. The default frame already starts at the first row, so FIRST_VALUE was right.**
+
+</Say>
+
+<Beat title="Two questions, two frames" />
+
+**An average over three months, so one odd month doesn't show so much**
+
+```sql fragment ansi="ROWS BETWEEN"
+WITH monthly AS (
+  SELECT date_trunc('month', "OrderDate") AS "Month",
+         COUNT(*) AS "Orders"
+  FROM "Orders"
+  WHERE "OrderDate" >= DATE '2024-01-01'
+    AND "OrderDate" < DATE '2025-01-01'
+  GROUP BY "Month"
+)
+SELECT "Month", "Orders",
+       AVG("Orders") OVER (ORDER BY "Month"
+         ROWS BETWEEN …
+              AND …) AS "Average"
+FROM monthly
+ORDER BY "Month";
+```
+
+<div className="[&_tbody_tr:nth-child(2)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(2)_td]:font-bold [&_tbody_tr:nth-child(2)_td]:text-[rgb(var(--hl-pick-ink))] [&_tbody_tr:nth-child(1)]:bg-[rgb(var(--hl-grey)/var(--hl-row))]">
+
+|  | Month | Orders | Average |
+| --- | --- | --- | --- |
+| in the frame | 2024-01-01 00:00:00.000 | 189 | 189 |
+| **this row** | 2024-02-01 00:00:00.000 | 182 | 185.5 |
+|  | 2024-03-01 00:00:00.000 | 204 | 191.7 |
+|  | 2024-04-01 00:00:00.000 | 195 | 193.7 |
+|  | 2024-05-01 00:00:00.000 | 181 | 193.3 |
+|  | 2024-06-01 00:00:00.000 | 177 | 184.3 |
+|  | 2024-07-01 00:00:00.000 | 195 | 184.3 |
+|  | 2024-08-01 00:00:00.000 | 171 | 181 |
+|  | 2024-09-01 00:00:00.000 | 168 | 178 |
+|  | 2024-10-01 00:00:00.000 | 205 | 181.3 |
+|  | 2024-11-01 00:00:00.000 | 277 | 216.7 |
+|  | 2024-12-01 00:00:00.000 | 254 | 245.3 |
+
+</div>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Now you choose the frame. For every month, we want an average over three months, so that one odd month doesn't show so much.** Many reports call it a moving average.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**This month and the two above it: 2 PRECEDING to CURRENT ROW.** The frame moves down with every row.
+
+</Say>
+
+```sql fragment ansi="ROWS BETWEEN"
+WITH monthly AS (
+  SELECT date_trunc('month', "OrderDate") AS "Month",
+         COUNT(*) AS "Orders"
+  FROM "Orders"
+  WHERE "OrderDate" >= DATE '2024-01-01'
+    AND "OrderDate" < DATE '2025-01-01'
+  GROUP BY "Month"
+)
+SELECT "Month", "Orders",
+       AVG("Orders") OVER (ORDER BY "Month"
+         ROWS BETWEEN 2 PRECEDING
+              AND CURRENT ROW) AS "Average"
+FROM monthly
+ORDER BY "Month";
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**Look at the first two rows, though.** January has nothing above it here, so its average is its own 189, and February's is an average of two months.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Mnemo, is that because I only took 2024? November and December 2023 aren't in my table.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Right: the WHERE took them away before AVG could see them. So you calculate the average over every month, in a WITH step, and filter the year outside.** Now January has 214.7, the average of three real months.
+
+</Say>
+
+```sql fragment ansi="ROWS BETWEEN"
+WITH monthly AS (
+  SELECT date_trunc('month', "OrderDate") AS "Month",
+         COUNT(*) AS "Orders"
+  FROM "Orders"
+  GROUP BY "Month"
+), averaged AS (
+  SELECT "Month", "Orders",
+         AVG("Orders") OVER (ORDER BY "Month"
+           ROWS BETWEEN 2 PRECEDING
+                AND CURRENT ROW) AS "Average"
+  FROM monthly
+)
+SELECT * FROM averaged
+WHERE "Month" >= DATE '2024-01-01' AND "Month" < DATE '2025-01-01'
+ORDER BY "Month";
+```
+
+<div className="[&_tbody_tr:nth-child(5)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(5)_td]:font-bold [&_tbody_tr:nth-child(5)_td]:text-[rgb(var(--hl-pick-ink))] [&_tbody_tr:nth-child(3)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(4)]:bg-[rgb(var(--hl-grey)/var(--hl-row))]">
+
+|  | Month | Orders | Average |
+| --- | --- | --- | --- |
+|  | 2023-11-01 00:00:00.000 | 221 |  |
+|  | 2023-12-01 00:00:00.000 | 234 |  |
+| in the frame | 2024-01-01 00:00:00.000 | 189 | 214.7 |
+| in the frame | 2024-02-01 00:00:00.000 | 182 | 201.7 |
+| **this row** | 2024-03-01 00:00:00.000 | 204 | 191.7 |
+|  | 2024-04-01 00:00:00.000 | 195 | 193.7 |
+
+</div>
+
+<Say who="leo" pose="excited">
+
+**The same as with LAG in the last lesson: first the window, then the WHERE.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**The second question: from each month to the end of the year, how many orders did we get?** Where would your frame start, and where would it end?
+
+</Say>
+
+**The orders from each month to the end of the year**
+
+```sql fragment ansi="ROWS BETWEEN"
+WITH monthly AS (
+  SELECT date_trunc('month', "OrderDate") AS "Month",
+         COUNT(*) AS "Orders"
+  FROM "Orders"
+  WHERE "OrderDate" >= DATE '2024-01-01'
+    AND "OrderDate" < DATE '2025-01-01'
+  GROUP BY "Month"
+)
+SELECT "Month", "Orders",
+       SUM("Orders") OVER (ORDER BY "Month"
+         ROWS BETWEEN …
+              AND …) AS "To the end"
+FROM monthly
+ORDER BY "Month";
+```
+
+<div className="[&_tbody_tr:nth-child(10)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(10)_td]:font-bold [&_tbody_tr:nth-child(10)_td]:text-[rgb(var(--hl-pick-ink))] [&_tbody_tr:nth-child(11)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(12)]:bg-[rgb(var(--hl-grey)/var(--hl-row))]">
+
+|  | Month | Orders | To the end |
+| --- | --- | --- | --- |
+|  | 2024-01-01 00:00:00.000 | 189 | 2398 |
+|  | 2024-02-01 00:00:00.000 | 182 | 2209 |
+|  | 2024-03-01 00:00:00.000 | 204 | 2027 |
+|  | 2024-04-01 00:00:00.000 | 195 | 1823 |
+|  | 2024-05-01 00:00:00.000 | 181 | 1628 |
+|  | 2024-06-01 00:00:00.000 | 177 | 1447 |
+|  | 2024-07-01 00:00:00.000 | 195 | 1270 |
+|  | 2024-08-01 00:00:00.000 | 171 | 1075 |
+|  | 2024-09-01 00:00:00.000 | 168 | 904 |
+| **this row** | 2024-10-01 00:00:00.000 | 205 | 736 |
+| in the frame | 2024-11-01 00:00:00.000 | 277 | 531 |
+| in the frame | 2024-12-01 00:00:00.000 | 254 | 254 |
+
+</div>
+
+<Say who="leo" pose="excited">
+
+**At this row, down to the last one: CURRENT ROW to UNBOUNDED FOLLOWING.** From October on, it's 736, almost a third of the year.
+
+</Say>
+
+```sql fragment ansi="ROWS BETWEEN"
+WITH monthly AS (
+  SELECT date_trunc('month', "OrderDate") AS "Month",
+         COUNT(*) AS "Orders"
+  FROM "Orders"
+  WHERE "OrderDate" >= DATE '2024-01-01'
+    AND "OrderDate" < DATE '2025-01-01'
+  GROUP BY "Month"
+)
+SELECT "Month", "Orders",
+       SUM("Orders") OVER (ORDER BY "Month"
+         ROWS BETWEEN CURRENT ROW
+              AND UNBOUNDED FOLLOWING) AS "To the end"
+FROM monthly
+ORDER BY "Month";
+```
+
+<Beat title="Practice: choose the frame" />
+
+**Every week, the orders of the last four weeks**
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, here's a question from the sales team. Every week, they want the orders of the last four weeks, this one included.** What would you write?
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Four weeks, so the frame goes from 4 PRECEDING to CURRENT ROW.**
+
+</Say>
+
+- **Where does the frame start?** Four weeks above this one
+- **Where does it end?** At this week
+
+```sql fragment ansi="ROWS BETWEEN"
+SUM("Orders") OVER (
+    ORDER BY "Week"
+    ROWS BETWEEN 4 PRECEDING AND CURRENT ROW
+)
+```
+
+```sql {7-8}#good
+WITH weekly AS (
+  SELECT date_trunc('week', "OrderDate") AS "Week", COUNT(*) AS "Orders"
+  FROM "Orders"
+  GROUP BY "Week"
+)
+SELECT "Week", "Orders",
+       SUM("Orders") OVER (ORDER BY "Week"
+         ROWS BETWEEN 4 PRECEDING AND CURRENT ROW) AS "Last 4 weeks"
+FROM weekly
+ORDER BY "Week";
+```
+
+<ResultCard label={"5 of the 262 rows"} spec={{"columns":["Week","Orders","Last 4 weeks"],"rows":[["2024-11-25 00:00:00.000",71,313],["2024-12-02 00:00:00.000",49,302],["2024-12-09 00:00:00.000",57,296],["2024-12-16 00:00:00.000",63,305],["2024-12-23 00:00:00.000",60,300]],"highlight":{"row":-1,"col":2,"tone":"pick","alsoColumns":[{"col":2,"tone":"pick"}]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Count the weeks in that frame.**
+
+</Say>
+
+<ResultCard label={"the frame of the last row"} spec={{"columns":["Week","Orders","Last 4 weeks"],"rows":[["2024-11-25 00:00:00.000",71,313],["2024-12-02 00:00:00.000",49,302],["2024-12-09 00:00:00.000",57,296],["2024-12-16 00:00:00.000",63,305],["2024-12-23 00:00:00.000",60,300]],"highlight":{"row":0,"rows":[0,1,2,3,4],"col":2,"tone":"pick","alsoColumns":[{"col":2,"tone":"pick"}]}}} />
+
+<Say who="leo" pose="thinking">
+
+**Four above, and this one: that's five. This week is one of the four, so the frame starts only three rows above: 3 PRECEDING.**
+
+</Say>
+
+- **Where does the frame start?** Three weeks above this one
+
+```sql fragment ansi="ROWS BETWEEN"
+SUM("Orders") OVER (
+    ORDER BY "Week"
+    ROWS BETWEEN 3 PRECEDING AND CURRENT ROW
+)
+```
+
+```sql {7-8}#good
+WITH weekly AS (
+  SELECT date_trunc('week', "OrderDate") AS "Week", COUNT(*) AS "Orders"
+  FROM "Orders"
+  GROUP BY "Week"
+)
+SELECT "Week", "Orders",
+       SUM("Orders") OVER (ORDER BY "Week"
+         ROWS BETWEEN 3 PRECEDING AND CURRENT ROW) AS "Last 4 weeks"
+FROM weekly
+ORDER BY "Week";
+```
+
+<ResultCard label={"the frame of the last row"} spec={{"columns":["Week","Orders","Last 4 weeks"],"rows":[["2024-11-25 00:00:00.000",71,253],["2024-12-02 00:00:00.000",49,239],["2024-12-09 00:00:00.000",57,242],["2024-12-16 00:00:00.000",63,240],["2024-12-23 00:00:00.000",60,229]],"highlight":{"row":1,"rows":[1,2,3,4],"col":2,"tone":"pick","alsoColumns":[{"col":2,"tone":"pick"}]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Right, while no week is missing: ROWS counts rows, not weeks, like LAG with Austria's missing months.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Next one: the column I promised you in the last lesson.** On each order, the freight its customer has paid so far.
+
+</Say>
+
+**On each order, the customer's freight so far**
+
+<Say who="leo" pose="thinking">
+
+**That's a running SUM again, with a window for each customer, from the first order to this one.** A customer can place two orders on the same day, so I write ROWS, and the order ID after the date.
+
+</Say>
+
+- **Where does the frame start?** At the customer's first order
+- **Where does it end?** At this order
+
+```sql fragment ansi="ROWS BETWEEN"
+SUM("Freight") OVER (
+    PARTITION BY "CustomerID"
+    ORDER BY "OrderDate", "OrderID"
+    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+)
+```
+
+```sql {2-6}#good
+SELECT "CustomerID", "OrderID", "Freight",
+       SUM("Freight") OVER (
+         PARTITION BY "CustomerID"
+         ORDER BY "OrderDate", "OrderID"
+         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+       ) AS "Freight so far"
+FROM "Orders"
+ORDER BY "CustomerID", "OrderDate", "OrderID";
+```
+
+<ResultCard label={"the first 5 of 10,000 rows"} spec={{"columns":["CustomerID","OrderID","Freight","Freight so far"],"rows":[["ALPI1",13,48.58,48.58],["ALPI1",129,121.71,170.29],["ALPI1",157,18.32,188.61],["ALPI1",216,45.97,234.58],["ALPI1",330,33.57,268.15]],"highlight":{"row":-1,"col":3,"tone":"pick","alsoColumns":[{"col":3,"tone":"pick"}]}}} />
+
+<Beat title="Practice: two real questions" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**One last practice, with everything you have now.** To see if a month broke the record, we put it beside the best month before it. What do you write?
+
+</Say>
+
+**Each month, beside the best month before it**
+
+<Say who="leo" pose="excited">
+
+**Every month stays, and it looks at the months before it: MAX again, but the frame stops one row earlier, at 1 PRECEDING.** If it went on to this row, a record month would be compared with itself. November's 277 beat the old record, 240.
+
+</Say>
+
+- **How many rows should come back?** Every month
+- **What does each row look at?** The months before it, not itself
+
+```sql fragment ansi="ROWS BETWEEN"
+MAX("Orders") OVER (
+    ORDER BY "Month"
+    ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+)
+```
+
+```sql {7-8}#good
+WITH monthly AS (
+  SELECT date_trunc('month', "OrderDate") AS "Month", COUNT(*) AS "Orders"
+  FROM "Orders"
+  GROUP BY "Month"
+)
+SELECT "Month", "Orders",
+       MAX("Orders") OVER (ORDER BY "Month"
+         ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS "Best before"
+FROM monthly
+ORDER BY "Month";
+```
+
+<ResultCard label={"the last 5 of 60 rows"} spec={{"columns":["Month","Orders","Best before"],"rows":[["2024-08-01 00:00:00.000",171,240],["2024-09-01 00:00:00.000",168,240],["2024-10-01 00:00:00.000",205,240],["2024-11-01 00:00:00.000",277,240],["2024-12-01 00:00:00.000",254,277]],"highlight":{"row":3,"col":2,"tone":"pick","alsoColumns":[{"col":2,"tone":"pick"}]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, the second one is a question every company asks: which customers bring in half of our orders?**
+
+</Say>
+
+**Which customers bring in half of our orders?**
+
+<Say who="leo" pose="excited">
+
+**I'll start with the orders of each customer: that's GROUP BY. But then how do I find where half is?**
+
+</Say>
+
+- **How many rows should come back?** Every customer, after the GROUP BY
+- **The tool:** GROUP BY
+
+```sql fragment
+SELECT "CustomerID", COUNT(*) AS "Orders"
+FROM "Orders"
+GROUP BY "CustomerID"
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**Put the customers in a line, the one with the most orders first, and add them up as you go down.** When the total passes 5,000, you have half of our 10,000 orders.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Adding up as I go down the line: that's a running total, a SUM ordered by the number of orders.**
+
+</Say>
+
+- **What does each row look at?** The customers up to itself
+- **The tool:** GROUP BY and a window function
+
+```sql fragment ansi="SUM OVER"
+SUM("Orders") OVER (
+    ORDER BY "Orders" DESC
+)
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**And what if two customers have the same number of orders?**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**With the default, RANGE, they'd come in together. So I write ROWS, and the customer ID after the orders.** The twelfth customer passes 5,000: these twelve of our 119 customers bring in half of the orders.
+
+</Say>
+
+```sql fragment ansi="ROWS BETWEEN"
+SUM("Orders") OVER (
+    ORDER BY "Orders" DESC, "CustomerID"
+    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+)
+```
+
+```sql {2,4,8-9}#good
+WITH customers AS (
+  SELECT "CustomerID", COUNT(*) AS "Orders"
+  FROM "Orders"
+  GROUP BY "CustomerID"
+)
+SELECT ROW_NUMBER() OVER (ORDER BY "Orders" DESC, "CustomerID") AS "Place",
+       "CustomerID", "Orders",
+       SUM("Orders") OVER (ORDER BY "Orders" DESC, "CustomerID"
+         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS "So far"
+FROM customers
+ORDER BY "Place";
+```
+
+<ResultCard label={"customers 8 to 12 of 119"} spec={{"columns":["Place","CustomerID","Orders","So far"],"rows":[[8,"ELMWH",400,3861],[9,"VALLE",384,4245],[10,"NORD1",371,4616],[11,"GOLD3",349,4965],[12,"WILL2",346,5311]],"highlight":{"row":4,"col":3,"tone":"pick","alsoColumns":[{"col":3,"tone":"pick"}]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**And look at your ORDER BY: it isn't a date this time.** So here, the words 'so far' mean: from the biggest customer down.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Mnemo, my usual question: are LAST_VALUE and the frames standard ANSI SQL too?**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Yes: LAST_VALUE, the frames, ROWS and RANGE are all ANSI SQL, like the rest of the window functions.**
+
+</Say>
+
+<Beat title="What to take away, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, before we finish, four rules to remember. What does each row look at: its window, one other row, its place, or a frame?** An ORDER BY in the brackets makes a line, and with no frame, the frame goes from the first row to this one, ties included. When rows can share a date, write ROWS. And LAST_VALUE needs a frame to the last row.
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**The second one answers the question I started with: why a simple ORDER BY makes a running total.**
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series2 _46
+```
+
+- [x] running total: 2023's freight, month by month
+- [x] PARTITION BY: each drink's stock, movement by movement
+- [ ] predict: the default frame on a day with two movements
+- [ ] …and more, ending with one you write yourself
+
+`…/learnsql/series2/_46/WindowFunctionsIiiKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was window functions, part three.** Running totals, ROWS or RANGE, and a frame you can read word by word. **Next lesson: UNION, INTERSECT and EXCEPT.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Mnemosyne, thank you. See you in the next lesson.**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. [CTEs (WITH) — a long query, in named steps](/academy/learn-sql/ctes)
+6. [VIEWs, CREATE TABLE AS & Temp Tables — query or answer](/academy/learn-sql/views)
+7. [EXISTS & Correlated Subqueries — and the NOT IN trap](/academy/learn-sql/exists-and-correlated-subqueries)
+8. [Self-JOINs & Hierarchies — rows in the same table](/academy/learn-sql/self-joins-and-hierarchies)
+9. [Window Functions I: OVER, PARTITION BY & ROW_NUMBER](/academy/learn-sql/window-functions-i)
+10. [String Functions, LIKE & Regex — clean up messy data](/academy/learn-sql/string-functions-and-regex)
+11. Window Functions II: LAG, LEAD & Month over Month
+12. <span className="text-brand"><strong>Window Functions III: Running Totals & Frames</strong> (this lesson)</span>
+13. UNION, INTERSECT, EXCEPT — stack and reconcile lists
+14. GROUPING SETS, ROLLUP & CUBE — subtotals in one pass
+15. INSERT, UPDATE, DELETE & Transactions — safely
+16. UPSERT & MERGE — insert or update, safely re-run
+17. Median and Percentiles — WITHIN GROUP, not AVG
+18. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}

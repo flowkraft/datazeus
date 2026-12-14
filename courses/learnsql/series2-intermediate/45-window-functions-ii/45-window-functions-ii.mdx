@@ -1,0 +1,1288 @@
+---
+title: "Window Functions II: LAG, LEAD & Month over Month — How Much Did We Grow?"
+description: "Choose GROUP BY or a window function by the rows the answer needs, put each row beside the one before or after it with LAG and LEAD, or beside the first and the last of its window with FIRST_VALUE and LAST_VALUE, filter the year after the window and not before it, count the days between orders, look several rows back, compare each month with the one before in percent, see why the row before is not always the month before, and write a first running total."
+topic: "learn-sql"
+tags: ["sql", "intermediate", "window-functions", "lag", "lead", "first-value", "last-value", "month-over-month"]
+level: "intermediate"
+module: "series2-intermediate"
+order: 45
+date: "2026-12-04"
+published: false
+videoId: "learnsql-series2-45-window-functions-ii"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:predict, koan:complete — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series2/_45/WindowFunctionsIiKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+Three tables carry this lesson. **Orders** has one row per order, with the customer, the date and the freight, what the order cost to send. **Customers** has one row per customer, with its name and country. **PriceChanges** has one row each time a product's price changes: the day, the old price and the new one.
+
+<DataModel tables={[{"name":"Customers","x":10,"y":20,"cols":["CustomerID","CompanyName","Country"],"keys":["CustomerID"]},{"name":"Orders","x":277,"y":20,"cols":["OrderID","CustomerID","OrderDate","Freight"],"keys":["OrderID"]},{"name":"PriceChanges","x":543,"y":20,"cols":["PriceChangeID","ProductID","ChangedDate","OldPrice","NewPrice"],"keys":["PriceChangeID"],"alone":true}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]}]} notes={[{"x":543,"y":224,"text":"One row each time a price changes."}]} label="Tables used in this lesson: Customers and Orders, related by CustomerID; PriceChanges, on its own, one row each time a product's price changes" />
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- When do you need GROUP BY, and when a window function?
+- How do you put each row beside the one before it, the one after it, or the first and the last of its window?
+- Why does a filter in the WHERE take rows away from LAG, and where does it go instead?
+- How many days passed between a customer's orders?
+- How do you choose between LAG, LEAD, FIRST_VALUE, or no window function at all?
+- How do you look more than one row back, and what do you get when there is no row?
+- How do you compare each month with the month before, in percent?
+- Why is the row before not always the month before?
+- How do you write a running total?
+
+</Point>
+{/* /keep */}
+
+<Beat title="Remember: GROUP BY or a window" />
+
+> **A running total of the orders, month by month**
+
+<Say who="leo" pose="excited">
+
+**Mnemosyne, at the end of the string functions lesson I wanted a running total of the orders, month by month.** Is that a job for a window function?
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**It is, and you'll write it at the end of this lesson. Before that, we'll put each month beside the month before it, to see if our orders are growing.** But let's start with what you know: two teams from the first window-functions lesson.
+
+</Say>
+
+*GROUP BY: `COUNT(*) … GROUP BY "ReportsTo"`*
+
+| ReportsTo | Team size |
+| --- | --- |
+| 1 | 4 |
+| 2 | 5 |
+
+> One row per team, the names gone
+
+*Window function: `COUNT(*) OVER (PARTITION BY "ReportsTo")`*
+
+| Employee | ReportsTo | Team size |
+| --- | --- | --- |
+| Anna Jansen | 1 | 4 |
+| Hugo Vargas | 1 | 4 |
+| Anna Eriksen | 1 | 4 |
+| Maya Lindqvist | 1 | 4 |
+| Ravi Keller | 2 | 5 |
+| Sven Keller | 2 | 5 |
+| Lukas Young | 2 | 5 |
+| Umberto Jansen | 2 | 5 |
+| Lukas Bauer | 2 | 5 |
+
+> Every row kept, with its team's count
+
+<Say who="leo" pose="excited">
+
+**On the right, each employee looks at their own team.** Four people, so COUNT writes four on Anna Jansen's row, and on the other three.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**On the left, GROUP BY makes the same teams and the same counts, but it folds each team into one row.** The names are gone.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**So it's one row per team, or every row kept, with its team's count beside it. How do I know which one I need?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, the question you have to answer tells you.** Let's take two questions that look almost the same.
+
+</Say>
+
+<Beat title="GROUP BY or a window?" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Before you choose, ask two things: how many rows should come back, and what does each row look at?** Here's the first question: what is each customer's average freight?
+
+</Say>
+
+**Each customer's average freight**
+
+<Say who="leo" pose="thinking">
+
+**One row per customer: that's GROUP BY.** No window function here: 119 customers, 119 rows.
+
+</Say>
+
+- **How many rows should come back?** One row per customer
+- **What does each row look at?** No need to ask: the rows fold
+- **The tool:** GROUP BY
+
+```sql fragment
+AVG("Freight")
+GROUP BY "CustomerID"
+```
+
+```sql {2,4}#good
+SELECT "CustomerID",
+       ROUND(AVG("Freight"), 2) AS "Average freight"
+FROM "Orders"
+GROUP BY "CustomerID"
+ORDER BY "CustomerID";
+```
+
+<ResultCard label={"the first 5 of 119 rows"} spec={{"columns":["CustomerID","Average freight"],"rows":[["ALPI1",68.59],["ALPI2",67.62],["ALPI3",67.13],["ALPIN",159.75],["AMBE1",42.55]],"highlight":{"row":-1,"col":1,"tone":"good","alsoColumns":[{"col":1,"tone":"good"}]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Now we change it a little: we want each order, beside its customer's average freight.**
+
+</Say>
+
+**Each order, beside its customer's average freight**
+
+<Say who="leo" pose="thinking">
+
+**Every order has to stay now, so it's a window function: AVG, over all the orders of that customer.** Then I can see which orders cost more to send than usual.
+
+</Say>
+
+- **How many rows should come back?** Every order
+- **What does each row look at?** All the orders of its customer
+- **The tool:** a window function
+
+```sql fragment
+AVG("Freight") OVER (
+    PARTITION BY "CustomerID"
+)
+```
+
+```sql {2-4}#good
+SELECT "CustomerID", "OrderID", "Freight",
+       ROUND(AVG("Freight") OVER (
+         PARTITION BY "CustomerID"
+       ), 2) AS "Average freight"
+FROM "Orders"
+ORDER BY "CustomerID", "OrderID";
+```
+
+<ResultCard label={"the first 5 of 10,000 rows"} spec={{"columns":["CustomerID","OrderID","Freight","Average freight"],"rows":[["ALPI1",13,48.58,68.59],["ALPI1",129,121.71,68.59],["ALPI1",157,18.32,68.59],["ALPI1",216,45.97,68.59],["ALPI1",330,33.57,68.59]],"highlight":{"row":-1,"col":3,"tone":"pick","alsoColumns":[{"col":3,"tone":"pick"}]}}} />
+
+<Beat title="The same answer, two ways" />
+
+<Say who="leo" pose="thinking">
+
+**Mnemosyne, you know me: I wrote it again without a window function, the averages in a subquery joined back to the orders.** Sure, the window function is shorter and says directly what it does. But the join reads the Orders table twice: is it also slower, or does the database run both the same way?
+
+</Say>
+
+**The query on the left:** with a window function, as we wrote it
+
+```sql {2-4}#same
+SELECT "CustomerID", "OrderID", "Freight",
+       ROUND(AVG("Freight") OVER (
+         PARTITION BY "CustomerID"
+       ), 2) AS "Average freight"
+FROM "Orders"
+ORDER BY "CustomerID", "OrderID";
+```
+
+<ResultCard label={"the first 5 of 10,000 rows"} spec={{"columns":["CustomerID","OrderID","Freight","Average freight"],"rows":[["ALPI1",13,48.58,68.59],["ALPI1",129,121.71,68.59],["ALPI1",157,18.32,68.59],["ALPI1",216,45.97,68.59],["ALPI1",330,33.57,68.59]]}} />
+
+**The query on the right:** without one: joined back
+
+```sql
+SELECT o."CustomerID", o."OrderID", o."Freight",
+       a."Average freight"
+FROM "Orders" o
+JOIN (SELECT "CustomerID",
+             ROUND(AVG("Freight"), 2) AS "Average freight"
+      FROM "Orders"
+      GROUP BY "CustomerID") a
+  ON a."CustomerID" = o."CustomerID"
+ORDER BY o."CustomerID", o."OrderID";
+```
+
+<ResultCard label={"the first 5 of 10,000 rows"} spec={{"columns":["CustomerID","OrderID","Freight","Average freight"],"rows":[["ALPI1",13,48.58,68.59],["ALPI1",129,121.71,68.59],["ALPI1",157,18.32,68.59],["ALPI1",216,45.97,68.59],["ALPI1",330,33.57,68.59]],"highlight":{"row":0,"rows":[0,1,2,3,4],"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="talking">
+
+**A little: the join reads the Orders table twice and the window function once, but with ten thousand orders you won't notice it.** Both give exactly the same rows, so for this question, write the one you prefer.
+
+</Say>
+
+<Beat title="When to use a window function" />
+
+<Say who="leo" pose="questioning">
+
+**Then when should I use a window function? In the first window-functions lesson, you said almost everything it does can be done without one.**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**When every row stays, and beside it you want something from the other rows.** Here every order stays, and beside it you want its customer's average.
+
+</Say>
+
+*Every order stays*
+
+| CustomerID | OrderID | Freight | `AVG`: its customer's average | `ROW_NUMBER`: its number: first, second, third | `LAG`: the date of the order before | `SUM`: the customer's freight so far |
+| --- | --- | --- | --- | --- | --- | --- |
+| ALPI1 | 13 | 48.58 | 68.59 | 1 | [NULL] | 48.58 |
+| ALPI1 | 129 | 121.71 | 68.59 | 2 | 2020-01-03 00:00:00.000 | 170.29 |
+| ALPI1 | 157 | 18.32 | 68.59 | 3 | 2020-01-29 00:00:00.000 | 188.61 |
+| ALPI1 | 216 | 45.97 | 68.59 | 4 | 2020-02-06 00:00:00.000 | 234.58 |
+| ALPI1 | 330 | 33.57 | 68.59 | 5 | 2020-02-20 00:00:00.000 | 268.15 |
+
+<Say who="leo" pose="questioning">
+
+**Or its number: this customer's first order, the second, the third.** That was ROW_NUMBER.
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Leo, in this lesson you'll add the date of the order before it. And in the next one, the customer's freight so far.**
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**And I could write each of these without a window function too: the averages joined back to the orders, and for the other three, a subquery that runs for every row.**
+
+</Say>
+
+| Beside each row | Window function | Without a window function |
+| --- | --- | --- |
+| its customer's average | `AVG` | the averages joined back |
+| its number: first, second, third | `ROW_NUMBER` | a subquery for every row |
+| the date of the order before | `LAG` | a subquery for every row |
+| the customer's freight so far | `SUM` | a subquery for every row |
+
+<Say who="mnemosyne" pose="talking">
+
+**You could, but then each one is another join or subquery to write, and to get right.** With window functions it's one query, and each column is one more line in the SELECT.
+
+</Say>
+
+> **One query, with one line for each**
+
+<Say who="leo" pose="questioning">
+
+**Then I write less, and it's easier to read. And when I only need one row per customer, GROUP BY is enough.**
+
+</Say>
+
+<Beat title="LAG, LEAD, FIRST_VALUE, LAST_VALUE" />
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Let me introduce you to four other useful window functions: LAG, LEAD, FIRST_VALUE and LAST_VALUE.** With each of them, a row can look at one other row in its window.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**You mentioned LAG and LEAD in the first window-functions lesson. Which row does each one look at?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Each function looks at a different one, and I'll show you with an example.** Here are Quayside Wholefoods' orders of 2024, and we're standing on the third, the 8th of May.
+
+</Say>
+
+*The window: Quayside Wholefoods' orders*
+
+<div className="[&_tbody_tr:nth-child(4)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(4)_td]:font-bold [&_tbody_tr:nth-child(4)_td]:text-[rgb(var(--hl-pick-ink))] [&_tbody_tr:nth-child(2)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(3)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(5)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(6)]:bg-[rgb(var(--hl-grey)/var(--hl-row))]">
+
+|  | CustomerID | OrderID | OrderDate |
+| --- | --- | --- | --- |
+| *another window* | QUAY1 | 9798 | 2024-12-08 00:00:00.000 |
+| FIRST_VALUE | QUAY3 | 7848 | 2024-02-11 00:00:00.000 |
+| LAG | QUAY3 | 7887 | 2024-02-17 00:00:00.000 |
+| **this row** | QUAY3 | 8415 | 2024-05-08 00:00:00.000 |
+| LEAD | QUAY3 | 8472 | 2024-05-19 00:00:00.000 |
+| LAST_VALUE | QUAY3 | 8742 | 2024-07-03 00:00:00.000 |
+| *another window* | QUAY4 | 7614 | 2024-01-03 00:00:00.000 |
+
+</div>
+
+<Say who="leo" pose="questioning">
+
+**Are these five orders what we call the window?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Yes, Leo. PARTITION BY the customer draws the window's edges, and this window is Quayside's.** The orders above and below are in other customers' windows. Our row can look anywhere inside its own window, but never outside it.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**Then one row up is the order before it: the 17th of February.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**That's LAG: the row before. And LEAD looks one row down, at the order after: the 19th of May.**
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**And FIRST_VALUE looks all the way up, at the first order in the window?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**At the 11th of February, yes. And LAST_VALUE looks at the last one, the 3rd of July.**
+
+</Say>
+
+- **LAG**: the row before
+- **LEAD**: the row after
+- **FIRST_VALUE**: the first row
+- **LAST_VALUE**: the last row
+
+<Say who="leo" pose="questioning">
+
+**And if I stand on the first order? The row above it is in another window.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Then LAG gives NULL: in its own window, there's no row before it.** And on the last order, LEAD gives NULL: there's no row after it.
+
+</Say>
+
+> On QUAY3 · 7848 · 2024-02-11 00:00:00.000: LAG has no row there in its window, so it gives NULL.
+
+> On QUAY3 · 8742 · 2024-07-03 00:00:00.000: LEAD has no row there in its window, so it gives NULL.
+
+<Beat title="How the four are written" />
+
+```
+<window_function>(<column>) OVER (
+    PARTITION BY <the column(s) you would GROUP BY>
+    ORDER BY <how rows are sorted inside each window>
+)
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**All four are written like the window functions you know.** In LAG's brackets goes the column you want from the other row. Here we ask for the date of the customer's order before.
+
+</Say>
+
+**When was the order before this one?**
+
+```sql fragment
+LAG("OrderDate") OVER (
+    PARTITION BY "CustomerID"
+    ORDER BY "OrderDate"
+)
+```
+
+<Say who="leo" pose="excited">
+
+**Mnemo, do these always need the ORDER BY?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Always. LAG takes the row before, and without an order, no row comes before another.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**And for the order after, or the first one, I only change the name of the function?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Yes: LEAD for the order after, FIRST_VALUE for the first one, and LAST_VALUE for the latest.** LAST_VALUE needs one more line in the brackets, and you'll write that line in the next lesson.
+
+</Say>
+
+| Question | Function |
+| --- | --- |
+| When was the order before this one? | `LAG("OrderDate")` |
+| When was the order after this one? | `LEAD("OrderDate")` |
+| When was the customer's first order? | `FIRST_VALUE("OrderDate")` |
+| When was the customer's latest order? | `LAST_VALUE("OrderDate")` |
+
+<Beat title="LAG: the order before" />
+
+<Say who="leo" pose="thinking">
+
+**I'll try LAG on a query we already have.** In the EXISTS lesson, we put each of Quayside Wholefoods' orders beside the one before it, with a subquery that runs for every row.
+
+</Say>
+
+**The query on the left:** the EXISTS lesson: a subquery for every row
+
+```sql {2-4}
+SELECT o."OrderID", o."OrderDate",
+  (SELECT MAX(p."OrderDate") FROM "Orders" p
+    WHERE p."CustomerID" = o."CustomerID"
+      AND p."OrderDate" < o."OrderDate") AS "Previous order"
+FROM "Orders" o WHERE o."CustomerID" = 'QUAY3'
+  AND o."OrderDate" >= DATE '2024-01-01'
+ORDER BY o."OrderDate";
+```
+
+<ResultCard label={"the first 3 of 5 rows"} spec={{"columns":["OrderID","OrderDate","Previous order"],"rows":[[7848,"2024-02-11 00:00:00.000","2023-12-03 00:00:00.000"],[7887,"2024-02-17 00:00:00.000","2024-02-11 00:00:00.000"],[8415,"2024-05-08 00:00:00.000","2024-02-17 00:00:00.000"]]}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Let's keep that query on the left, so we can compare the two answers.**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**And on the right, I ask LAG for the date of the row before.** It's the same customer, and the same year.
+
+</Say>
+
+**The query on the right:** this lesson: LAG
+
+```sql ansi="LAG"
+SELECT "OrderID", "OrderDate",
+       LAG("OrderDate") OVER (ORDER BY "OrderDate", "OrderID")
+         AS "Previous order"
+FROM "Orders"
+WHERE "CustomerID" = 'QUAY3'
+  AND "OrderDate" >= DATE '2024-01-01'
+ORDER BY "OrderDate", "OrderID";
+```
+
+<ResultCard label={"the first 3 of 5 rows"} spec={{"columns":["OrderID","OrderDate","Previous order"],"rows":[[7848,"2024-02-11 00:00:00.000","[NULL]"],[7887,"2024-02-17 00:00:00.000","2024-02-11 00:00:00.000"],[8415,"2024-05-08 00:00:00.000","2024-02-17 00:00:00.000"]],"highlight":{"row":0,"col":2,"tone":"fault"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, 7887 and 8415 have the same date on both sides, but look at 7848.** On the left, the order before it is from the 3rd of December 2023, and on the right there's none. What happened to it?
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**The WHERE took it away.** Window functions run after the WHERE, as we learned in the first window-functions lesson, so LAG sees only the 2024 orders. 7848 is the first of them, with no row before it, so LAG returns NULL.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**The subquery on the left reads the Orders table again, with no year in it, so it still finds that order.**
+
+</Say>
+
+{/* keep:previous-order-where:end */}
+<Point title="SQL point" side="right">
+
+LAG cannot go in the WHERE, and neither can its name. `WHERE "Previous order" IS NULL` is refused too: PostgreSQL says the column does not exist, because the name is given after the WHERE has run, and DuckDB says a WHERE cannot contain window functions. The filter goes outside a WITH step, as in the next section.
+
+</Point>
+{/* /keep */}
+
+<Beat title="LAG first, then filter the year" />
+
+<Say who="leo" pose="excited">
+
+**Then LAG goes in a WITH step, over all of Quayside's orders, and the year is filtered outside.** 7848 is beside the 3rd of December 2023.
+
+</Say>
+
+**The query on the left:** the EXISTS lesson: a subquery for every row
+
+```sql {2-4}
+SELECT o."OrderID", o."OrderDate",
+  (SELECT MAX(p."OrderDate") FROM "Orders" p
+    WHERE p."CustomerID" = o."CustomerID"
+      AND p."OrderDate" < o."OrderDate") AS "Previous order"
+FROM "Orders" o WHERE o."CustomerID" = 'QUAY3'
+  AND o."OrderDate" >= DATE '2024-01-01'
+ORDER BY o."OrderDate";
+```
+
+<ResultCard label={"the first 3 of 5 rows"} spec={{"columns":["OrderID","OrderDate","Previous order"],"rows":[[7848,"2024-02-11 00:00:00.000","2023-12-03 00:00:00.000"],[7887,"2024-02-17 00:00:00.000","2024-02-11 00:00:00.000"],[8415,"2024-05-08 00:00:00.000","2024-02-17 00:00:00.000"]]}} />
+
+**The query on the right:** this lesson: LAG, in one pass
+
+```sql {9}#good ansi="LAG"
+WITH quay AS (
+  SELECT "OrderID", "OrderDate",
+         LAG("OrderDate") OVER (ORDER BY "OrderDate", "OrderID")
+           AS "Previous order"
+  FROM "Orders"
+  WHERE "CustomerID" = 'QUAY3'
+)
+SELECT * FROM quay
+WHERE "OrderDate" >= DATE '2024-01-01'
+ORDER BY "OrderDate", "OrderID";
+```
+
+<ResultCard label={"the first 3 of 5 rows"} spec={{"columns":["OrderID","OrderDate","Previous order"],"rows":[[7848,"2024-02-11 00:00:00.000","2023-12-03 00:00:00.000"],[7887,"2024-02-17 00:00:00.000","2024-02-11 00:00:00.000"],[8415,"2024-05-08 00:00:00.000","2024-02-17 00:00:00.000"]],"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Now the two sides match on all five rows.** And LAG does it in one pass, as I promised in the EXISTS lesson.
+
+</Say>
+
+<Beat title="Days since the last order" />
+
+<Say who="leo" pose="thinking">
+
+**With both dates on one row, I can subtract them: how many days since the order before.**
+
+</Say>
+
+```sql {8}#good ansi="LAG"
+WITH quay AS (
+  SELECT "OrderID", "OrderDate",
+         LAG("OrderDate") OVER (ORDER BY "OrderDate", "OrderID") AS "Previous order"
+  FROM "Orders"
+  WHERE "CustomerID" = 'QUAY3'
+)
+SELECT "OrderID", "OrderDate", "Previous order",
+       CAST("OrderDate" AS DATE) - CAST("Previous order" AS DATE) AS "Days since"
+FROM quay
+WHERE "OrderDate" >= DATE '2024-01-01'
+ORDER BY "OrderDate", "OrderID";
+```
+
+<ResultCard label={"all 5 rows"} spec={{"columns":["OrderID","OrderDate","Previous order","Days since"],"rows":[[7848,"2024-02-11 00:00:00.000","2023-12-03 00:00:00.000",70],[7887,"2024-02-17 00:00:00.000","2024-02-11 00:00:00.000",6],[8415,"2024-05-08 00:00:00.000","2024-02-17 00:00:00.000",81],[8472,"2024-05-19 00:00:00.000","2024-05-08 00:00:00.000",11],[8742,"2024-07-03 00:00:00.000","2024-05-19 00:00:00.000",45]],"highlight":{"row":0,"col":3,"tone":"neutral","rows":[0,2]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**What do the days tell you about Quayside?**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Look at the gaps: 70 days, then 6, then 81. Twice they ordered nothing for more than two months.** That's when I'd give them a call.
+
+</Say>
+
+<Beat title="Practice: price changes" />
+
+**The price history of our products**
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, here are some real questions for the new functions, about our products' prices.** The PriceChanges table gets a row each time a price changes: the day, the old price and the new one.
+
+</Say>
+
+```sql
+SELECT "ProductID", "ChangedDate",
+       "OldPrice", "NewPrice"
+FROM "PriceChanges"
+ORDER BY "ProductID", "ChangedDate";
+```
+
+<ResultCard label={"the first 6 of 255 rows"} spec={{"columns":["ProductID","ChangedDate","OldPrice","NewPrice"],"rows":[[1,"2021-06-02",6.15,6.55],[1,"2022-03-21",6.55,6.93],[1,"2022-09-11",6.93,7.27],[2,"2020-08-28",16.15,17.14],[2,"2023-05-03",17.14,17.86],[2,"2024-07-25",17.86,18.48]],"highlight":{"row":-1,"tone":"pick","alsoColumns":[{"col":2,"tone":"pick"},{"col":3,"tone":"pick"}]}}} />
+
+<Say who="leo" pose="thinking">
+
+**Let me look at product 1: it changed its price three times, and went from 6.15 to 7.27.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**The first question is: until when was each price valid?**
+
+</Say>
+
+**Until when was each price valid?**
+
+<Say who="leo" pose="thinking">
+
+**Every price change stays, so it's a window function. And a price is valid until the next one starts, so I need the date from the row after: that's LEAD, with a window for each product.**
+
+</Say>
+
+- **How many rows should come back?** Every price change
+- **What does each row look at?** The row after it
+- **The tool:** a window function
+
+```sql fragment
+LEAD("ChangedDate") OVER (
+    PARTITION BY "ProductID"
+    ORDER BY "ChangedDate"
+)
+```
+
+```sql {2-5}#good
+SELECT "ProductID", "ChangedDate", "NewPrice",
+       LEAD("ChangedDate") OVER (
+         PARTITION BY "ProductID"
+         ORDER BY "ChangedDate"
+       ) AS "Valid until"
+FROM "PriceChanges"
+ORDER BY "ProductID", "ChangedDate";
+```
+
+<ResultCard label={"the first 6 of 255 rows"} spec={{"columns":["ProductID","ChangedDate","NewPrice","Valid until"],"rows":[[1,"2021-06-02",6.55,"2022-03-21"],[1,"2022-03-21",6.93,"2022-09-11"],[1,"2022-09-11",7.27,"[NULL]"],[2,"2020-08-28",17.14,"2023-05-03"],[2,"2023-05-03",17.86,"2024-07-25"],[2,"2024-07-25",18.48,"[NULL]"]],"highlight":{"row":2,"col":3,"tone":"pick","alsoColumns":[{"col":3,"tone":"pick"}]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Why does product 1's last price have a NULL?**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Because in its window, no row comes after it.** That price hasn't ended: 7.27 is still the price today.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Now the sales team wants to see each new price beside the product's very first one. Which function would you take?**
+
+</Say>
+
+**Each new price, beside the product's very first price**
+
+<Say who="leo" pose="thinking">
+
+**Every change stays again, but now they all look at the same row: the first one in their window. So it's FIRST_VALUE, and I take the old price from it.** Product 1 started at 6.15.
+
+</Say>
+
+- **How many rows should come back?** Every price change
+- **What does each row look at?** The first row in its window
+- **The tool:** a window function
+
+```sql fragment
+FIRST_VALUE("OldPrice") OVER (
+    PARTITION BY "ProductID"
+    ORDER BY "ChangedDate"
+)
+```
+
+```sql {2-5}#good
+SELECT "ProductID", "ChangedDate", "NewPrice",
+       FIRST_VALUE("OldPrice") OVER (
+         PARTITION BY "ProductID"
+         ORDER BY "ChangedDate"
+       ) AS "First price"
+FROM "PriceChanges"
+ORDER BY "ProductID", "ChangedDate";
+```
+
+<ResultCard label={"the first 6 of 255 rows"} spec={{"columns":["ProductID","ChangedDate","NewPrice","First price"],"rows":[[1,"2021-06-02",6.55,6.15],[1,"2022-03-21",6.93,6.15],[1,"2022-09-11",7.27,6.15],[2,"2020-08-28",17.14,16.15],[2,"2023-05-03",17.86,16.15],[2,"2024-07-25",18.48,16.15]],"highlight":{"row":-1,"col":3,"tone":"pick","alsoColumns":[{"col":3,"tone":"pick"}]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**How would you find out if each change made the product more expensive, or cheaper?**
+
+</Say>
+
+**Did each change make the product more expensive, or cheaper?**
+
+<Say who="leo" pose="thinking">
+
+**I compare each new price with the one before it. That's the row above, so I take LAG, and subtract.**
+
+</Say>
+
+- **How many rows should come back?** Every price change
+- **What does each row look at?** The row before it
+- **The tool:** a window function
+
+```sql fragment
+"NewPrice" - LAG("NewPrice") OVER (
+    PARTITION BY "ProductID"
+    ORDER BY "ChangedDate"
+)
+```
+
+```sql {2-5}#good
+SELECT "ProductID", "ChangedDate", "NewPrice",
+       "NewPrice" - LAG("NewPrice") OVER (
+         PARTITION BY "ProductID"
+         ORDER BY "ChangedDate"
+       ) AS "Change"
+FROM "PriceChanges"
+ORDER BY "ProductID", "ChangedDate";
+```
+
+<ResultCard label={"5 of the 255 rows: product 4"} spec={{"columns":["ProductID","ChangedDate","NewPrice","Change"],"rows":[[4,"2020-07-26",42.13,"[NULL]"],[4,"2021-05-19",44.25,2.12],[4,"2021-08-31",42.91,-1.34],[4,"2021-09-03",40.24,-2.67],[4,"2023-05-20",43.12,2.88]],"highlight":{"row":0,"col":3,"tone":"pick","alsoColumns":[{"col":3,"tone":"pick"}]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, it works, except on a product's first change, where LAG finds nothing.** But what else does this table keep on every row?
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**The old price. Then I don't need another row at all: it's a simple subtraction, with no window function.** Product 4 got cheaper twice.
+
+</Say>
+
+- **What does each row look at?** Only itself: both prices are there
+- **The tool:** no window function
+
+```sql fragment
+"NewPrice" - "OldPrice"
+```
+
+```sql {3}#good
+SELECT "ProductID", "ChangedDate",
+       "OldPrice", "NewPrice",
+       "NewPrice" - "OldPrice" AS "Change"
+FROM "PriceChanges"
+ORDER BY "ProductID", "ChangedDate";
+```
+
+<ResultCard label={"5 of the 255 rows: product 4"} spec={{"columns":["ProductID","ChangedDate","OldPrice","NewPrice","Change"],"rows":[[4,"2020-07-26",40.06,42.13,2.07],[4,"2021-05-19",42.13,44.25,2.12],[4,"2021-08-31",44.25,42.91,-1.34],[4,"2021-09-03",42.91,40.24,-2.67],[4,"2023-05-20",40.24,43.12,2.88]],"highlight":{"row":2,"rows":[2,3],"col":4,"tone":"grey"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**So first you ask if you need another row at all. And if you do, which one: the one before, the one after, the first or the last?** That tells you the function.
+
+</Say>
+
+<Beat title="How many rows back, or ahead?" />
+
+```
+<LAG or LEAD>(<value>, <rows>, <if none>) OVER (
+    ORDER BY <the day, the month, the quarter, …>
+)
+```
+
+**October, beside the month before**
+
+```sql fragment ansi="LAG"
+LAG("Orders") OVER (
+    ORDER BY "Month"
+)
+```
+
+<div className="[&_tbody_tr:nth-child(5)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(5)_td]:font-bold [&_tbody_tr:nth-child(5)_td]:text-[rgb(var(--hl-pick-ink))] [&_tbody_tr:nth-child(3)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(4)]:bg-[rgb(var(--hl-grey)/var(--hl-row))] [&_tbody_tr:nth-child(7)]:bg-[rgb(var(--hl-grey)/var(--hl-row))]">
+
+|  | Month | Orders |
+| --- | --- | --- |
+| ⋮ | ⋮ | ⋮ |
+|  | 2024-07-01 00:00:00.000 | 195 |
+| 2 rows back | 2024-08-01 00:00:00.000 | 171 |
+| 1 row back | 2024-09-01 00:00:00.000 | 168 |
+| **this row** | 2024-10-01 00:00:00.000 | 205 |
+|  | 2024-11-01 00:00:00.000 | 277 |
+| 2 rows ahead | 2024-12-01 00:00:00.000 | 254 |
+
+</div>
+
+<Say who="leo" pose="thinking">
+
+**Mnemosyne, with LAG I can put October beside September. But a monthly report often puts each month beside the same month last year too. Can LAG look further back than one row?**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**It can: its brackets have room for a second value, how many rows to go back.** The default is 1, so you can leave it out. Write 2, and October looks back to August. LEAD takes the number too: with 2, it looks ahead to December.
+
+</Say>
+
+> 1 is the default: you can leave it out
+
+**October, two months back and ahead**
+
+```sql fragment ansi="LAG · LEAD"
+LAG("Orders", 2) OVER (ORDER BY "Month")
+LEAD("Orders", 2) OVER (ORDER BY "Month")
+```
+
+<Say who="leo" pose="thinking">
+
+**What about our very first month? There's no row above it to go back to.**
+
+</Say>
+
+**Our first month: January 2020**
+
+```sql fragment ansi="LAG"
+LAG("Orders", 1) OVER (
+    ORDER BY "Month"
+)
+```
+
+<div className="[&_tbody_tr:nth-child(1)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(1)_td]:font-bold [&_tbody_tr:nth-child(1)_td]:text-[rgb(var(--hl-pick-ink))]">
+
+|  | Month | Orders | Before: `LAG("Orders", 1)` | Before: `LAG("Orders", 1, 0)` |
+| --- | --- | --- | --- | --- |
+| **this row** | 2020-01-01 00:00:00.000 | 138 | [NULL] | 0 |
+|  | 2020-02-01 00:00:00.000 | 128 | 138 | 138 |
+|  | 2020-03-01 00:00:00.000 | 126 | 128 | 128 |
+|  | 2020-04-01 00:00:00.000 | 129 | 126 | 126 |
+
+</div>
+
+<Say who="mnemosyne" pose="questioning">
+
+**There LAG gives NULL, as it did on Quayside's first order. If you'd rather see a 0, write it as a third value: what LAG gives when there's no row.**
+
+</Say>
+
+```sql fragment ansi="LAG"
+LAG("Orders", 1, 0) OVER (
+    ORDER BY "Month"
+)
+```
+
+> The third value: what LAG gives when there's no row
+
+<Say who="leo" pose="thinking">
+
+**Then this December beside last December is LAG with a 12: twelve rows back.**
+
+</Say>
+
+**December, beside December last year**
+
+```sql fragment ansi="LAG"
+LAG("Orders", 12) OVER (
+    ORDER BY "Month"
+)
+```
+
+<div className="[&_tbody_tr:nth-child(13)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(13)_td]:font-bold [&_tbody_tr:nth-child(13)_td]:text-[rgb(var(--hl-pick-ink))] [&_tbody_tr:nth-child(1)]:bg-[rgb(var(--hl-grey)/var(--hl-row))]">
+
+|  | Month | Orders |
+| --- | --- | --- |
+| 12 rows back | 2023-12-01 00:00:00.000 | 234 |
+|  | 2024-01-01 00:00:00.000 | 189 |
+|  | 2024-02-01 00:00:00.000 | 182 |
+|  | 2024-03-01 00:00:00.000 | 204 |
+|  | 2024-04-01 00:00:00.000 | 195 |
+|  | 2024-05-01 00:00:00.000 | 181 |
+|  | 2024-06-01 00:00:00.000 | 177 |
+|  | 2024-07-01 00:00:00.000 | 195 |
+|  | 2024-08-01 00:00:00.000 | 171 |
+|  | 2024-09-01 00:00:00.000 | 168 |
+|  | 2024-10-01 00:00:00.000 | 205 |
+|  | 2024-11-01 00:00:00.000 | 277 |
+| **this row** | 2024-12-01 00:00:00.000 | 254 |
+
+</div>
+
+<Say who="mnemosyne" pose="questioning">
+
+**When one row is a month, yes. Leo, if one row is a day, how many rows back from this Sunday is last Sunday?**
+
+</Say>
+
+**Sunday, beside Sunday last week**
+
+```sql fragment ansi="LAG"
+LAG("Orders", …) OVER (
+    ORDER BY "Day"
+)
+```
+
+<div className="[&_tbody_tr:nth-child(8)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(8)_td]:font-bold [&_tbody_tr:nth-child(8)_td]:text-[rgb(var(--hl-pick-ink))] [&_tbody_tr:nth-child(1)]:bg-[rgb(var(--hl-grey)/var(--hl-row))]">
+
+|  | Day | Orders |
+| --- | --- | --- |
+| 7 rows back | 2024-12-08 00:00:00.000 | 3 |
+|  | 2024-12-09 00:00:00.000 | 11 |
+|  | 2024-12-10 00:00:00.000 | 9 |
+|  | 2024-12-11 00:00:00.000 | 4 |
+|  | 2024-12-12 00:00:00.000 | 6 |
+|  | 2024-12-13 00:00:00.000 | 4 |
+|  | 2024-12-14 00:00:00.000 | 9 |
+| **this row** | 2024-12-15 00:00:00.000 | 14 |
+
+</div>
+
+<Say who="leo" pose="thinking">
+
+**Seven. I ask what one row is, count the rows between the two, and that's the number I write.**
+
+</Say>
+
+```sql fragment ansi="LAG"
+LAG("Orders", 7) OVER (
+    ORDER BY "Day"
+)
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**That works while no row is missing in between. Later in this lesson, you'll see what happens when one is.**
+
+</Say>
+
+<Beat title="Month-over-month growth in percent" />
+
+**December: 254 orders. November: 277.**
+
+```sql fragment
+"Orders"         -- 254
+"Month before"   -- 277
+```
+
+<div className="[&_tbody_tr:nth-child(4)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_tr:nth-child(4)_td]:font-bold [&_tbody_tr:nth-child(4)_td]:text-[rgb(var(--hl-pick-ink))]">
+
+|  | Month | Orders | Month before | Growth % |
+| --- | --- | --- | --- | --- |
+|  | 2024-09-01 00:00:00.000 | 168 | 171 | -1.8 |
+|  | 2024-10-01 00:00:00.000 | 205 | 168 | 22 |
+|  | 2024-11-01 00:00:00.000 | 277 | 205 | 35.1 |
+| **this row** | 2024-12-01 00:00:00.000 | 254 | 277 | -8.3 |
+
+</div>
+
+<Say who="leo" pose="thinking">
+
+**Now I can see that December had 254 orders, and November 277. But how much is that, up or down?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**We say it in percent, because 23 orders more or less is a lot for a small shop, and very little for a big one.** First you take the difference: this month, minus the month before.
+
+</Say>
+
+```sql fragment
+"Orders" - "Month before"
+```
+
+> The difference: this month minus the month before
+
+<Say who="leo" pose="thinking">
+
+**Let me work it out: 254 minus 277 is minus 23. What do I do with it then?**
+
+</Say>
+
+> 254 - 277 = -23
+
+<Say who="mnemosyne" pose="talking">
+
+**You divide it by the month before, because that's where we started from.** Then you multiply by 100, and you have it in percent.
+
+</Say>
+
+> Divided by where we started: the month before
+
+```sql fragment
+100.0 * ("Orders" - "Month before")
+    / "Month before"
+```
+
+> Times 100: in percent
+
+<Say who="leo" pose="thinking">
+
+**So minus 23 divided by 277, times 100: that's minus 8.3. In December we had 8.3 percent fewer orders than in November.**
+
+</Say>
+
+> -23 / 277 * 100 = -8.3
+
+<Say who="mnemosyne" pose="talking">
+
+**Leo, that's month-over-month growth. Write 100.0, with the point: PostgreSQL divides whole numbers without the decimals, and you'd only see minus 8.**
+
+</Say>
+
+> 100.0, not 100: the decimals stay
+
+<Beat title="December: up or down?" />
+
+<Say who="leo" pose="thinking">
+
+**Let me write it for every month. First GROUP BY: the orders of each month. Then LAG twice: 1 row back, and 12.** And the year is filtered outside, so January can still see the December before it.
+
+</Say>
+
+```sql {7-8}#good ansi="LAG"
+WITH monthly AS (
+  SELECT date_trunc('month', "OrderDate") AS "Month", COUNT(*) AS "Orders"
+  FROM "Orders"
+  GROUP BY "Month"
+), compared AS (
+  SELECT "Month", "Orders",
+         LAG("Orders", 1) OVER (ORDER BY "Month") AS "Month before",
+         LAG("Orders", 12) OVER (ORDER BY "Month") AS "Year before"
+  FROM monthly
+)
+SELECT "Month", "Orders", "Month before", "Year before",
+       ROUND(100.0 * ("Orders" - "Month before") / "Month before", 1) AS "Month %",
+       ROUND(100.0 * ("Orders" - "Year before") / "Year before", 1) AS "Year %"
+FROM compared
+WHERE "Month" >= DATE '2024-01-01'
+ORDER BY "Month";
+```
+
+<ResultCard label={"3 of the 12 rows: January, November, December"} spec={{"columns":["Month","Orders","Month before","Year before","Month %","Year %"],"rows":[["2024-01-01 00:00:00.000",189,234,191,-19.2,-1],["2024-11-01 00:00:00.000",277,205,221,35.1,25.3],["2024-12-01 00:00:00.000",254,277,234,-8.3,8.5]],"highlight":{"row":2,"tone":"pick"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Good: January's 189 is now beside that December's 234. In the self-joins lesson, we joined the monthly counts to themselves, so each month met the month before. LAG does it without the second copy.** And what about this December: is it up or down?
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Both: 8.3 percent down on November, and 8.5 percent up on last December.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Which of the two would you put in the report?**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Both, and the report says which is which.** November was a big month, with 277 orders, so December looks small beside it. Beside last December, we grew.
+
+</Say>
+
+<Beat title="One row back, not one month" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, how sure are you that one row back is always the month before?** Let's try it on one small country: Austria.
+
+</Say>
+
+```sql {9}#warn
+WITH monthly AS (
+  SELECT date_trunc('month', o."OrderDate") AS "Month", COUNT(*) AS "Orders"
+  FROM "Orders" o
+  JOIN "Customers" c ON c."CustomerID" = o."CustomerID"
+  WHERE c."Country" = 'Austria'
+  GROUP BY "Month"
+), with_before AS (
+  SELECT "Month", "Orders",
+         LAG("Month") OVER (ORDER BY "Month") AS "Month before",
+         LAG("Orders") OVER (ORDER BY "Month") AS "Orders before"
+  FROM monthly
+)
+SELECT * FROM with_before
+WHERE "Month" >= DATE '2024-01-01'
+ORDER BY "Month";
+```
+
+<ResultCard label={"the first 3 of 6 rows"} spec={{"columns":["Month","Orders","Month before","Orders before"],"rows":[["2024-02-01 00:00:00.000",1,"2023-12-01 00:00:00.000",2],["2024-08-01 00:00:00.000",1,"2024-02-01 00:00:00.000",1],["2024-09-01 00:00:00.000",1,"2024-08-01 00:00:00.000",1]],"highlight":{"row":1,"col":2,"tone":"fault"}}} />
+
+<Say who="leo" pose="surprised">
+
+**Let me see: Austria's orders only, with the month of the row before beside it.** Hmm, August 2024's month before is February: LAG gave me the row before, not the month before.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Austria has no orders from March to July, so there are no rows for them.** LAG and LEAD just take the row before or after, whatever month that is. No window function fills in the missing months.
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**So if the report needs the calendar month before, I first make a row for every month, with 0 where nothing was ordered.** `generate_series` makes the months. Remember? We used the same trick in the dates lesson.
+
+</Say>
+
+```sql {7-9} ansi="LAG"
+WITH austria AS (
+  SELECT o."OrderID", o."OrderDate"
+  FROM "Orders" o JOIN "Customers" c ON c."CustomerID" = o."CustomerID"
+  WHERE c."Country" = 'Austria'
+), monthly AS (
+  SELECT s.month AS "Month", COUNT(a."OrderID") AS "Orders"
+  FROM generate_series(TIMESTAMP '2024-01-01', TIMESTAMP '2024-12-01',
+                       INTERVAL '1 month') AS s(month)
+  LEFT JOIN austria a ON date_trunc('month', a."OrderDate") = s.month
+  GROUP BY s.month
+)
+SELECT "Month", "Orders",
+       LAG("Month") OVER (ORDER BY "Month") AS "Month before",
+       LAG("Orders") OVER (ORDER BY "Month") AS "Orders before"
+FROM monthly
+ORDER BY "Month";
+```
+
+<ResultCard label={"rows 7 to 9 of 12"} spec={{"columns":["Month","Orders","Month before","Orders before"],"rows":[["2024-07-01 00:00:00.000",0,"2024-06-01 00:00:00.000",0],["2024-08-01 00:00:00.000",1,"2024-07-01 00:00:00.000",0],["2024-09-01 00:00:00.000",1,"2024-08-01 00:00:00.000",1]],"highlight":{"row":1,"col":2,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Yes. Now every month has a row, so the row before August is July, with 0 orders.** LAG works the same as before: only the rows changed. And if the last month with orders is enough for the report, LAG alone does it.
+
+</Say>
+
+<Beat title="A running total, month by month" />
+
+<Say who="leo" pose="excited">
+
+**Mnemosyne, can I now come back to the running total I asked for at the start of the lesson?** Here it is: the orders of each month, then SUM with OVER, and the months in order. December ends on 2,398: every order of 2024.
+
+</Say>
+
+```sql {8}#good ansi="SUM OVER"
+WITH monthly AS (
+  SELECT date_trunc('month', "OrderDate") AS "Month", COUNT(*) AS "Orders"
+  FROM "Orders"
+  WHERE "OrderDate" >= DATE '2024-01-01' AND "OrderDate" < DATE '2025-01-01'
+  GROUP BY "Month"
+)
+SELECT "Month", "Orders",
+       SUM("Orders") OVER (ORDER BY "Month") AS "Running total"
+FROM monthly
+ORDER BY "Month";
+```
+
+<ResultCard label={"the last 3 of 12 rows"} spec={{"columns":["Month","Orders","Running total"],"rows":[["2024-10-01 00:00:00.000",205,1867],["2024-11-01 00:00:00.000",277,2144],["2024-12-01 00:00:00.000",254,2398]],"highlight":{"row":2,"col":2,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**What happens if you take the ORDER BY out of the brackets?**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Then every month says 2,398, because each one looks at the whole year.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**And with the ORDER BY, each month looks at itself and the months before it.** One more month on every row, like the balance on a bank statement.
+
+</Say>
+
+<div className="[&_thead_th:nth-child(4)]:bg-[rgb(var(--hl-pick)/var(--hl-head))] [&_tbody_td:nth-child(4)]:bg-[rgb(var(--hl-pick)/var(--hl-row-pick))] [&_tbody_td:nth-child(4)]:font-bold [&_tbody_td:nth-child(4)]:text-[rgb(var(--hl-pick-ink))]">
+
+| Month | Orders | `SUM("Orders") OVER ()` | `SUM("Orders") OVER (ORDER BY "Month")` |
+| --- | --- | --- | --- |
+| 2024-01-01 00:00:00.000 | 189 | 2398 | 189 <span className="ml-2 text-xs font-normal opacity-70">+189</span> |
+| 2024-02-01 00:00:00.000 | 182 | 2398 | 371 <span className="ml-2 text-xs font-normal opacity-70">+182</span> |
+| 2024-03-01 00:00:00.000 | 204 | 2398 | 575 <span className="ml-2 text-xs font-normal opacity-70">+204</span> |
+| 2024-04-01 00:00:00.000 | 195 | 2398 | 770 <span className="ml-2 text-xs font-normal opacity-70">+195</span> |
+| 2024-05-01 00:00:00.000 | 181 | 2398 | 951 <span className="ml-2 text-xs font-normal opacity-70">+181</span> |
+| 2024-06-01 00:00:00.000 | 177 | 2398 | 1128 <span className="ml-2 text-xs font-normal opacity-70">+177</span> |
+| 2024-07-01 00:00:00.000 | 195 | 2398 | 1323 <span className="ml-2 text-xs font-normal opacity-70">+195</span> |
+| 2024-08-01 00:00:00.000 | 171 | 2398 | 1494 <span className="ml-2 text-xs font-normal opacity-70">+171</span> |
+| 2024-09-01 00:00:00.000 | 168 | 2398 | 1662 <span className="ml-2 text-xs font-normal opacity-70">+168</span> |
+| 2024-10-01 00:00:00.000 | 205 | 2398 | 1867 <span className="ml-2 text-xs font-normal opacity-70">+205</span> |
+| 2024-11-01 00:00:00.000 | 277 | 2398 | 2144 <span className="ml-2 text-xs font-normal opacity-70">+277</span> |
+| 2024-12-01 00:00:00.000 | 254 | 2398 | 2398 <span className="ml-2 text-xs font-normal opacity-70">+254</span> |
+
+</div>
+
+> **The whole window:** each month looks at the whole year
+>
+> **Up to each month:** each month looks at the months up to it
+
+<Say who="leo" pose="excited">
+
+**But I only put the months in order. Why does that change what SUM adds up?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**That's where the next lesson starts. You'll see what the ORDER BY does inside the brackets, and then you'll choose yourself which months SUM adds up.**
+
+</Say>
+
+<Beat title="What to take away, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, before we finish, four rules to remember. How many rows should come back? And which other row do you need?** Those two choose the function for you. A WHERE takes rows away before LAG can see them, so filter outside. And LAG counts rows, not months.
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**I'll remember the last one: for a moment, I believed that February came just before August.**
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series2 _45
+```
+
+- [x] LAG: Alpine Ale's price changes, each beside the price before
+- [x] predict: one NULL per product
+- [ ] filter outside: the drinks' 2024 price changes, days since the one before
+- [ ] …and more, ending with one you write yourself
+
+`…/learnsql/series2/_45/WindowFunctionsIiKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was window functions, part two.** LAG for the row before, LEAD for the row after, and how much we grew since last month and last year. **Next lesson: part three, the last one.** We start with your ORDER BY question, then you choose exactly which rows SUM adds up.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Great: I wrote my first running total today, and next time I'll know exactly why it works.**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. [CTEs (WITH) — a long query, in named steps](/academy/learn-sql/ctes)
+6. [VIEWs, CREATE TABLE AS & Temp Tables — query or answer](/academy/learn-sql/views)
+7. [EXISTS & Correlated Subqueries — and the NOT IN trap](/academy/learn-sql/exists-and-correlated-subqueries)
+8. [Self-JOINs & Hierarchies — rows in the same table](/academy/learn-sql/self-joins-and-hierarchies)
+9. [Window Functions I: OVER, PARTITION BY & ROW_NUMBER](/academy/learn-sql/window-functions-i)
+10. [String Functions, LIKE & Regex — clean up messy data](/academy/learn-sql/string-functions-and-regex)
+11. <span className="text-brand"><strong>Window Functions II: LAG, LEAD & Month over Month</strong> (this lesson)</span>
+12. Window Functions III: Running Totals & Frames
+13. UNION, INTERSECT, EXCEPT — stack and reconcile lists
+14. GROUPING SETS, ROLLUP & CUBE — subtotals in one pass
+15. INSERT, UPDATE, DELETE & Transactions — safely
+16. UPSERT & MERGE — insert or update, safely re-run
+17. Median and Percentiles — WITHIN GROUP, not AVG
+18. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}

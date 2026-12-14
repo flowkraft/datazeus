@@ -1,0 +1,117 @@
+# Flashcards for Learn SQL · Series 2 · 46 — Window Functions III: Running Totals & Frames
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
+# a card needs a number (2024's months, 189, 182, 204 … 205, 277, 78 months added up for twelve,
+# December 2023 ending on 2,180 and January 2024 starting on 189, five orders on one day counted 5,
+# 223 of 254 orders, one order in 30 days against 4 in 30 rows, a 3-month average of 189 then 214.7,
+# 277 beside the old record 240) the FRONT states it, and the card tests the REASONING. No card names
+# a Northwind table as something to remember. Those numbers are the lesson's, asserted by
+# WindowFunctionsIIISpec.
+#
+# FILE ORDER IS THE CURRICULUM, in the lesson's order: why an ORDER BY makes a running total, every
+# aggregate runs, once against every row, starting again each year, the default frame and its ties,
+# the frame words, ROWS, ROWS or RANGE, the one-ended frame, which functions use a frame, LAST_VALUE,
+# the moving average and the WHERE before it, the record month, and last the production card.
+# Only the video's points (owner, S2·05: cards = the video's points).
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - Series 2 · 35 owns OVER, PARTITION BY and ROW_NUMBER; Series 2 · 45 owns LAG, LEAD, the WHERE
+#     that runs first and the filter outside, and shows the running total. The cards here use them only
+#     as the ground the frames stand on.
+#   - Runs of consecutive months (gaps and islands) belong to Series 3: no card finds a streak.
+
+deck: "DataZeus::Learn SQL::Series 2::46 Window Functions III"
+guid: "datazeus-learn-sql-series2-46-window-functions-iii"
+tags: ["datazeus", "learn-sql", "series-2", "sql"]
+
+cards:
+  # ── 1. WHY THE ORDER BY MAKES IT RUN ──
+
+  - basic:
+      front: "<code>SUM(orders) OVER (ORDER BY month)</code> over twelve months: which months does June's figure add up?"
+      back: "January to June. With an ORDER BY and no frame, each row's frame runs from the first row to this one, so the sum grows a month at a time: the running total. Without the ORDER BY, the frame is all twelve months."
+
+  - basic:
+      front: "2024's monthly orders: 189, 182, then 204 in March; nothing higher until 205 in October and 277 in November. <code>MAX(orders) OVER (ORDER BY month)</code>: what does each month show?"
+      back: "The highest month so far: 189, 189, then 204 from March to September, 205 in October, 277 in November and December. 'Running total' is only its name with SUM: COUNT, AVG, MIN and MAX run the same way."
+
+  - basic:
+      front: "A running total over twelve months, written as a correlated subquery that adds up every month up to this one. How many month figures does it add up in all, and the window function?"
+      back: "1 + 2 + … + 12 = 78: the subquery starts again at January for every row. The window function goes down the line once: 12. On 10,000 orders that is about fifty million rows against ten thousand."
+
+  - basic:
+      front: "Monthly orders over several years. A running total that starts again every January, so December 2023 ends on 2,180 and January 2024 starts on its own 189: what goes in the OVER?"
+      back: "<code>SUM(orders) OVER (PARTITION BY EXTRACT(YEAR FROM month) ORDER BY month)</code><br>Each year is its own window, so the frame that grows starts again in January."
+
+  # ── 2. THE SAME DAY COUNTS TOGETHER ──
+
+  - basic:
+      front: "<code>COUNT(*) OVER (ORDER BY order_date)</code> over December's orders, order by order. Five orders on the 1st all say 5, the ten of the 2nd all say 15. Why?"
+      back: "With an ORDER BY and no frame, the frame is RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW. RANGE takes every row with the same date at once, so the orders of one day share one figure."
+
+  - cloze: "With an ORDER BY in the OVER and no frame written, the default frame is {{c1::RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW}}: rows that {{c2::tie on the ORDER BY}} get one figure between them."
+
+  # ── 3. THE FRAME, WORD BY WORD ──
+
+  - basic:
+      front: "Twelve months in a line. Standing on June, which month is <code>2 PRECEDING</code>, and which is <code>2 FOLLOWING</code>? And how far up does <code>UNBOUNDED PRECEDING</code> reach?"
+      back: "April and August: a frame is counted from the current row. UNBOUNDED means no limit: UNBOUNDED PRECEDING is the first row, however far up, and UNBOUNDED FOLLOWING the last."
+
+  - basic:
+      front: "How do you make the December count go 1, 2, 3, 4, 5 on the five orders of the 1st, then 6?"
+      back: "Say the frame, and give the order a tie-break:<br><code>COUNT(*) OVER (ORDER BY order_date, order_id<br>&nbsp;&nbsp;ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)</code><br>ROWS counts the rows one by one; the order ID says which of one day's orders comes first."
+
+  - basic:
+      front: "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW with <code>ORDER BY order_date</code> alone, no tie-break. Do PostgreSQL and DuckDB number one day's orders the same?"
+      back: "Not necessarily: tied rows have no order of their own, so each database picks one. On the lesson's data they number the 1st of December's five differently. Add a key that cannot tie."
+
+  - basic:
+      front: "254 orders in December, on all 31 days. The default frame and ROWS give different running counts to 223 of them. Which orders agree, and why 223?"
+      back: "The last order of each day: there RANGE and ROWS have reached the same row. 254 orders − 31 days = 223 that differ. On months, which never tie, the default frame was right."
+
+  - basic:
+      front: "One customer's orders, and beside each the orders of the 30 days up to it. On 16 November 2022 there was 1. Why does <code>ROWS BETWEEN 30 PRECEDING AND CURRENT ROW</code> say 4 there, and what says 1?"
+      back: "ROWS counts rows: 30 rows back took every order since July, 4. RANGE measures the ORDER BY's value, so on a date the distance is in days:<br><code>COUNT(*) OVER (ORDER BY order_date<br>&nbsp;&nbsp;RANGE BETWEEN INTERVAL '30 days' PRECEDING AND CURRENT ROW)</code>"
+
+  - basic:
+      front: "<code>ROWS UNBOUNDED PRECEDING</code> runs, and means from the first row to this one. Why is <code>ROWS UNBOUNDED FOLLOWING</code> an error?"
+      back: "With only one end written, SQL takes it as the start, and the frame ends at the current row. A frame cannot start at the last row: 'frame start cannot be UNBOUNDED FOLLOWING', on both engines. Write both ends, with BETWEEN and AND."
+
+  # ── 4. WHICH FUNCTIONS USE A FRAME ──
+
+  - basic:
+      front: "Why does LAG need no frame, and LAST_VALUE does?"
+      back: "LAG always takes the same row, the one before; ROW_NUMBER gives the row its place in the line. There is nothing to choose, so they use no frame. SUM, AVG, MAX, FIRST_VALUE and LAST_VALUE read the rows of a frame, and with none written they get the default: from the first row to this one."
+
+  - basic:
+      front: "LAST_VALUE(orders) OVER (ORDER BY month) over twelve months returns each month's own figure, not December's. Why, and how do you read December's on every row?"
+      back: "The default frame ends at the current row, so the frame's last row is the current one. Say the frame runs to the end: <code>ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING</code>. FIRST_VALUE has no such trap: the first row is in every frame that starts at the top."
+
+  # ── 5. TWO QUESTIONS, TWO FRAMES ──
+
+  - basic:
+      front: "A 3-month moving average of monthly orders: this month and the two before it. Write the window."
+      back: "<code>AVG(orders) OVER (ORDER BY month<br>&nbsp;&nbsp;ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)</code>"
+
+  - basic:
+      front: "Over 2024's months only, January's 3-month average is 189, the same as January's orders. With every month in the window and 2024 filtered after, it is 214.7. Which is right, and why did the first one go wrong?"
+      back: "214.7: it averages November, December and January. With 2024 filtered in the same query, the WHERE left no rows before January, so its frame held one month and February's two. The same cure as LAG: the window over all the rows, the filter outside."
+
+  - basic:
+      front: "To see if a month broke the record, put each month beside the best month BEFORE it: November 2024's 277 beside the old record, 240. What frame does the MAX need?"
+      back: "<code>MAX(orders) OVER (ORDER BY month<br>&nbsp;&nbsp;ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)</code><br>The frame stops one row early: if it went on to this row, a record month would be compared with itself."
+
+  # ── 6. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+
+  - basic:
+      front: "Write the query. <code>orders</code> has <code>order_id</code> and <code>order_date</code>, for several years. For each month of 2024: its orders, the orders so far that year, and a 3-month moving average to one decimal. January's average must take in November and December 2023."
+      back: "<code>WITH monthly AS (<br>&nbsp;&nbsp;SELECT date_trunc('month', order_date) AS month, COUNT(*) AS orders<br>&nbsp;&nbsp;FROM orders GROUP BY 1<br>), windowed AS (<br>&nbsp;&nbsp;SELECT month, orders,<br>&nbsp;&nbsp;&nbsp;&nbsp;SUM(orders) OVER (PARTITION BY EXTRACT(YEAR FROM month) ORDER BY month) AS so_far,<br>&nbsp;&nbsp;&nbsp;&nbsp;ROUND(AVG(orders) OVER (ORDER BY month<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), 1) AS avg_3_months<br>&nbsp;&nbsp;FROM monthly<br>)<br>SELECT * FROM windowed<br>WHERE month &gt;= DATE '2024-01-01' AND month &lt; DATE '2025-01-01'<br>ORDER BY month;</code><br><br>The year so far starts again with PARTITION BY the year; the moving average says its frame in ROWS; the year filter sits outside the step, so January's frame still reaches back into 2023."

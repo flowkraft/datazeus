@@ -1,0 +1,115 @@
+# Flashcards for Learn SQL · Series 2 · 45 — Window Functions II: LAG, LEAD & Month over Month
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
+# a card needs a number (an order on 2024-02-11 whose previous order was on 2023-12-03, 70 days apart,
+# 254 orders in December 2024 beside 234 a year before, 205 then 277 orders, 189 orders in January
+# beside 234 in December, orders in only 29 of a country's months, twelve months adding up to 2,398)
+# the FRONT states it, and the card tests the REASONING. No card names a Northwind table as something
+# to remember. Those numbers are the lesson's, asserted by WindowFunctionsIISpec.
+#
+# FILE ORDER IS THE CURRICULUM, in the lesson's order: LAG and LEAD, the WHERE that runs first and the
+# filter outside, the days between two orders, LAG for every group, how many rows back, the change in
+# percent, the month before across a new year, the row before that is not the month before, the
+# running total the lesson ends on, and last the production card.
+# Only the video's points (owner, S2·05: cards = the video's points).
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - Series 2 · 35 owns OVER, PARTITION BY and ROW_NUMBER, and the order a query is worked out in; the
+#     cards here use them only as the ground LAG stands on.
+#   - Series 2 · 10 owns the month spine (generate_series and a LEFT JOIN); one card names it as the cure.
+#   - Series 2 · 46 owns why the running total runs: the default frame, ROWS and RANGE, the frames you
+#     write, LAST_VALUE and the moving average. The two running-total cards here only show it, as the
+#     lesson's last slide does.
+#   - Runs of consecutive months (gaps and islands) belong to Series 3: no card finds a streak.
+
+deck: "DataZeus::Learn SQL::Series 2::45 Window Functions II"
+guid: "datazeus-learn-sql-series2-45-window-functions-ii"
+tags: ["datazeus", "learn-sql", "series-2", "sql"]
+
+cards:
+  # ── 1. LAG AND LEAD ──
+
+  - cloze: "{{c1::LAG}}(column) OVER (ORDER BY …) reads the column from the row before, in that order; {{c2::LEAD}} reads it from the row after."
+
+  - basic:
+      front: "LEAD(order_date) beside a customer's orders: the last row's next order is NULL. Is that a fault?"
+      back: "No: it is that customer's last order, so there is no row after it. LAG gives NULL on the first row for the same reason."
+
+  # ── 2. THE ORDER BEFORE, AND THE WHERE THAT RUNS FIRST ──
+
+  - basic:
+      front: "<code>orders</code> has <code>order_id</code>, <code>customer_id</code> and <code>order_date</code>. Put each order of customer 'QUAY3' beside the date of the order before it."
+      back: "<code>SELECT order_id, order_date,<br>&nbsp;&nbsp;LAG(order_date) OVER (ORDER BY order_date, order_id) AS previous_order<br>FROM orders<br>WHERE customer_id = 'QUAY3';</code><br><br>One pass: no subquery running once for every row."
+
+  - basic:
+      front: "A customer's first order in 2024 was on 2024-02-11, and their order before it on 2023-12-03. With <code>WHERE order_date &gt;= DATE '2024-01-01'</code> in the same query as LAG, the 2024-02-11 row's previous order is NULL. Why?"
+      back: "The WHERE runs before the window functions: it threw 2023 away before LAG could read it. To LAG, the 2024-02-11 row is the first row there is."
+
+  - basic:
+      front: "So where does the year filter go, to keep 2023-12-03 beside 2024-02-11?"
+      back: "Outside: run LAG over all the customer's orders in a WITH step, then filter the year in the outer query.<br><code>WITH quay AS (SELECT order_id, order_date, LAG(order_date) OVER (ORDER BY order_date, order_id) AS previous_order<br>&nbsp;&nbsp;FROM orders WHERE customer_id = 'QUAY3')<br>SELECT * FROM quay WHERE order_date &gt;= DATE '2024-01-01';</code>"
+
+  - basic:
+      front: "Can you write <code>WHERE previous_order IS NULL</code> on the alias of a LAG in the same query?"
+      back: "No. The alias is made after the WHERE has run: PostgreSQL says the column does not exist, and DuckDB refuses a window function in the WHERE. Filter outside a WITH step."
+
+  - basic:
+      front: "An order on 2024-02-11 sits beside its previous order, 2023-12-03. How do you get the days between them, as a number, on PostgreSQL and DuckDB?"
+      back: "Cast both to DATE and subtract: <code>CAST(order_date AS DATE) - CAST(previous_order AS DATE)</code> gives 70. Two dates subtract to a number of days on both."
+
+  # ── 3. EVERY GROUP, AND HOW MANY ROWS BACK ──
+
+  - basic:
+      front: "One query, every customer: each order beside the same customer's order before it. What goes in the OVER?"
+      back: "<code>LAG(order_date) OVER (PARTITION BY customer_id ORDER BY order_date, order_id)</code><br>PARTITION BY starts LAG again for each customer, so a customer's first order gets NULL, not the previous customer's last order."
+
+  - basic:
+      front: "Monthly orders, one row for every month, none missing: December 2024 had 254, December 2023 had 234. How do you put December 2023's 234 on December 2024's row, and what does the first month there is, January 2020, get?"
+      back: "<code>LAG(orders, 12) OVER (ORDER BY month)</code><br>With no month missing, twelve rows back is a year back. January 2020 has nothing twelve rows before it, so NULL; a third argument gives a value instead: <code>LAG(orders, 12, 0)</code> gives 0."
+
+  # ── 4. HOW MUCH DID WE GROW? ──
+
+  - basic:
+      front: "A month had 277 orders, the month before 205. On PostgreSQL, <code>100 * (277 - 205) / 205</code> gives 35. Why, and how do you get 35.1?"
+      back: "Two whole numbers divide to a whole number on PostgreSQL, so the decimals are dropped. Start with a decimal: <code>ROUND(100.0 * (277 - 205) / 205, 1)</code> gives 35.1."
+
+  - basic:
+      front: "<code>monthly</code> has <code>month</code> and <code>orders</code> for every month of every year. Put each month of 2024 beside the month before, so January 2024 shows December 2023."
+      back: "<code>WITH with_before AS (<br>&nbsp;&nbsp;SELECT month, orders, LAG(orders) OVER (ORDER BY month) AS month_before<br>&nbsp;&nbsp;FROM monthly)<br>SELECT * FROM with_before WHERE month &gt;= DATE '2024-01-01';</code><br><br>One copy of the months, no self-join; the year filtered outside, so January keeps December's figure."
+
+  # ── 5. THE ROW BEFORE IS NOT THE MONTH BEFORE ──
+
+  - basic:
+      front: "A country had orders in only 29 of its months. Its monthly orders with LAG: August's month before turns out to be February. Why?"
+      back: "LAG reads the previous ROW, and the months with no orders have no rows. Put <code>LAG(month)</code> beside it to see which month it read."
+
+  - basic:
+      front: "How do you make LAG give the previous calendar month, even after months with no orders?"
+      back: "Give every month a row first: a month spine from <code>generate_series</code>, the orders joined on with a LEFT JOIN, the empty months counted 0. Then LAG on the spine reads the month before: August beside July's 0."
+
+  - cloze: "{{c1::LAG}} gives the previous {{c2::row}}, not the previous {{c3::month}}: on data with gaps, build every month first."
+
+  # ── 6. THE RUNNING TOTAL THE LESSON ENDS ON ──
+
+  - basic:
+      front: "<code>monthly</code> has <code>month</code> and <code>orders</code>. Add a running total: each month's orders plus every month's before it."
+      back: "<code>SELECT month, orders,<br>&nbsp;&nbsp;SUM(orders) OVER (ORDER BY month) AS running_total<br>FROM monthly<br>ORDER BY month;</code><br><br>The ORDER BY inside OVER is what makes the sum run: each row adds itself to the rows before it."
+
+  - basic:
+      front: "Twelve months of orders add up to 2,398. <code>SUM(orders) OVER ()</code>, with nothing inside the brackets: what is on each row?"
+      back: "2,398 on all twelve: with no ORDER BY in the OVER, every row's window is the whole year. The ORDER BY turns the year's total into a running total."
+
+  # ── 7. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+
+  - basic:
+      front: "Write the query. <code>orders</code> has <code>order_id</code> and <code>order_date</code>, for several years. For each month of 2024: its orders, the month before's, and the change in percent to one decimal. January must compare with December 2023."
+      back: "<code>WITH monthly AS (<br>&nbsp;&nbsp;SELECT date_trunc('month', order_date) AS month, COUNT(*) AS orders<br>&nbsp;&nbsp;FROM orders GROUP BY 1<br>), with_before AS (<br>&nbsp;&nbsp;SELECT month, orders, LAG(orders) OVER (ORDER BY month) AS month_before<br>&nbsp;&nbsp;FROM monthly<br>)<br>SELECT month, orders, month_before,<br>&nbsp;&nbsp;ROUND(100.0 * (orders - month_before) / month_before, 1) AS change_pct<br>FROM with_before<br>WHERE month &gt;= DATE '2024-01-01' AND month &lt; DATE '2025-01-01'<br>ORDER BY month;</code><br><br>The year filter sits outside the step that runs LAG; 100.0 keeps the decimals. (If a month can have no orders, build the months with a spine first.)"
