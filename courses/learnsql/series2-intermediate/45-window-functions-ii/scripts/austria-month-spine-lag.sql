@@ -9,6 +9,8 @@ WITH austria AS (
   LEFT JOIN austria a ON date_trunc('month', a."OrderDate") = s.month
   GROUP BY s.month
 )
-SELECT "Month", "Orders", LAG("Orders") OVER (ORDER BY "Month") AS "Month before"
+SELECT "Month", "Orders",
+       LAG("Month") OVER (ORDER BY "Month") AS "Month before",
+       LAG("Orders") OVER (ORDER BY "Month") AS "Orders before"
 FROM monthly
 ORDER BY "Month";

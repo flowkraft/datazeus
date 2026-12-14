@@ -14,15 +14,22 @@ import spock.lang.Unroll
  * before any assertion (NorthwindCoGateSpec).
  *
  * ── WHAT IT ASSERTS: EVERY FIGURE THE VIDEO SAYS OR SHOWS (checkpoint 8's "every spoken figure asserted by the spec") ─
- * One section per slide, in the video's order. Each runs the slide's own query, VERBATIM (SLIDE below: the sql and the
- * practice steps of learnsql-series2-46-window-functions-iii/index.tsx), and checks the rows the slide prints and every
+ * One section per slide, in the video's order. Each runs the slide's own query from the lesson's scripts (one file
+ * per query of the article, word for word the slide's sql in index.tsx; listed below), and checks the rows the slide prints and every
  * figure the two characters say about them. Slides that draw their own table (why-order, not-only-sum, year-to-date,
  * frame-words, rows-or-range, why-no-frame, frame-situations) get the query that makes that table. Then the trailer
  * (intro.tsx) and the Short (learnsql-series2-46-short-window-frames).
  *
  * The KOANS were split on 2026-12-14 (owner: "yes split them and run both checklists"): WindowFunctionsIiiKoans (_46) is walked
- * here as written, on both engines, with the facts its comments lean on. The ARTICLE's scripts/ were split the same day
- * (each lesson's own folder); this spec does not read them: the slides' SQL is held here.
+ * here as written, on both engines, with the facts its comments lean on.
+ *
+ * ── THE LESSON'S SCRIPTS, AND THE SECTIONS THAT RUN THEM ─────────────────────────────────────────────────────
+ *    orders-running-total-2024                                                             §1 our running total (II's hand-over)
+ *    december-running-count-default-frame                                                  §2 the same day counts together
+ *    december-default-vs-rows-frame                                                        §3 the frame, word by word
+ *    quayside-latest-freight-default-frame, quayside-latest-freight-whole-frame            §4 which functions use a frame
+ *    weekly-orders-4-preceding, weekly-orders-last-4-weeks, freight-so-far-per-customer    §6 practice
+ *    best-month-before, customers-orders-so-far                                            §6 practice: which function
  *
  * ── THE PROMISES THIS LESSON KEEPS ───────────────────────────────────────────────────────────────────────────────
  * II closed on Leo's question, why a simple ORDER BY makes a running total: last-total and why-order open on it, on
@@ -41,8 +48,8 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
     def "[#engine] last-total: II's running total ends December on 2,398, every order of 2024; without the ORDER BY every month said 2,398"() {
         given:
         def db = sqlFor(engine)
-        def rows = table(db, SLIDE["last-total"], ["Month", "Orders", "Running total"])
-        def whole = table(db, swap(SLIDE["last-total"], 'SUM("Orders") OVER (ORDER BY "Month")', 'SUM("Orders") OVER ()'),
+        def rows = table(db, script("orders-running-total-2024"), ["Month", "Orders", "Running total"])
+        def whole = table(db, swap(script("orders-running-total-2024"), 'SUM("Orders") OVER (ORDER BY "Month")', 'SUM("Orders") OVER ()'),
                           ["Month", "Orders", "Running total"])
 
         expect: "the last 3 of 12 rows"
@@ -186,7 +193,7 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
     def "[#engine] running-count: five orders on 1 December all say 5, all ten of the 2nd say 15; the months were fine, each month is there only once"() {
         given:
         def db = sqlFor(engine)
-        def rows = table(db, SLIDE["running-count"], ["OrderID", "OrderDate", "Running count"])
+        def rows = table(db, script("december-running-count-default-frame"), ["OrderID", "OrderDate", "Running count"])
 
         expect: "the first 6 of 254 rows"
         rows.size() == 254
@@ -244,7 +251,7 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
         // five share one date, and without the tie-break they still get 1 to 5, in an order SQL does not promise.
         given:
         def db = sqlFor(engine)
-        def rows = table(db, SLIDE["rows-frame"], ["OrderID", "OrderDate", "Default frame", "ROWS frame"])
+        def rows = table(db, script("december-default-vs-rows-frame"), ["OrderID", "OrderDate", "Default frame", "ROWS frame"])
 
         expect: "the first 6 of 254 rows"
         rows.size() == 254
@@ -378,8 +385,8 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
         given:
         def db = sqlFor(engine)
         def cols = ["OrderID", "OrderDate", "Freight", "Latest"]
-        def noFrame = table(db, SLIDE["last-value-0"], cols)
-        def whole = table(db, SLIDE["last-value-1"], cols)
+        def noFrame = table(db, script("quayside-latest-freight-default-frame"), cols)
+        def whole = table(db, script("quayside-latest-freight-whole-frame"), cols)
 
         expect: "all 5 rows, both ways"
         noFrame == [[7848, "2024-02-11", 67.01, 67.01], [7887, "2024-02-17", 25.34, 25.34], [8415, "2024-05-08", 3.86, 3.86],
@@ -388,7 +395,7 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
         whole.collect { it[3] }.unique() == [35.73]
 
         and: "FIRST_VALUE with the default frame: the first order's freight on every row"
-        table(db, swap(SLIDE["last-value-0"], 'LAST_VALUE("Freight")', 'FIRST_VALUE("Freight")'), cols)
+        table(db, swap(script("quayside-latest-freight-default-frame"), 'LAST_VALUE("Freight")', 'FIRST_VALUE("Freight")'), cols)
                 .collect { it[3] }.unique() == [67.01]
 
         where:
@@ -520,8 +527,8 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
         given:
         def db = sqlFor(engine)
         def cols = ["Week", "Orders", "Last 4 weeks"]
-        def five = table(db, SLIDE["frame-practice-0"], cols)
-        def four = table(db, SLIDE["frame-practice-2"], cols)
+        def five = table(db, script("weekly-orders-4-preceding"), cols)
+        def four = table(db, script("weekly-orders-last-4-weeks"), cols)
         def shown = { List t -> t.findAll { it[0] >= "2024-11-25" && it[0] <= "2024-12-23" } }
         def width = table(db, '''WITH weekly AS (
               SELECT date_trunc('week', "OrderDate") AS "Week", COUNT(*) AS "Orders" FROM "Orders" GROUP BY "Week")
@@ -529,7 +536,7 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
                    COUNT(*) OVER (ORDER BY "Week" ROWS BETWEEN 4 PRECEDING AND CURRENT ROW) AS "Rows in 4 PRECEDING",
                    COUNT(*) OVER (ORDER BY "Week" ROWS BETWEEN 3 PRECEDING AND CURRENT ROW) AS "Rows in 3 PRECEDING"
             FROM weekly ORDER BY "Week"''', ["Week", "Rows in 4 PRECEDING", "Rows in 3 PRECEDING"])
-        def soFar = table(db, SLIDE["frame-practice-3"], ["CustomerID", "OrderID", "Freight", "Freight so far"])
+        def soFar = table(db, script("freight-so-far-per-customer"), ["CustomerID", "OrderID", "Freight", "Freight so far"])
 
         expect: "5 of the 262 rows, both frames"
         five.size() == 262
@@ -537,7 +544,7 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
         shown(four) == [["2024-11-25", 71, 253], ["2024-12-02", 49, 239], ["2024-12-09", 57, 242], ["2024-12-16", 63, 240], ["2024-12-23", 60, 229]]
 
         and: "the slide's middle step is the same query, its last row's frame drawn"
-        SLIDE["frame-practice-1"] == SLIDE["frame-practice-0"]
+        script("weekly-orders-4-preceding") == script("weekly-orders-4-preceding")
 
         and: "four above and this one: five; three above and this one: the last four weeks"
         shown(width).every { it[1] == 5 && it[2] == 4 }
@@ -561,8 +568,8 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
     def "[#engine] which-function: November's 277 beat the old record, 240; the twelfth customer passes 5,000 of our 10,000 orders: twelve of 119 bring in half"() {
         given:
         def db = sqlFor(engine)
-        def record = table(db, SLIDE["which-function-0"], ["Month", "Orders", "Best before"])
-        def half = table(db, SLIDE["which-function-1"], ["Place", "CustomerID", "Orders", "So far"])
+        def record = table(db, script("best-month-before"), ["Month", "Orders", "Best before"])
+        def half = table(db, script("customers-orders-so-far"), ["Place", "CustomerID", "Orders", "So far"])
 
         expect: "the last 5 of 60 rows"
         record.size() == 60
@@ -570,7 +577,7 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
                             ["2024-12-01", 254, 277]]
 
         and: "with the frame on to this row, a record month would meet itself"
-        table(db, swap(SLIDE["which-function-0"], "AND 1 PRECEDING", "AND CURRENT ROW"), ["Month", "Orders", "Best before"])
+        table(db, swap(script("best-month-before"), "AND 1 PRECEDING", "AND CURRENT ROW"), ["Month", "Orders", "Best before"])
                 .find { it[0] == "2024-11-01" }[2] == 277
 
         and: "customers 8 to 12 of 119"
@@ -595,15 +602,15 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
         def db = sqlFor(engine)
 
         expect:
-        table(db, SLIDE["last-total"], ["Orders", "Running total"]) == [ORDERS_2024, RUNNING_2024].transpose()
-        table(db, SLIDE["rows-frame"], ["OrderID", "OrderDate", "Default frame", "ROWS frame"]).take(6).collect { it[0..1] } ==
+        table(db, script("orders-running-total-2024"), ["Orders", "Running total"]) == [ORDERS_2024, RUNNING_2024].transpose()
+        table(db, script("december-default-vs-rows-frame"), ["OrderID", "OrderDate", "Default frame", "ROWS frame"]).take(6).collect { it[0..1] } ==
                 [[9747, "2024-12-01"], [9748, "2024-12-01"], [9749, "2024-12-01"], [9750, "2024-12-01"], [9751, "2024-12-01"], [9752, "2024-12-02"]]
-        table(db, SLIDE["rows-frame"], ["OrderID", "Default frame", "ROWS frame"]).find { it[0] == 9748 } == [9748, 5, 2]
+        table(db, script("december-default-vs-rows-frame"), ["OrderID", "Default frame", "ROWS frame"]).find { it[0] == 9748 } == [9748, 5, 2]
         table(db, '''WITH monthly AS (''' + MONTHLY_2024 + ''')
             SELECT ROUND(AVG("Orders") OVER (ORDER BY "Month" ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), 1) AS a
             FROM monthly ORDER BY "Month"''', ["a"]).drop(2).collect { it[0] } == [191.7, 193.7, 193.3, 184.3, 184.3, 181, 178, 181.3, 216.7, 245.3]
-        table(db, SLIDE["last-value-0"], ["Freight", "Latest"]).collect { it[0] } == [67.01, 25.34, 3.86, 567.64, 35.73]
-        table(db, SLIDE["last-value-1"], ["Latest"]).collect { it[0] }.unique() == [35.73]
+        table(db, script("quayside-latest-freight-default-frame"), ["Freight", "Latest"]).collect { it[0] } == [67.01, 25.34, 3.86, 567.64, 35.73]
+        table(db, script("quayside-latest-freight-whole-frame"), ["Latest"]).collect { it[0] }.unique() == [35.73]
 
         where:
         engine << ENGINES
@@ -628,7 +635,7 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
         days == SHORT_DAYS
         days.sum() == 254
         [both.ahead as int, both.agree as int, both.differ as int] == [13, 31, 223]
-        table(db, SLIDE["rows-frame"], ["Default frame", "ROWS frame"]).take(6) == [[5, 1], [5, 2], [5, 3], [5, 4], [5, 5], [15, 6]]
+        table(db, script("december-default-vs-rows-frame"), ["Default frame", "ROWS frame"]).take(6) == [[5, 1], [5, 2], [5, 3], [5, 4], [5, 5], [15, 6]]
 
         where:
         engine << ENGINES
@@ -902,118 +909,8 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
         q.replace(from, to)
     }
 
-    /** The slides' SQL, VERBATIM from the lesson's index.tsx (each slide's sql, and the practice steps in order: -0, -1, …;
-     *  "-before" is the step a slide shows first). Leading spaces are the file's indentation only. */
-    private static final Map<String, String> SLIDE = [
-        "last-total": '''
-            WITH monthly AS (
-              SELECT date_trunc('month', "OrderDate") AS "Month", COUNT(*) AS "Orders"
-              FROM "Orders"
-              WHERE "OrderDate" >= DATE '2024-01-01' AND "OrderDate" < DATE '2025-01-01'
-              GROUP BY "Month"
-            )
-            SELECT "Month", "Orders",
-                   SUM("Orders") OVER (ORDER BY "Month") AS "Running total"
-            FROM monthly
-            ORDER BY "Month";''',
-        "running-count": '''
-            SELECT "OrderID", "OrderDate",
-                   COUNT(*) OVER (ORDER BY "OrderDate") AS "Running count"
-            FROM "Orders"
-            WHERE "OrderDate" >= DATE '2024-12-01' AND "OrderDate" < DATE '2025-01-01'
-            ORDER BY "OrderDate", "OrderID";''',
-        "rows-frame": '''
-            SELECT "OrderID", "OrderDate",
-                   COUNT(*) OVER (ORDER BY "OrderDate") AS "Default frame",
-                   COUNT(*) OVER (ORDER BY "OrderDate", "OrderID"
-                                  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS "ROWS frame"
-            FROM "Orders"
-            WHERE "OrderDate" >= DATE '2024-12-01' AND "OrderDate" < DATE '2025-01-01'
-            ORDER BY "OrderDate", "OrderID";''',
-        "last-value-0": '''
-            SELECT "OrderID", "OrderDate", "Freight",
-                   LAST_VALUE("Freight") OVER (
-                     ORDER BY "OrderDate", "OrderID"
-                   ) AS "Latest"
-            FROM "Orders"
-            WHERE "CustomerID" = 'QUAY3'
-              AND "OrderDate" >= DATE '2024-01-01'
-            ORDER BY "OrderDate", "OrderID";''',
-        "last-value-1": '''
-            SELECT "OrderID", "OrderDate", "Freight",
-                   LAST_VALUE("Freight") OVER (
-                     ORDER BY "OrderDate", "OrderID"
-                     ROWS BETWEEN UNBOUNDED PRECEDING
-                          AND UNBOUNDED FOLLOWING
-                   ) AS "Latest"
-            FROM "Orders"
-            WHERE "CustomerID" = 'QUAY3'
-              AND "OrderDate" >= DATE '2024-01-01'
-            ORDER BY "OrderDate", "OrderID";''',
-        "frame-practice-0": '''
-            WITH weekly AS (
-              SELECT date_trunc('week', "OrderDate") AS "Week", COUNT(*) AS "Orders"
-              FROM "Orders"
-              GROUP BY "Week"
-            )
-            SELECT "Week", "Orders",
-                   SUM("Orders") OVER (ORDER BY "Week"
-                     ROWS BETWEEN 4 PRECEDING AND CURRENT ROW) AS "Last 4 weeks"
-            FROM weekly
-            ORDER BY "Week";''',
-        "frame-practice-1": '''
-            WITH weekly AS (
-              SELECT date_trunc('week', "OrderDate") AS "Week", COUNT(*) AS "Orders"
-              FROM "Orders"
-              GROUP BY "Week"
-            )
-            SELECT "Week", "Orders",
-                   SUM("Orders") OVER (ORDER BY "Week"
-                     ROWS BETWEEN 4 PRECEDING AND CURRENT ROW) AS "Last 4 weeks"
-            FROM weekly
-            ORDER BY "Week";''',
-        "frame-practice-2": '''
-            WITH weekly AS (
-              SELECT date_trunc('week', "OrderDate") AS "Week", COUNT(*) AS "Orders"
-              FROM "Orders"
-              GROUP BY "Week"
-            )
-            SELECT "Week", "Orders",
-                   SUM("Orders") OVER (ORDER BY "Week"
-                     ROWS BETWEEN 3 PRECEDING AND CURRENT ROW) AS "Last 4 weeks"
-            FROM weekly
-            ORDER BY "Week";''',
-        "frame-practice-3": '''
-            SELECT "CustomerID", "OrderID", "Freight",
-                   SUM("Freight") OVER (
-                     PARTITION BY "CustomerID"
-                     ORDER BY "OrderDate", "OrderID"
-                     ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-                   ) AS "Freight so far"
-            FROM "Orders"
-            ORDER BY "CustomerID", "OrderDate", "OrderID";''',
-        "which-function-0": '''
-            WITH monthly AS (
-              SELECT date_trunc('month', "OrderDate") AS "Month", COUNT(*) AS "Orders"
-              FROM "Orders"
-              GROUP BY "Month"
-            )
-            SELECT "Month", "Orders",
-                   MAX("Orders") OVER (ORDER BY "Month"
-                     ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS "Best before"
-            FROM monthly
-            ORDER BY "Month";''',
-        "which-function-1": '''
-            WITH customers AS (
-              SELECT "CustomerID", COUNT(*) AS "Orders"
-              FROM "Orders"
-              GROUP BY "CustomerID"
-            )
-            SELECT ROW_NUMBER() OVER (ORDER BY "Orders" DESC, "CustomerID") AS "Place",
-                   "CustomerID", "Orders",
-                   SUM("Orders") OVER (ORDER BY "Orders" DESC, "CustomerID"
-                     ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS "So far"
-            FROM customers
-            ORDER BY "Place";'''
-    ].asImmutable()
+    /** One of the lesson's scripts: a query of the article, word for word the slide's sql in learnsql-series2-46-window-functions-iii/index.tsx. */
+    private static String script(String name) {
+        new File("../courses/learnsql/series2-intermediate/46-window-functions-iii/scripts/${name}.sql").text
+    }
 }

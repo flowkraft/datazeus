@@ -14,15 +14,24 @@ import spock.lang.Unroll
  * before any assertion (NorthwindCoGateSpec).
  *
  * ── WHAT IT ASSERTS: EVERY FIGURE THE VIDEO SAYS OR SHOWS (checkpoint 8's "every spoken figure asserted by the spec") ─
- * One section per slide, in the video's order. Each runs the slide's own query, VERBATIM (SLIDE below: the sql,
- * sqlBeforeTurn and practice steps of learnsql-series2-45-window-functions-ii/index.tsx), and checks the rows the slide
+ * One section per slide, in the video's order. Each runs the slide's own query from the lesson's scripts (one file
+ * per query of the article, word for word the slide's sql in index.tsx; listed below), and checks the rows the slide
  * prints and every figure the two characters say about them. Slides that draw their own table (four-looks,
  * how-many-back, growth-percent) get the query that makes that table. Then the trailer (intro.tsx) and the Short
  * (learnsql-series2-45-short-month-over-month).
  *
  * The KOANS were split on 2026-12-14 (owner: "yes split them and run both checklists"): WindowFunctionsIiKoans (_45) is walked
- * here as written, on both engines, with the facts its comments lean on. The ARTICLE's scripts/ were split the same day
- * (each lesson's own folder); this spec does not read them: the slides' SQL is held here.
+ * here as written, on both engines, with the facts its comments lean on.
+ *
+ * ── THE LESSON'S SCRIPTS, AND THE SECTIONS THAT RUN THEM ─────────────────────────────────────────────────────
+ *    average-freight-per-customer, average-freight-beside-each-order, average-freight-joined-back    §2 GROUP BY or a window, both ways
+ *    quayside-previous-order-subquery, quayside-previous-order-lag-in-where,
+ *    quayside-previous-order-lag, quayside-days-between-orders                                       §4 LAG, and the WHERE that runs first
+ *    price-changes, price-valid-until-lead, first-price-per-product, price-change-lag,
+ *    price-change-old-and-new                                                                        §5 practice: price changes
+ *    month-over-month-and-year-over-year                                                             §7 how much did we grow
+ *    austria-lag-previous-row, austria-month-spine-lag                                               §8 one row back, not one month
+ *    orders-running-total-2024                                                                       §9 a running total (2·40's hand-over)
  *
  * ── THE PROMISES THIS LESSON KEEPS, ASSERTED AGAINST THE LESSONS THAT MADE THEM ────────────────────────────────────
  * Series 2 · 25 put each of Quayside Wholefoods' 2024 orders beside the one before with a correlated subquery and
@@ -77,8 +86,8 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
     def "[#engine] gut-practice: each customer's average freight is 119 rows for 119 customers; each order beside it is 10,000 rows"() {
         given:
         def db = sqlFor(engine)
-        def perCustomer = table(db, SLIDE["gut-practice-0"], ["CustomerID", "Average freight"])
-        def perOrder = table(db, SLIDE["gut-practice-1"], ["CustomerID", "OrderID", "Freight", "Average freight"])
+        def perCustomer = table(db, script("average-freight-per-customer"), ["CustomerID", "Average freight"])
+        def perOrder = table(db, script("average-freight-beside-each-order"), ["CustomerID", "OrderID", "Freight", "Average freight"])
         def avg = perCustomer.collectEntries { [(it[0]): it[1]] }
 
         expect: "the first 5 of 119 rows"
@@ -101,8 +110,8 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
         given:
         def db = sqlFor(engine)
         def cols = ["CustomerID", "OrderID", "Freight", "Average freight"]
-        def joined = table(db, SLIDE["both-ways"], cols)
-        def window = table(db, SLIDE["both-ways-before"], cols)
+        def joined = table(db, script("average-freight-joined-back"), cols)
+        def window = table(db, script("average-freight-beside-each-order"), cols)
 
         expect:
         joined.size() == 10000
@@ -111,8 +120,8 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
                            ["ALPI1", 216, 45.97, 68.59], ["ALPI1", 330, 33.57, 68.59]]
 
         and: "1 read of the Orders table on the left, 2 on the right (the slide's two counters)"
-        SLIDE["both-ways-before"].count('"Orders"') == 1
-        SLIDE["both-ways"].count('"Orders"') == 2
+        script("average-freight-beside-each-order").count('"Orders"') == 1
+        script("average-freight-joined-back").count('"Orders"') == 2
 
         where:
         engine << ENGINES
@@ -164,8 +173,8 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
         given:
         def db = sqlFor(engine)
         def cols = ["OrderID", "OrderDate", "Previous order"]
-        def right = table(db, SLIDE["previous-order-where"], cols)
-        def left = table(db, SLIDE["previous-order-where-before"], cols)
+        def right = table(db, script("quayside-previous-order-lag-in-where"), cols)
+        def left = table(db, script("quayside-previous-order-subquery"), cols)
 
         expect: "the first 3 of 5 rows, as shown"
         right.size() == 5
@@ -188,8 +197,8 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
         given:
         def db = sqlFor(engine)
         def cols = ["OrderID", "OrderDate", "Previous order"]
-        def lag = table(db, SLIDE["previous-order-lag"], cols)
-        def subquery = table(db, SLIDE["previous-order-lag-before"], cols)
+        def lag = table(db, script("quayside-previous-order-lag"), cols)
+        def subquery = table(db, script("quayside-previous-order-subquery"), cols)
 
         expect:
         lag == [[7848, "2024-02-11", "2023-12-03"], [7887, "2024-02-17", "2024-02-11"], [8415, "2024-05-08", "2024-02-17"],
@@ -208,11 +217,12 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
     def "[#engine] days-since: Quayside's gaps are 70 days, then 6, then 81, then 11 and 45; twice more than two months"() {
         given:
         def db = sqlFor(engine)
-        def rows = table(db, SLIDE["days-since"], ["OrderID", "OrderDate", "Days since"])
+        def rows = table(db, script("quayside-days-between-orders"), ["OrderID", "OrderDate", "Previous order", "Days since"])
 
-        expect: "all 5 rows"
-        rows == [[7848, "2024-02-11", 70], [7887, "2024-02-17", 6], [8415, "2024-05-08", 81], [8472, "2024-05-19", 11], [8742, "2024-07-03", 45]]
-        rows.collect { it[2] }.findAll { it > 62 } == [70, 81]
+        expect: "all 5 rows, each order beside the one before it and the days between"
+        rows == [[7848, "2024-02-11", "2023-12-03", 70], [7887, "2024-02-17", "2024-02-11", 6], [8415, "2024-05-08", "2024-02-17", 81],
+                 [8472, "2024-05-19", "2024-05-08", 11], [8742, "2024-07-03", "2024-05-19", 45]]
+        rows.collect { it[3] }.findAll { it > 62 } == [70, 81]
 
         where:
         engine << ENGINES
@@ -224,11 +234,11 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
     def "[#engine] new-practice: 255 price changes; product 1 changed three times, 6.15 to 7.27, still today's price; product 4 got cheaper twice"() {
         given:
         def db = sqlFor(engine)
-        def all = table(db, SLIDE["new-practice-0"], ["ProductID", "ChangedDate", "OldPrice", "NewPrice"])
-        def valid = table(db, SLIDE["new-practice-1"], ["ProductID", "ChangedDate", "NewPrice", "Valid until"])
-        def first = table(db, SLIDE["new-practice-2"], ["ProductID", "ChangedDate", "NewPrice", "First price"])
-        def lagged = db.rows(SLIDE["new-practice-3"]).collect { [it.ProductID as int, day(it.ChangedDate), cell(it.NewPrice), money(it.Change)] }
-        def simple = db.rows(SLIDE["new-practice-4"]).collect { [it.ProductID as int, day(it.ChangedDate), cell(it.OldPrice), cell(it.NewPrice), money(it.Change)] }
+        def all = table(db, script("price-changes"), ["ProductID", "ChangedDate", "OldPrice", "NewPrice"])
+        def valid = table(db, script("price-valid-until-lead"), ["ProductID", "ChangedDate", "NewPrice", "Valid until"])
+        def first = table(db, script("first-price-per-product"), ["ProductID", "ChangedDate", "NewPrice", "First price"])
+        def lagged = db.rows(script("price-change-lag")).collect { [it.ProductID as int, day(it.ChangedDate), cell(it.NewPrice), money(it.Change)] }
+        def simple = db.rows(script("price-change-old-and-new")).collect { [it.ProductID as int, day(it.ChangedDate), cell(it.OldPrice), cell(it.NewPrice), money(it.Change)] }
 
         expect: "the table, the first 6 of 255 rows"
         all.size() == 255
@@ -341,7 +351,7 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
     def "[#engine] month-and-year: January's 189 beside that December's 234; December 8.3 percent down on November and 8.5 up on last December; November 277 (2·30 kept)"() {
         given:
         def db = sqlFor(engine)
-        def rows = table(db, SLIDE["month-and-year"], ["Month", "Orders", "Month before", "Year before", "Month %", "Year %"])
+        def rows = table(db, script("month-over-month-and-year-over-year"), ["Month", "Orders", "Month before", "Year before", "Month %", "Year %"])
         def selfJoin = table(db, '''WITH monthly AS (
                                       SELECT date_trunc('month', "OrderDate") AS m, COUNT(*) AS n FROM "Orders" GROUP BY 1)
                                     SELECT cur.m AS m, cur.n AS n, prev.n AS before
@@ -369,8 +379,8 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
         given:
         def db = sqlFor(engine)
         def cols = ["Month", "Orders", "Month before", "Orders before"]
-        def wrong = table(db, SLIDE["austria-lag-before"], cols)
-        def spine = table(db, SLIDE["austria-lag"], cols)
+        def wrong = table(db, script("austria-lag-previous-row"), cols)
+        def spine = table(db, script("austria-month-spine-lag"), cols)
 
         expect: "his query: the first 3 of 6 rows"
         wrong.size() == 6
@@ -392,8 +402,8 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
     def "[#engine] window-moves: the running total ends December on 2,398, every order of 2024; without the ORDER BY every month says 2,398"() {
         given:
         def db = sqlFor(engine)
-        def rows = table(db, SLIDE["window-moves"], ["Month", "Orders", "Running total"])
-        def whole = table(db, swap(SLIDE["window-moves"], 'SUM("Orders") OVER (ORDER BY "Month")', 'SUM("Orders") OVER ()'),
+        def rows = table(db, script("orders-running-total-2024"), ["Month", "Orders", "Running total"])
+        def whole = table(db, swap(script("orders-running-total-2024"), 'SUM("Orders") OVER (ORDER BY "Month")', 'SUM("Orders") OVER ()'),
                           ["Month", "Orders", "Running total"])
 
         expect: "the last 3 of 12 rows"
@@ -417,16 +427,16 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
         // learnsql-series2-45-window-functions-ii/intro.tsx draws QUAY, YEAR (December 2023 .. December 2024) and AUSTRIA.
         given:
         def db = sqlFor(engine)
-        def year = table(db, SLIDE["month-and-year"], ["Month", "Orders", "Month before", "Year before", "Month %", "Year %"])
+        def year = table(db, script("month-over-month-and-year-over-year"), ["Month", "Orders", "Month before", "Year before", "Month %", "Year %"])
 
         expect:
-        table(db, SLIDE["previous-order-where"], ["OrderID", "Previous order"])[0] == [7848, null]
-        table(db, SLIDE["previous-order-lag"], ["OrderID", "OrderDate"]) ==
+        table(db, script("quayside-previous-order-lag-in-where"), ["OrderID", "Previous order"])[0] == [7848, null]
+        table(db, script("quayside-previous-order-lag"), ["OrderID", "OrderDate"]) ==
                 [[7848, "2024-02-11"], [7887, "2024-02-17"], [8415, "2024-05-08"], [8472, "2024-05-19"], [8742, "2024-07-03"]]
         [234] + year.collect { it[1] } == [234, 189, 182, 204, 195, 181, 177, 195, 171, 168, 205, 277, 254]
         year[11][2..5] == [277, 234, -8.3, 8.5]
-        table(db, SLIDE["austria-lag"], ["Orders"]).collect { it[0] } == AUSTRIA_2024
-        table(db, SLIDE["austria-lag-before"], ["Month", "Month before"])[1] == ["2024-08-01", "2024-02-01"]
+        table(db, script("austria-month-spine-lag"), ["Orders"]).collect { it[0] } == AUSTRIA_2024
+        table(db, script("austria-lag-previous-row"), ["Month", "Month before"])[1] == ["2024-08-01", "2024-02-01"]
 
         where:
         engine << ENGINES
@@ -437,7 +447,7 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
         // shorts/learnsql-series2-45-short-month-over-month draws MONTHS and ORDERS; its DATA_OK checks the growth.
         given:
         def db = sqlFor(engine)
-        def year = table(db, SLIDE["month-and-year"], ["Month", "Orders", "Month before", "Year before", "Month %", "Year %"])
+        def year = table(db, script("month-over-month-and-year-over-year"), ["Month", "Orders", "Month before", "Year before", "Month %", "Year %"])
 
         expect:
         year.drop(5).collect { it[1] } == [177, 195, 171, 168, 205, 277, 254]
@@ -690,181 +700,8 @@ class WindowFunctionsIISpec extends NorthwindCoGateSpec {
         q.replace(from, to)
     }
 
-    /** The slides' SQL, VERBATIM from the lesson's index.tsx (each slide's sql, and the practice steps in order: -0, -1, …;
-     *  "-before" is the step a slide shows first). Leading spaces are the file's indentation only. */
-    private static final Map<String, String> SLIDE = [
-        "gut-practice-0": '''
-            SELECT "CustomerID",
-                   ROUND(AVG("Freight"), 2) AS "Average freight"
-            FROM "Orders"
-            GROUP BY "CustomerID"
-            ORDER BY "CustomerID";''',
-        "gut-practice-1": '''
-            SELECT "CustomerID", "OrderID", "Freight",
-                   ROUND(AVG("Freight") OVER (
-                     PARTITION BY "CustomerID"
-                   ), 2) AS "Average freight"
-            FROM "Orders"
-            ORDER BY "CustomerID", "OrderID";''',
-        "both-ways": '''
-            SELECT o."CustomerID", o."OrderID", o."Freight",
-                   a."Average freight"
-            FROM "Orders" o
-            JOIN (SELECT "CustomerID",
-                         ROUND(AVG("Freight"), 2) AS "Average freight"
-                  FROM "Orders"
-                  GROUP BY "CustomerID") a
-              ON a."CustomerID" = o."CustomerID"
-            ORDER BY o."CustomerID", o."OrderID";''',
-        "both-ways-before": '''
-            SELECT "CustomerID", "OrderID", "Freight",
-                   ROUND(AVG("Freight") OVER (
-                     PARTITION BY "CustomerID"
-                   ), 2) AS "Average freight"
-            FROM "Orders"
-            ORDER BY "CustomerID", "OrderID";''',
-        "previous-order-where": '''
-            SELECT "OrderID", "OrderDate",
-                   LAG("OrderDate") OVER (ORDER BY "OrderDate", "OrderID")
-                     AS "Previous order"
-            FROM "Orders"
-            WHERE "CustomerID" = 'QUAY3'
-              AND "OrderDate" >= DATE '2024-01-01'
-            ORDER BY "OrderDate", "OrderID";''',
-        "previous-order-where-before": '''
-            SELECT o."OrderID", o."OrderDate",
-              (SELECT MAX(p."OrderDate") FROM "Orders" p
-                WHERE p."CustomerID" = o."CustomerID"
-                  AND p."OrderDate" < o."OrderDate") AS "Previous order"
-            FROM "Orders" o WHERE o."CustomerID" = 'QUAY3'
-              AND o."OrderDate" >= DATE '2024-01-01'
-            ORDER BY o."OrderDate";''',
-        "previous-order-lag": '''
-            WITH quay AS (
-              SELECT "OrderID", "OrderDate",
-                     LAG("OrderDate") OVER (ORDER BY "OrderDate", "OrderID")
-                       AS "Previous order"
-              FROM "Orders"
-              WHERE "CustomerID" = 'QUAY3'
-            )
-            SELECT * FROM quay
-            WHERE "OrderDate" >= DATE '2024-01-01'
-            ORDER BY "OrderDate", "OrderID";''',
-        "previous-order-lag-before": '''
-            SELECT o."OrderID", o."OrderDate",
-              (SELECT MAX(p."OrderDate") FROM "Orders" p
-                WHERE p."CustomerID" = o."CustomerID"
-                  AND p."OrderDate" < o."OrderDate") AS "Previous order"
-            FROM "Orders" o WHERE o."CustomerID" = 'QUAY3'
-              AND o."OrderDate" >= DATE '2024-01-01'
-            ORDER BY o."OrderDate";''',
-        "days-since": '''
-            WITH quay AS (
-              SELECT "OrderID", "OrderDate",
-                     LAG("OrderDate") OVER (ORDER BY "OrderDate", "OrderID") AS "Previous order"
-              FROM "Orders"
-              WHERE "CustomerID" = 'QUAY3'
-            )
-            SELECT "OrderID", "OrderDate",
-                   CAST("OrderDate" AS DATE) - CAST("Previous order" AS DATE) AS "Days since"
-            FROM quay
-            WHERE "OrderDate" >= DATE '2024-01-01'
-            ORDER BY "OrderDate", "OrderID";''',
-        "new-practice-0": '''
-            SELECT "ProductID", "ChangedDate",
-                   "OldPrice", "NewPrice"
-            FROM "PriceChanges"
-            ORDER BY "ProductID", "ChangedDate";''',
-        "new-practice-1": '''
-            SELECT "ProductID", "ChangedDate", "NewPrice",
-                   LEAD("ChangedDate") OVER (
-                     PARTITION BY "ProductID"
-                     ORDER BY "ChangedDate"
-                   ) AS "Valid until"
-            FROM "PriceChanges"
-            ORDER BY "ProductID", "ChangedDate";''',
-        "new-practice-2": '''
-            SELECT "ProductID", "ChangedDate", "NewPrice",
-                   FIRST_VALUE("OldPrice") OVER (
-                     PARTITION BY "ProductID"
-                     ORDER BY "ChangedDate"
-                   ) AS "First price"
-            FROM "PriceChanges"
-            ORDER BY "ProductID", "ChangedDate";''',
-        "new-practice-3": '''
-            SELECT "ProductID", "ChangedDate", "NewPrice",
-                   "NewPrice" - LAG("NewPrice") OVER (
-                     PARTITION BY "ProductID"
-                     ORDER BY "ChangedDate"
-                   ) AS "Change"
-            FROM "PriceChanges"
-            ORDER BY "ProductID", "ChangedDate";''',
-        "new-practice-4": '''
-            SELECT "ProductID", "ChangedDate",
-                   "OldPrice", "NewPrice",
-                   "NewPrice" - "OldPrice" AS "Change"
-            FROM "PriceChanges"
-            ORDER BY "ProductID", "ChangedDate";''',
-        "month-and-year": '''
-            WITH monthly AS (
-              SELECT date_trunc('month', "OrderDate") AS "Month", COUNT(*) AS "Orders"
-              FROM "Orders"
-              GROUP BY "Month"
-            ), compared AS (
-              SELECT "Month", "Orders",
-                     LAG("Orders", 1) OVER (ORDER BY "Month") AS "Month before",
-                     LAG("Orders", 12) OVER (ORDER BY "Month") AS "Year before"
-              FROM monthly
-            )
-            SELECT "Month", "Orders", "Month before", "Year before",
-                   ROUND(100.0 * ("Orders" - "Month before") / "Month before", 1) AS "Month %",
-                   ROUND(100.0 * ("Orders" - "Year before") / "Year before", 1) AS "Year %"
-            FROM compared
-            WHERE "Month" >= DATE '2024-01-01'
-            ORDER BY "Month";''',
-        "austria-lag": '''
-            WITH austria AS (
-              SELECT o."OrderID", o."OrderDate"
-              FROM "Orders" o JOIN "Customers" c ON c."CustomerID" = o."CustomerID"
-              WHERE c."Country" = 'Austria'
-            ), monthly AS (
-              SELECT s.month AS "Month", COUNT(a."OrderID") AS "Orders"
-              FROM generate_series(TIMESTAMP '2024-01-01', TIMESTAMP '2024-12-01',
-                                   INTERVAL '1 month') AS s(month)
-              LEFT JOIN austria a ON date_trunc('month', a."OrderDate") = s.month
-              GROUP BY s.month
-            )
-            SELECT "Month", "Orders",
-                   LAG("Month") OVER (ORDER BY "Month") AS "Month before",
-                   LAG("Orders") OVER (ORDER BY "Month") AS "Orders before"
-            FROM monthly
-            ORDER BY "Month";''',
-        "austria-lag-before": '''
-            WITH monthly AS (
-              SELECT date_trunc('month', o."OrderDate") AS "Month", COUNT(*) AS "Orders"
-              FROM "Orders" o
-              JOIN "Customers" c ON c."CustomerID" = o."CustomerID"
-              WHERE c."Country" = 'Austria'
-              GROUP BY "Month"
-            ), with_before AS (
-              SELECT "Month", "Orders",
-                     LAG("Month") OVER (ORDER BY "Month") AS "Month before",
-                     LAG("Orders") OVER (ORDER BY "Month") AS "Orders before"
-              FROM monthly
-            )
-            SELECT * FROM with_before
-            WHERE "Month" >= DATE '2024-01-01'
-            ORDER BY "Month";''',
-        "window-moves": '''
-            WITH monthly AS (
-              SELECT date_trunc('month', "OrderDate") AS "Month", COUNT(*) AS "Orders"
-              FROM "Orders"
-              WHERE "OrderDate" >= DATE '2024-01-01' AND "OrderDate" < DATE '2025-01-01'
-              GROUP BY "Month"
-            )
-            SELECT "Month", "Orders",
-                   SUM("Orders") OVER (ORDER BY "Month") AS "Running total"
-            FROM monthly
-            ORDER BY "Month";'''
-    ].asImmutable()
+    /** One of the lesson's scripts: a query of the article, word for word the slide's sql in learnsql-series2-45-window-functions-ii/index.tsx. */
+    private static String script(String name) {
+        new File("../courses/learnsql/series2-intermediate/45-window-functions-ii/scripts/${name}.sql").text
+    }
 }

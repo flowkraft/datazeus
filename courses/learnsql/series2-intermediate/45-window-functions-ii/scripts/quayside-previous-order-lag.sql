@@ -1,6 +1,7 @@
 WITH quay AS (
   SELECT "OrderID", "OrderDate",
-         LAG("OrderDate") OVER (ORDER BY "OrderDate", "OrderID") AS "Previous order"
+         LAG("OrderDate") OVER (ORDER BY "OrderDate", "OrderID")
+           AS "Previous order"
   FROM "Orders"
   WHERE "CustomerID" = 'QUAY3'
 )
