@@ -31,6 +31,7 @@ import spock.lang.Unroll
  *    december-default-vs-rows-frame                                                        §3 the frame, word by word
  *    quayside-latest-freight-default-frame, quayside-latest-freight-whole-frame            §4 which functions use a frame
  *    weekly-orders-4-preceding, weekly-orders-last-4-weeks, freight-so-far-per-customer    §6 practice
+ *    weekly-orders-last-4-weeks-range                                                      §6 practice: RANGE, by the date
  *    best-month-before, customers-orders-so-far                                            §6 practice: which function
  *
  * ── THE PROMISES THIS LESSON KEEPS ───────────────────────────────────────────────────────────────────────────────
@@ -522,12 +523,21 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
     // --- 6. PRACTICE ----------------------------------------------------------------------------------------------
 
     @Unroll
-    def "[#engine] frame-practice: 4 PRECEDING holds five weeks, 3 PRECEDING the four; the column she promised, each customer's freight so far"() {
+    def "[#engine] frame-practice: 4 PRECEDING holds five weeks, 3 PRECEDING the four, RANGE '3 weeks' the same four by the date; the column she promised, each customer's freight so far"() {
         given:
         def db = sqlFor(engine)
         def cols = ["Week", "Orders", "Last 4 weeks"]
         def five = table(db, script("weekly-orders-4-preceding"), cols)
         def four = table(db, script("weekly-orders-last-4-weeks"), cols)
+        def byDate = table(db, script("weekly-orders-last-4-weeks-range"), cols)
+        def gap = table(db, '''WITH weekly AS (
+              SELECT date_trunc('week', "OrderDate") AS "Week", COUNT(*) AS "Orders" FROM "Orders"
+              WHERE "OrderDate" < DATE '2024-12-09' OR "OrderDate" >= DATE '2024-12-16'
+              GROUP BY "Week")
+            SELECT "Week",
+                   SUM("Orders") OVER (ORDER BY "Week" ROWS BETWEEN 3 PRECEDING AND CURRENT ROW) AS "ROWS",
+                   SUM("Orders") OVER (ORDER BY "Week" RANGE BETWEEN INTERVAL '3 weeks' PRECEDING AND CURRENT ROW) AS "RANGE"
+            FROM weekly ORDER BY "Week"''', ["Week", "ROWS", "RANGE"])
         def shown = { List t -> t.findAll { it[0] >= "2024-11-25" && it[0] <= "2024-12-23" } }
         def width = table(db, '''WITH weekly AS (
               SELECT date_trunc('week', "OrderDate") AS "Week", COUNT(*) AS "Orders" FROM "Orders" GROUP BY "Week")
@@ -544,6 +554,12 @@ class WindowFunctionsIIISpec extends NorthwindCoGateSpec {
 
         and: "the slide's middle step is the same query, its last row's frame drawn"
         script("weekly-orders-4-preceding") == script("weekly-orders-4-preceding")
+
+        and: "her way out, RANGE with INTERVAL '3 weeks': each week is a Monday, so it goes back three weeks by the date; no week is missing, so all 262 rows say what 3 PRECEDING says"
+        byDate == four
+
+        and: "with a week missing they part ways: without the week of 9 December, 16 December says 248 with ROWS (a fifth calendar week) and 183 with RANGE"
+        gap.find { it[0] == "2024-12-16" } == ["2024-12-16", 248, 183]
 
         and: "four above and this one: five; three above and this one: the last four weeks"
         shown(width).every { it[1] == 5 && it[2] == 4 }

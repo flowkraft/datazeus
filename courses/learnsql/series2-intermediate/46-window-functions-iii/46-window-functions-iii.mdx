@@ -769,6 +769,14 @@ ORDER BY "OrderDate", "OrderID";
 
 <Beat title="ROWS or RANGE?" />
 
+{/* reword:rows-or-range:0 47980d47 */}
+<Say who="leo" pose="questioning">
+
+**Sometimes I see RANGE where I'd write ROWS. What's the difference?**
+
+</Say>
+{/* /reword */}
+
 **Iberian Pantry's orders of 2022: how many so far?**
 
 ```sql fragment ansi="ROWS BETWEEN"
@@ -779,18 +787,10 @@ COUNT(*) OVER (
 )
 ```
 
-{/* reword:rows-or-range:0 47980d47 */}
-<Say who="leo" pose="questioning">
-
-**Sometimes I see RANGE where I'd write ROWS. What's the difference?**
-
-</Say>
-{/* /reword */}
-
-{/* reword:rows-or-range:1 f40399f8 */}
+{/* reword:rows-or-range:1 2b813a7e */}
 <Say who="mnemosyne" pose="pointing-right">
 
-**Leo, both go from the first row to this one, but 'this one' means something different. Take Iberian Pantry's orders of 2022 and stand on order 4582, from the 18th of August. ROWS counts rows, so it stops at this row: 2 orders.**
+**Leo, both go from the first row to this one, but when two orders share a date, 'this one' means something different. Take Iberian Pantry's orders of 2022 and stand on order 4582, from the 18th of August. ROWS counts rows, so it stops at this row: 2 orders.**
 
 </Say>
 {/* /reword */}
@@ -961,7 +961,7 @@ RANGE BETWEEN INTERVAL '30 days' PRECEDING
 {/* keep:rows-or-range:end */}
 <Point title="SQL point" side="left">
 
-RANGE takes in every row whose ORDER BY value equals the current row's, so rows that tie get one figure between them. ROWS counts the rows one by one, so it needs an order that cannot tie: with `"OrderDate"` alone, the five orders of 1 December are counted in an order each database picks for itself, and PostgreSQL and DuckDB number them differently. With `"OrderDate", "OrderID"` nothing ties, and RANGE gives the same counts as ROWS.
+RANGE takes in every row whose ORDER BY value equals the current row's, so rows that tie get one figure between them. ROWS counts the rows one by one, so it needs an order that cannot tie: with `"OrderDate"` alone, the five orders of 1 December still get 1 to 5, but nothing says which of them comes first. With `"OrderDate", "OrderID"` nothing ties, and RANGE gives the same counts as ROWS.
 
 </Point>
 {/* /keep */}
@@ -1516,7 +1516,7 @@ FROM weekly
 ORDER BY "Week";
 ```
 
-<ResultCard label={"the frame of the last row"} spec={{"columns":["Week","Orders","Last 4 weeks"],"rows":[["2024-11-25 00:00:00.000",71,313],["2024-12-02 00:00:00.000",49,302],["2024-12-09 00:00:00.000",57,296],["2024-12-16 00:00:00.000",63,305],["2024-12-23 00:00:00.000",60,300]],"highlight":{"row":0,"rows":[0,1,2,3,4],"col":2,"tone":"pick","alsoColumns":[{"col":2,"tone":"pick"}]}}} />
+<ResultCard label={"the frame of the week of 23 December"} spec={{"columns":["Week","Orders","Last 4 weeks"],"rows":[["2024-11-25 00:00:00.000",71,313],["2024-12-02 00:00:00.000",49,302],["2024-12-09 00:00:00.000",57,296],["2024-12-16 00:00:00.000",63,305],["2024-12-23 00:00:00.000",60,300]],"highlight":{"row":0,"rows":[0,1,2,3,4],"col":2,"tone":"pick","alsoColumns":[{"col":2,"tone":"pick"}]}}} />
 
 <Say who="mnemosyne" pose="questioning">
 
@@ -1552,15 +1552,39 @@ FROM weekly
 ORDER BY "Week";
 ```
 
-<ResultCard label={"the frame of the last row"} spec={{"columns":["Week","Orders","Last 4 weeks"],"rows":[["2024-11-25 00:00:00.000",71,253],["2024-12-02 00:00:00.000",49,239],["2024-12-09 00:00:00.000",57,242],["2024-12-16 00:00:00.000",63,240],["2024-12-23 00:00:00.000",60,229]],"highlight":{"row":1,"rows":[1,2,3,4],"col":2,"tone":"pick","alsoColumns":[{"col":2,"tone":"pick"}]}}} />
+<ResultCard label={"the frame of the week of 23 December"} spec={{"columns":["Week","Orders","Last 4 weeks"],"rows":[["2024-11-25 00:00:00.000",71,253],["2024-12-02 00:00:00.000",49,239],["2024-12-09 00:00:00.000",57,242],["2024-12-16 00:00:00.000",63,240],["2024-12-23 00:00:00.000",60,229]],"highlight":{"row":1,"rows":[1,2,3,4],"col":2,"tone":"pick","alsoColumns":[{"col":2,"tone":"pick"}]}}} />
 
-{/* reword:frame-practice:4 8205506e */}
+{/* reword:frame-practice:4 28739ba8 */}
 <Say who="mnemosyne" pose="questioning">
 
-**Right, as long as no week is missing: ROWS counts rows, not weeks.** It's the same trap as LAG with Austria's missing months.
+**Right, as long as no week is missing: ROWS counts rows, not weeks.** It's the same trap as LAG with Austria's missing months. If a week could be missing, write RANGE instead: INTERVAL '3 weeks' PRECEDING goes back three weeks by the date, not three rows.
 
 </Say>
 {/* /reword */}
+
+```sql fragment ansi="RANGE BETWEEN"
+SUM("Orders") OVER (
+    ORDER BY "Week"
+    RANGE BETWEEN INTERVAL '3 weeks' PRECEDING
+          AND CURRENT ROW
+)
+```
+
+```sql {7-9}#good
+WITH weekly AS (
+  SELECT date_trunc('week', "OrderDate") AS "Week", COUNT(*) AS "Orders"
+  FROM "Orders"
+  GROUP BY "Week"
+)
+SELECT "Week", "Orders",
+       SUM("Orders") OVER (ORDER BY "Week"
+         RANGE BETWEEN INTERVAL '3 weeks' PRECEDING
+               AND CURRENT ROW) AS "Last 4 weeks"
+FROM weekly
+ORDER BY "Week";
+```
+
+<ResultCard label={"the frame of the week of 23 December"} spec={{"columns":["Week","Orders","Last 4 weeks"],"rows":[["2024-11-25 00:00:00.000",71,253],["2024-12-02 00:00:00.000",49,239],["2024-12-09 00:00:00.000",57,242],["2024-12-16 00:00:00.000",63,240],["2024-12-23 00:00:00.000",60,229]],"highlight":{"row":1,"rows":[1,2,3,4],"col":2,"tone":"pick","alsoColumns":[{"col":2,"tone":"pick"}]}}} />
 
 <Say who="mnemosyne" pose="questioning">
 
@@ -1572,7 +1596,7 @@ ORDER BY "Week";
 
 <Say who="leo" pose="thinking">
 
-**That's a running SUM again, with a window for each customer, from the first order to this one.** A customer can place two orders on the same day, so I write ROWS, and the order ID after the date.
+**That's a running SUM again, with a window for each customer, from the first order to this one.** A customer can place two orders on the same day, so I put the order ID after the date.
 
 </Say>
 
@@ -1709,10 +1733,10 @@ SUM("Orders") OVER (
 
 </Say>
 
-{/* reword:which-function:7 eb42cf46 */}
+{/* reword:which-function:7 95a033b0 */}
 <Say who="leo" pose="excited">
 
-**With the default, RANGE, they'd come in together. So I write ROWS, and the customer ID after the orders.**
+**With the default, RANGE, they'd come in together. So I put the customer ID after the number of orders, and they come in one at a time.**
 
 </Say>
 {/* /reword */}
@@ -1758,7 +1782,7 @@ The twelfth customer passes 5,000: these twelve of our 119 customers bring in ha
 
 <Say who="mnemosyne" pose="questioning">
 
-**Leo, before we finish, four rules to remember. What does each row look at: its window, one other row, its place, or a frame?** An ORDER BY in the brackets makes a line, and with no frame, the frame goes from the first row to this one, ties included. When rows can share a date, write ROWS. And LAST_VALUE needs a frame to the last row.
+**Leo, before we finish, four rules to remember. What does each row look at: its window, one other row, its place, or a frame?** An ORDER BY in the brackets makes a line, and with no frame, the frame goes from the first row to this one, ties included. To count one row at a time, also order by a column with no ties, like the order ID. To go back a number of rows, write ROWS; to go back a distance, like 30 days, write RANGE. And LAST_VALUE needs a frame to the last row.
 
 </Say>
 
