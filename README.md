@@ -22,11 +22,11 @@ green when you get it right.
      The URL is https://datapallas.com/academy/<course>/<slug> and the title is the
      one in that course's curriculum.yaml — a wrong one here is a dead link in the most
      visible part of the page. -->
+- **2026-12-15** — [Window Functions III: Running Totals & Frames — ROWS vs RANGE](https://datapallas.com/academy/learn-sql/window-functions-iii)  ·  *Intermediate SQL*
 - **2026-12-14** — [Window Functions II: LAG, LEAD & Month over Month — How Much Did We Grow?](https://datapallas.com/academy/learn-sql/window-functions-ii)  ·  *Intermediate SQL*
 - **2026-12-10** — [String Functions, LIKE & Regex — Clean Up Messy Real-World Data](https://datapallas.com/academy/learn-sql/string-functions-and-regex)  ·  *Intermediate SQL*
 - **2026-12-10** — [Learn SQL in 20 Minutes (Part 1/3): SELECT, WHERE, ORDER BY](https://datapallas.com/academy/learn-sql/in-20minutes-1)  ·  *Learn SQL in 20 Minutes*
 - **2026-12-09** — [Window Functions I: OVER, PARTITION BY & ROW_NUMBER — The Latest Row per Customer](https://datapallas.com/academy/learn-sql/window-functions-i)  ·  *Intermediate SQL*
-- **2026-12-08** — [Self-JOINs & Hierarchies — Relating Rows to Other Rows in the Same Table](https://datapallas.com/academy/learn-sql/self-joins-and-hierarchies)  ·  *Intermediate SQL*
 
 ⭐ **Star this repo** so you don't miss new lessons.
 
