@@ -1,0 +1,637 @@
+---
+title: "UNION, INTERSECT, EXCEPT — Stacking and Reconciling Result Sets"
+description: "Stack two result sets into one list with UNION ALL, remove copies only on purpose with UNION, keep to the column rules, find what two lists share with INTERSECT and what one has and the other does not with EXCEPT, both ways round, and check that the parts add up to the whole."
+topic: "learn-sql"
+tags: ["sql", "intermediate", "union", "union-all", "intersect", "except", "set-operations"]
+level: "intermediate"
+module: "series2-intermediate"
+order: 48
+date: "2026-12-04"
+published: false
+videoId: "learnsql-series2-48-set-operations"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:predict, koan:choose — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series2/_48/SetOperationsKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+Seven tables carry this lesson. **Customers** and **Suppliers** each have a company name and a country: the first lists are stacked from them, so they are not related to each other at all. **Orders** has one row per order, with its status and, when one was recorded, its ship date. **Order Details** has one row per product on an order, with its price, quantity and discount; **Products** and **Categories** give each product its category, for the sales report. **CourierConfirmations** is the file Speedy Express sent: one row per delivery it confirms, with the order it was for.
+
+<DataModel tables={[{"name":"Customers","x":10,"y":20,"cols":["CustomerID","CompanyName","Country"],"keys":["CustomerID"]},{"name":"Suppliers","x":10,"y":180,"cols":["SupplierID","CompanyName","Country"],"keys":["SupplierID"],"alone":true},{"name":"Orders","x":277,"y":20,"cols":["OrderID","CustomerID","OrderDate","ShippedDate","Status"],"keys":["OrderID"]},{"name":"Order Details","x":543,"y":20,"cols":["OrderID","ProductID","UnitPrice","Quantity","Discount"]},{"name":"CourierConfirmations","x":810,"y":20,"cols":["OrderID","ReceivedDate"]},{"name":"Products","x":810,"y":190,"cols":["ProductID","CategoryID"],"keys":["ProductID"]},{"name":"Categories","x":543,"y":212,"cols":["CategoryID","CategoryName"],"keys":["CategoryID"]}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]},{"from":["Orders","OrderID"],"to":["Order Details","OrderID"]},{"from":["Orders","OrderID"],"to":["CourierConfirmations","OrderID"]},{"from":["Products","ProductID"],"to":["Order Details","ProductID"]},{"from":["Categories","CategoryID"],"to":["Products","CategoryID"]}]} notes={[{"x":277,"y":226,"text":"ShippedDate: NULL when no"},{"x":277,"y":246,"text":"ship date was recorded."},{"x":810,"y":134,"text":"ReceivedDate: 2024-12-16,"},{"x":810,"y":154,"text":"or 12-18 for the re-send."}]} label="Tables used in this lesson: Customers and Suppliers, each with a company name and a country and not related to each other; Orders, related to Customers by CustomerID; Order Details and CourierConfirmations, each related to Orders by OrderID; Products, related to Order Details by ProductID; Categories, related to Products by CategoryID" />
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- How do you stack two lists into one list?
+- What must two SELECTs have in common before they can be stacked, and what happens when they don't?
+- When does UNION remove a row, and when does that lose rows you needed?
+- How do you find what two lists share, and what one has that the other does not?
+- How do you build a report with subtotals and a grand total from several GROUP BYs?
+- How do you reconcile your own list against a courier's file, and check that the parts add up?
+
+</Point>
+{/* /keep */}
+
+<Beat title="UNION ALL: two lists into one" />
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, I want our customers and our suppliers in one contact list.**
+
+</Say>
+
+```sql {3}#good
+SELECT "CompanyName", "Country", 'Customer' AS "Kind"
+FROM "Customers"
+UNION ALL
+SELECT "CompanyName", "Country", 'Supplier'
+FROM "Suppliers"
+ORDER BY "Country", "CompanyName";
+```
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, two lists into one is UNION ALL.** A JOIN puts columns side by side; UNION ALL puts the second list's rows under the first.
+
+</Say>
+
+<ResultCard label={"rows 11 to 13 of 140"} spec={{"columns":["CompanyName","Country","Kind"],"rows":[["Alpine Fine Foods","Belgium","Customer"],["Golden Foods","Belgium","Customer"],["Meadow Dairy","Belgium","Supplier"]],"highlight":{"row":2,"col":2,"tone":"good"}}} />
+
+<Say who="leo" pose="questioning">
+
+**140 rows: 120 customers and 20 suppliers.** In Belgium, Meadow Dairy is a supplier among the customers.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Right, and three rules make it work.** The same number of columns, in the same order, with types that match. The names come from the first SELECT. **And one ORDER BY, at the very end, for the whole list.**
+
+</Say>
+
+{/* keep:stack:end */}
+<Point title="SQL point" side="left">
+
+One ORDER BY, at the very end, sorts the whole list. An ORDER BY inside a branch is refused: both PostgreSQL and DuckDB say `syntax error at or near "UNION"`, because the first SELECT has already ended where its ORDER BY should not be.
+
+</Point>
+{/* /keep */}
+
+<Beat title="The same number of columns" />
+
+<Say who="leo" pose="thinking">
+
+**And if the suppliers' SELECT leaves the kind out?** They're all suppliers anyway.
+
+</Say>
+
+```sql {4}#err
+SELECT "CompanyName", "Country", 'Customer' AS "Kind"
+FROM "Customers"
+UNION ALL
+SELECT "CompanyName", "Country"
+FROM "Suppliers"
+ORDER BY "Country", "CompanyName";
+```
+
+```
+SQL Error [42601]: ERROR: each UNION query must have the same number of columns
+  Position: 89
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**Refused: each UNION query must have the same number of columns.** Three on top, two below.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**So the label isn't decoration: it's the third column, in both.**
+
+</Say>
+
+<Beat title="Swapped columns: no error" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, and if the suppliers' columns come in the other order: the country first?**
+
+</Say>
+
+```sql {4}#warn
+SELECT "CompanyName", "Country", 'Customer' AS "Kind"
+FROM "Customers"
+UNION ALL
+SELECT "Country", "CompanyName", 'Supplier'
+FROM "Suppliers"
+ORDER BY "Kind" DESC, "CompanyName";
+```
+
+<ResultCard label={"the first 2 of 140 rows"} spec={{"columns":["CompanyName","Country","Kind"],"rows":[["Belgium","Meadow Dairy","Supplier"],["Brazil","Baltic Producers","Supplier"]],"highlight":{"row":0,"col":0,"tone":"fault"}}} />
+
+<Say who="leo" pose="surprised">
+
+**No error: both are text.** But the column called CompanyName now says Belgium, and Meadow Dairy is a country.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**The names come from the first SELECT; the order is yours to keep.** The database counts the columns, it doesn't read them.
+
+</Say>
+
+{/* keep:swapped:end */}
+<Point title="Compatible types">
+
+The columns stacked on each other need types that go together. Text over text runs, as the swapped columns showed. Text over a number does not always: put `"SupplierID"`, an integer, under `"CustomerID"`, a text code, and PostgreSQL refuses with `UNION types character varying and integer cannot be matched`. DuckDB turns the integer into text on its own and returns the 140 rows. Write the CAST yourself, and the query runs the same on both.
+
+</Point>
+
+```sql
+SELECT "CustomerID" AS "ID", "CompanyName", 'Customer' AS "Kind"
+FROM "Customers"
+UNION ALL
+SELECT CAST("SupplierID" AS VARCHAR), "CompanyName", 'Supplier'
+FROM "Suppliers"
+ORDER BY "Kind" DESC, "ID";
+```
+
+<ResultCard label={"the first 3 of 140 rows"} spec={{"columns":["ID","CompanyName","Kind"],"rows":[["1","Juniper Orchards","Supplier"],["10","Dune Orchards","Supplier"],["11","Kestrel Producers","Supplier"]]}} />
+
+The supplier IDs are text now, and they sort as text: 10 to 19 come before 2.
+{/* /keep */}
+
+<Beat title="UNION vs UNION ALL" />
+
+**UNION ALL keeps every row**
+
+```sql {3}
+WITH countries AS (
+  SELECT "Country" FROM "Customers"
+  UNION ALL
+  SELECT "Country" FROM "Suppliers")
+SELECT COUNT(*) AS "Rows" FROM countries;
+```
+
+Result: **140**
+
+**UNION removes the copies**
+
+```sql {3}
+WITH countries AS (
+  SELECT "Country" FROM "Customers"
+  UNION
+  SELECT "Country" FROM "Suppliers")
+SELECT COUNT(*) AS "Rows" FROM countries;
+```
+
+Result: **21**
+
+{/* reword:union-vs-all:0 3dffb598 */}
+<Say who="leo" pose="thinking">
+
+**Now only the countries: in which of them do we have a customer or a supplier?** UNION ALL gives 140 rows, with Belgium again and again.
+
+</Say>
+{/* /reword */}
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**UNION removes the copies: 21 countries.** It has to compare every row with the others to find them, so it does more work than UNION ALL.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**So UNION ALL by default, and UNION when I want the copies gone.**
+
+</Say>
+
+<Beat title="INTERSECT: in both lists" />
+
+{/* reword:countries-both:0 95c565fb */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**INTERSECT keeps the rows that are in both lists.** 14 countries have both a customer and a supplier.
+
+</Say>
+{/* /reword */}
+
+```sql {2}#good
+SELECT "Country" FROM "Customers"
+INTERSECT
+SELECT "Country" FROM "Suppliers"
+ORDER BY "Country";
+```
+
+<ResultCard label={"the first 3 of 14 rows"} spec={{"columns":["Country"],"rows":[["Belgium"],["Brazil"],["Denmark"]]}} />
+
+<Beat title="A report from three GROUP BYs" />
+
+{/* reword:three-group-bys:0 5627c60a */}
+<Say who="leo" pose="proud">
+
+**Now a report I stack myself: 2024's sales per category and quarter, then per category, then in total.** Three SELECTs over one WITH step, stacked with UNION ALL.
+
+</Say>
+{/* /reword */}
+
+```sql {10,12,14}
+WITH sales AS (
+  SELECT c."CategoryName" AS "Category", EXTRACT(QUARTER FROM o."OrderDate") AS "Quarter",
+         d."UnitPrice" * d."Quantity" * (1 - d."Discount") AS "Amount"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Products" p ON p."ProductID" = d."ProductID"
+  JOIN "Categories" c ON c."CategoryID" = p."CategoryID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+)
+SELECT "Category", "Quarter", ROUND(SUM("Amount"), 2) AS "Sales" FROM sales GROUP BY "Category", "Quarter"
+UNION ALL
+SELECT "Category", NULL, ROUND(SUM("Amount"), 2) FROM sales GROUP BY "Category"
+UNION ALL
+SELECT NULL, NULL, ROUND(SUM("Amount"), 2) FROM sales
+ORDER BY 1, 2;
+```
+
+<ResultCard label={"the last 3 of 41 rows"} spec={{"columns":["Category","Quarter","Sales"],"rows":[["Seafood",4,157717.34],["Seafood","[NULL]",480039.91],["[NULL]","[NULL]",3628572.55]],"highlight":{"row":2,"col":2,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**And the NULLs fill the columns a SELECT doesn't have.** Seafood's own total has no quarter; the grand total has neither.
+
+</Say>
+
+{/* reword:three-group-bys:2 fbd2f4d6 */}
+<Say who="leo" pose="proud">
+
+**3,628,572.55 in the last row: all of 2024's sales.** 41 rows: the same sales summed three ways.
+
+</Say>
+{/* /reword */}
+
+<Beat title="Our lost orders, the courier's file" />
+
+<Say who="leo" pose="proud">
+
+**Mnemosyne, back to the case this series has chased since its first lesson: in 2024, orders grew, but invoicing fell.** About 3.6 million ordered, the last row of my report, and only 3.2 million invoiced.
+
+</Say>
+
+```sql {3}
+SELECT COUNT(*) AS "Orders", COUNT(DISTINCT "CustomerID") AS "Customers"
+FROM "Orders"
+WHERE "Status" = 'Shipped' AND "ShippedDate" IS NULL
+  AND "OrderDate" >= DATE '2024-03-04' AND "OrderDate" < DATE '2024-08-31';
+```
+
+<ResultCard spec={{"columns":["Orders","Customers"],"rows":[[177,49]],"highlight":{"row":0,"col":0,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Okay, let's see if today we can find out more about what happened to our lost orders: Speedy Express orders from the 4th of March to the end of August 2024, marked Shipped with no ship date, so never invoiced.** 177 orders, from 49 customers.
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**And whether they arrived decides who owes the money.** Our list says never invoiced; the courier's file, Speedy Express's delivery confirmations, says delivered, and on which day.
+
+</Say>
+
+<Beat title="INTERSECT: 164 confirmed" />
+
+<Say who="leo" pose="excited">
+
+**The first SELECT is our 177: no ship date, so we think they never shipped. The second is CourierConfirmations, the courier's file: every row there is Speedy Express saying it delivered that order. INTERSECT keeps the orders in both.**
+
+</Say>
+
+```sql {4}#good
+SELECT "OrderID" FROM "Orders"
+WHERE "Status" = 'Shipped' AND "ShippedDate" IS NULL
+  AND "OrderDate" >= DATE '2024-03-04' AND "OrderDate" < DATE '2024-08-31'
+INTERSECT
+SELECT "OrderID" FROM "CourierConfirmations"
+ORDER BY "OrderID";
+```
+
+<ResultCard label={"the first 3 of 164 rows"} spec={{"columns":["OrderID"],"rows":[[8000],[8006],[8011]]}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**That's 164 rows: orders we think never shipped, that the courier says it delivered.**
+
+</Say>
+
+{/* keep:intersect:end */}
+<Point title="The same reconciliation with a FULL OUTER JOIN">
+
+A FULL OUTER JOIN reconciles the two lists in one pass. It keeps every order from both sides: a lost order the courier never confirmed comes back with a NULL `c."OrderID"`, and a confirmed order that isn't among the 177 lost with a NULL `l."OrderID"`. The CASE names the three kinds, and GROUP BY counts them.
+
+</Point>
+
+```sql
+WITH lost AS (
+  SELECT "OrderID" FROM "Orders"
+  WHERE "Status" = 'Shipped' AND "ShippedDate" IS NULL
+    AND "OrderDate" >= DATE '2024-03-04' AND "OrderDate" < DATE '2024-08-31'
+),
+courier AS (
+  SELECT DISTINCT "OrderID" FROM "CourierConfirmations"
+)
+SELECT CASE WHEN c."OrderID" IS NULL THEN 'lost, no word'
+            WHEN l."OrderID" IS NULL THEN 'confirmed, not lost'
+            ELSE 'lost, confirmed' END AS "State",
+       COUNT(*) AS "Orders"
+FROM lost l
+FULL OUTER JOIN courier c ON c."OrderID" = l."OrderID"
+GROUP BY 1
+ORDER BY "Orders" DESC;
+```
+
+<ResultCard spec={{"columns":["State","Orders"],"rows":[["lost, confirmed",164],["lost, no word",13],["confirmed, not lost",8]]}} />
+
+The DISTINCT in `courier` matters: the file has 189 rows for 172 orders, and joined to the 177 lost without it, the matches come to 181 rows for the 164 orders. INTERSECT and EXCEPT remove those copies on their own, and they give the order IDs themselves, one side at a time.
+{/* /keep */}
+
+<Beat />
+
+{/* reword:intersect-value:0 bb7607da */}
+<Say who="leo" pose="thinking">
+
+**Put the 164 in a WITH step and join them to their order lines: they are worth 242,383.04.**
+
+</Say>
+{/* /reword */}
+
+```sql {9}
+WITH confirmed AS (
+  SELECT "OrderID" FROM "Orders"
+  WHERE "Status" = 'Shipped' AND "ShippedDate" IS NULL
+    AND "OrderDate" >= DATE '2024-03-04' AND "OrderDate" < DATE '2024-08-31'
+  INTERSECT
+  SELECT "OrderID" FROM "CourierConfirmations"
+)
+SELECT COUNT(DISTINCT c."OrderID") AS "Orders",
+       ROUND(SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 2) AS "Value"
+FROM confirmed c
+JOIN "Order Details" d ON d."OrderID" = c."OrderID";
+```
+
+<ResultCard spec={{"columns":["Orders","Value"],"rows":[[164,242383.04]],"highlight":{"row":0,"col":1,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**That's a lot of money the courier says it delivered.**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Says, yes: a confirmation is the courier's own word about its own deliveries.** What we still can't explain is the other side: the orders with no word at all.
+
+</Say>
+
+<Beat title="EXCEPT: 13 with no word" />
+
+<Say who="leo" pose="proud">
+
+**EXCEPT: our orders that aren't in CourierConfirmations, so the courier never said it delivered them.** 13 orders, 14,511.63.
+
+</Say>
+
+```sql {5}#good
+WITH unconfirmed AS (
+  SELECT "OrderID" FROM "Orders"
+  WHERE "Status" = 'Shipped' AND "ShippedDate" IS NULL
+    AND "OrderDate" >= DATE '2024-03-04' AND "OrderDate" < DATE '2024-08-31'
+  EXCEPT
+  SELECT "OrderID" FROM "CourierConfirmations"
+)
+SELECT COUNT(DISTINCT u."OrderID") AS "Orders",
+       ROUND(SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 2) AS "Value"
+FROM unconfirmed u
+JOIN "Order Details" d ON d."OrderID" = u."OrderID";
+```
+
+<ResultCard spec={{"columns":["Orders","Value"],"rows":[[13,14511.63]],"highlight":{"row":0,"col":0,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Does it add up?**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**164 and 13 is 177: every lost order is on one side or the other.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Yes. And invoicing the 164 takes two writes, an UPDATE to give each order its ship date and an INSERT to create its invoice: that's the lesson on INSERT and UPDATE.**
+
+</Say>
+
+{/* keep:except:end */}
+<Point title="EXCEPT and NOT EXISTS">
+
+NOT EXISTS, from the EXISTS lesson, finds the same 13 orders: the lost orders for which no confirmation exists. It can also show any column of the order beside the ID, which EXCEPT can only do from a WITH step. Don't swap it for NOT IN: as in that lesson, one NULL in the list and NOT IN returns nothing. Oracle calls EXCEPT `MINUS`.
+
+</Point>
+
+```sql
+SELECT o."OrderID", o."OrderDate", o."CustomerID"
+FROM "Orders" o
+WHERE o."Status" = 'Shipped' AND o."ShippedDate" IS NULL
+  AND o."OrderDate" >= DATE '2024-03-04' AND o."OrderDate" < DATE '2024-08-31'
+  AND NOT EXISTS (SELECT 1 FROM "CourierConfirmations" c
+                  WHERE c."OrderID" = o."OrderID")
+ORDER BY o."OrderID";
+```
+
+<ResultCard label={"the first 3 of 13 rows"} spec={{"columns":["OrderID","OrderDate","CustomerID"],"rows":[[8022,"2024-03-08 00:00:00.000","YARR4"],[8124,"2024-03-23 00:00:00.000","YARR4"],[8152,"2024-03-27 00:00:00.000","OLIVE"]]}} />
+{/* /keep */}
+
+<Beat title="The file came twice" />
+
+**UNION ALL: rows received**
+
+```sql {4}
+WITH both_files AS (
+  SELECT "OrderID" FROM "CourierConfirmations"
+  WHERE "ReceivedDate" = DATE '2024-12-16'
+  UNION ALL
+  SELECT "OrderID" FROM "CourierConfirmations"
+  WHERE "ReceivedDate" = DATE '2024-12-18')
+SELECT COUNT(*) AS "Rows" FROM both_files;
+```
+
+Result: **189**
+
+**UNION: orders confirmed**
+
+```sql {4}
+WITH both_files AS (
+  SELECT "OrderID" FROM "CourierConfirmations"
+  WHERE "ReceivedDate" = DATE '2024-12-16'
+  UNION
+  SELECT "OrderID" FROM "CourierConfirmations"
+  WHERE "ReceivedDate" = DATE '2024-12-18')
+SELECT COUNT(*) AS "Orders" FROM both_files;
+```
+
+Result: **172**
+
+> **16 December: 172 rows · the re-send of 18 December: 17 rows, for 14 of the same orders**
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, how far do you trust that file?** It came in twice.
+
+</Say>
+
+{/* reword:resend:1 c91da807 */}
+<Say who="leo" pose="thinking">
+
+**First on the 16th of December, then again on the 18th: 17 rows for 14 orders it had already sent.** Stacked with UNION ALL, that's 189 rows; with UNION, 172 orders.
+
+</Say>
+{/* /reword */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Which one is right?**
+
+</Say>
+
+{/* reword:resend:3 4ba891e1 */}
+<Say who="leo" pose="thinking">
+
+**Both, each for its own question: 189 rows received, 172 orders confirmed.** Had I counted orders with UNION ALL, I'd have got 189, and no error to warn me.
+
+</Say>
+{/* /reword */}
+
+<Beat title="Not among the 177 lost: 8" />
+
+<Say who="leo" pose="proud">
+
+**And the other way round: orders in the courier's file that aren't among our 177 lost ones.** 8 of them. Joined to Orders, the table with all our orders, each has a ship date: shipped the normal way, never lost.
+
+</Say>
+
+```sql {3}
+WITH delivered_not_lost AS (
+  SELECT "OrderID" FROM "CourierConfirmations"
+  EXCEPT
+  SELECT "OrderID" FROM "Orders"
+  WHERE "Status" = 'Shipped' AND "ShippedDate" IS NULL
+    AND "OrderDate" >= DATE '2024-03-04' AND "OrderDate" < DATE '2024-08-31'
+)
+SELECT d."OrderID", o."OrderDate", o."ShippedDate"
+FROM delivered_not_lost d
+JOIN "Orders" o ON o."OrderID" = d."OrderID"
+ORDER BY d."OrderID";
+```
+
+<ResultCard label={"the first 3 of 8 rows"} spec={{"columns":["OrderID","OrderDate","ShippedDate"],"rows":[[8012,"2024-03-07 00:00:00.000","2024-03-09 00:00:00.000"],[8273,"2024-04-17 00:00:00.000","2024-04-20 00:00:00.000"],[8355,"2024-04-29 00:00:00.000","2024-05-05 00:00:00.000"]],"highlight":{"row":0,"col":2,"tone":"grey"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**So for those 8, the courier only confirmed what we already knew: nothing new there.**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Which leaves the 164 to invoice, and only our 13 still unexplained.**
+
+</Say>
+
+{/* keep:theirs-only:end */}
+<Point title="SQL point" side="right">
+
+In a set operation, two NULLs count as the same: `SELECT NULL UNION SELECT NULL` gives one row. With `=`, NULL = NULL is unknown, not true, so a JOIN never matches a NULL to a NULL. INTERSECT and EXCEPT do.
+
+</Point>
+{/* /keep */}
+
+<Beat title="What to take away, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, four rules.** UNION ALL stacks rows: the same columns, in the same order, and the names come from the first SELECT. UNION removes copies of whole rows, so use it on purpose. **INTERSECT keeps what's in both lists; EXCEPT keeps what's in the first and not in the second.** And check that the parts add up: INTERSECT and EXCEPT split our list in two, so 164 and 13 must give back all 177. If they don't, one of the queries is wrong.
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**The swapped columns are the one I'll remember: no error, and Meadow Dairy was a country.**
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series2 _48
+```
+
+- [x] UNION ALL: one phone list, Maya Bauer's team and the shippers
+- [x] predict: UNION ALL against UNION
+- [ ] INTERSECT: the drinks both returned and adjusted
+- [ ] …and more, ending with one you write yourself
+
+`…/learnsql/series2/_48/SetOperationsKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was UNION, INTERSECT and EXCEPT.** Stack two lists, keep what's in both, or what's in the first and not in the second. **Next lesson: GROUPING SETS, ROLLUP and CUBE.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Good: the category report with one GROUP BY, not three.**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. [CTEs (WITH) — a long query, in named steps](/academy/learn-sql/ctes)
+6. [VIEWs, CREATE TABLE AS & Temp Tables — query or answer](/academy/learn-sql/views)
+7. [EXISTS & Correlated Subqueries — and the NOT IN trap](/academy/learn-sql/exists-and-correlated-subqueries)
+8. [Self-JOINs & Hierarchies — rows in the same table](/academy/learn-sql/self-joins-and-hierarchies)
+9. [Window Functions I: OVER, PARTITION BY & ROW_NUMBER](/academy/learn-sql/window-functions-i)
+10. [String Functions, LIKE & Regex — clean up messy data](/academy/learn-sql/string-functions-and-regex)
+11. [Window Functions II: LAG, LEAD & Month over Month](/academy/learn-sql/window-functions-ii)
+12. [Window Functions III: Running Totals & Frames](/academy/learn-sql/window-functions-iii)
+13. <span className="text-brand"><strong>UNION, INTERSECT, EXCEPT — stack and reconcile lists</strong> (this lesson)</span>
+14. GROUPING SETS, ROLLUP & CUBE — subtotals in one pass
+15. INSERT, UPDATE, DELETE & Transactions — safely
+16. UPSERT & MERGE — insert or update, safely re-run
+17. Median and Percentiles — WITHIN GROUP, not AVG
+18. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}
