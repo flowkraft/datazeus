@@ -19,7 +19,7 @@
 # FILE ORDER IS THE CURRICULUM, in the lesson's order: stacking with UNION ALL and the column rules,
 # UNION against UNION ALL, INTERSECT, the report stitched from three GROUP BYs, the reconciliation
 # (INTERSECT, EXCEPT both ways round, the parts adding up), the file sent twice, the notes (JOIN against
-# INTERSECT, the ALL forms, NOT EXISTS, NULLs), and last the production card.
+# INTERSECT, NOT EXISTS, NULLs), and last the production card.
 #
 # WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
 #   - Series 2 · 25 owns EXISTS, NOT EXISTS and the NOT IN trap; one card here sets NOT EXISTS beside EXCEPT.
@@ -43,11 +43,11 @@ cards:
       back: "Once, at the very end: it sorts the whole list. An ORDER BY inside the first branch is refused, <code>syntax error at or near \"UNION\"</code>, on PostgreSQL and DuckDB alike."
 
   - basic:
-      front: "The first SELECT has three columns, the second two. What happens?"
+      front: "Two SELECTs stacked with UNION ALL: the first has three columns, the second two. What happens?"
       back: "It is refused: PostgreSQL says <code>each UNION query must have the same number of columns</code>. Add the missing column, or a constant in its place."
 
   - basic:
-      front: "The first SELECT lists <code>company_name, country</code>; the second, by mistake, <code>country, company_name</code>. Both are text. Error?"
+      front: "Two SELECTs stacked with UNION ALL: the first lists <code>company_name, country</code>; the second, by mistake, <code>country, company_name</code>. Both are text. Error?"
       back: "No error. The database counts the columns, it doesn't read them: the second list's countries land under company_name. Keeping the order is the writer's job."
 
   - basic:
@@ -67,7 +67,7 @@ cards:
 
   # ── 3. A REPORT FROM THREE GROUP BYS ──
   - basic:
-      front: "A sales report for 8 categories: per category and quarter, per category, and a grand total, each from its own GROUP BY. How are they put into one result, and what fills the columns a part doesn't have?"
+      front: "A sales report for 8 categories: per category and quarter, per category, and a grand total, each its own SELECT. How are they put into one result, and what fills the columns a part doesn't have?"
       back: "UNION ALL, with NULL in the columns a part doesn't have: NULL for the quarter on the category totals, NULL and NULL on the grand total. 8 × 4 + 8 + 1 = 41 rows, and three passes over the same rows (the next lesson does it in one)."
 
   # ── 4. THE RECONCILIATION ──
@@ -80,15 +80,15 @@ cards:
       back: "<code>SELECT order_id FROM lost_orders<br>EXCEPT<br>SELECT order_id FROM confirmations;</code><br><br>13: and 164 + 13 = 177, so every order is on one side or the other. Check that the parts add up."
 
   - basic:
-      front: "Your list EXCEPT the courier's gives 13 orders. The courier's list EXCEPT yours gives 8. Does the order of an EXCEPT matter?"
-      back: "Yes: EXCEPT keeps what is in the FIRST list and not the second. The 13 are yours with no confirmation; the 8 are confirmations for orders not on your list (here, orders that already had a ship date)."
+      front: "Your 177 lost orders EXCEPT the courier's file give 13. The courier's file EXCEPT your 177 lost gives 8. Does the order of an EXCEPT matter?"
+      back: "Yes: EXCEPT keeps what is in the FIRST list and not in the second. The 13 are lost orders with no confirmation; the 8 are confirmed orders that are not among the 177 lost (here, orders that already had a ship date)."
 
   - cloze: "{{c1::INTERSECT}} keeps the rows in both lists; {{c2::EXCEPT}} keeps the rows in the first list and not in the second."
 
   # ── 5. THE FILE SENT TWICE ──
   - basic:
-      front: "The courier sent its file, then a re-send of 17 rows for 14 orders it had already sent. Stacking both files: UNION ALL gives 189 rows, UNION gives 172. How many orders were confirmed, and what went wrong with each count?"
-      back: "172 orders. UNION ALL counted rows received, so the re-sent ones twice; UNION removed the copies. Counting rows received with UNION would quietly lose the 17."
+      front: "The courier sent its file, then a re-send of 17 rows for 14 orders it had already sent. Stacking both files: UNION ALL gives 189 rows, UNION gives 172. What does each count answer, and how many orders were confirmed?"
+      back: "172 orders. UNION ALL counts the rows received, the re-sent ones twice; UNION counts the orders confirmed, each once. Both are right, each for its own question, and the wrong one gives no error: orders counted with UNION ALL come to 189, rows counted with UNION lose the 17."
 
   - basic:
       front: "The same two files, with the received date beside each order ID: UNION gives 186 rows, not 172. With the delivered date instead: 172. Why?"
@@ -97,11 +97,7 @@ cards:
   # ── 6. THE NOTES ──
   - basic:
       front: "177 orders, 164 of them in a file of 189 confirmation rows. A JOIN of the two gives 181 rows; INTERSECT gives 164. Why?"
-      back: "INTERSECT and EXCEPT are DISTINCT by default: each order comes back once. The JOIN gives one row per matching confirmation, so an order confirmed twice comes back twice."
-
-  - basic:
-      front: "A file of 189 confirmation rows, EXCEPT ALL your 177 orders, of which 164 are in the file. How many rows, and why?"
-      back: "25 = 189 − 164. The ALL forms keep copies: each of your orders cancels one matching row, and the copies and the 8 others stay."
+      back: "INTERSECT and EXCEPT remove copies on their own: each order comes back once. The JOIN gives one row per matching confirmation, so an order confirmed twice comes back twice."
 
   - basic:
       front: "Write the orders with no confirmation with NOT EXISTS instead of EXCEPT."
@@ -114,4 +110,4 @@ cards:
   # ── 7. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
   - basic:
       front: "Write the query. <code>orders</code> has <code>order_id</code>, <code>order_date</code>, <code>status</code> and <code>shipped_date</code>; <code>confirmations</code> has <code>order_id</code>; <code>order_details</code> has <code>order_id</code>, <code>unit_price</code>, <code>quantity</code> and <code>discount</code>. The orders marked 'Shipped' with no ship date, placed from 2024-03-04 to 2024-08-30, that no confirmation covers: how many, and their value to the cent."
-      back: "<code>WITH unconfirmed AS (<br>&nbsp;&nbsp;SELECT order_id FROM orders<br>&nbsp;&nbsp;WHERE status = 'Shipped' AND shipped_date IS NULL<br>&nbsp;&nbsp;&nbsp;&nbsp;AND order_date &gt;= DATE '2024-03-04' AND order_date &lt; DATE '2024-08-31'<br>&nbsp;&nbsp;EXCEPT<br>&nbsp;&nbsp;SELECT order_id FROM confirmations<br>)<br>SELECT COUNT(DISTINCT u.order_id) AS orders,<br>&nbsp;&nbsp;ROUND(SUM(d.unit_price * d.quantity * (1 - d.discount)), 2) AS value<br>FROM unconfirmed u<br>JOIN order_details d ON d.order_id = u.order_id;</code><br><br>EXCEPT finds the IDs; the WITH step lets the join add the value. Then check: this count plus the INTERSECT's adds up to the whole list."
+      back: "<code>WITH unconfirmed AS (<br>&nbsp;&nbsp;SELECT order_id FROM orders<br>&nbsp;&nbsp;WHERE status = 'Shipped' AND shipped_date IS NULL<br>&nbsp;&nbsp;&nbsp;&nbsp;AND order_date &gt;= DATE '2024-03-04' AND order_date &lt; DATE '2024-08-31'<br>&nbsp;&nbsp;EXCEPT<br>&nbsp;&nbsp;SELECT order_id FROM confirmations<br>)<br>SELECT COUNT(DISTINCT u.order_id) AS orders,<br>&nbsp;&nbsp;ROUND(SUM(d.unit_price * d.quantity * (1 - d.discount)), 2) AS value<br>FROM unconfirmed u<br>JOIN order_details d ON d.order_id = u.order_id;</code><br><br>In the lesson: 13 orders, 14,511.63. EXCEPT finds the IDs; the WITH step lets the join add the value. Then check: this count plus the INTERSECT's adds up to the whole list."
