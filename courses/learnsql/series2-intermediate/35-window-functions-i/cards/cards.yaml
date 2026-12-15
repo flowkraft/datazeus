@@ -12,7 +12,8 @@
 # Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
 # a card needs a number (29 employees in 15 groups and 28 joined back, 120 customers and 119 rows, 125 rows for 119
 # customers, 19,897 rows for 10,000 orders, order counts 31, 10, 7, 7, 7, 3, 1, 62 against 64,
-# 176 orders with a Cancelled row against 175 cancelled now, 189 rows for 172 orders) the FRONT states it, and the card tests the REASONING. No card names a
+# 176 orders with a Cancelled row against 175 cancelled now, 189 rows for 172 orders, 119 rows by the highest ID, 8 of 119
+# customers whose highest order ID is not their last shipped) the FRONT states it, and the card tests the REASONING. No card names a
 # Northwind table as something to remember. Those numbers are the lesson's, asserted by
 # WindowFunctionsISpec.
 #
@@ -21,7 +22,8 @@
 # when GROUP BY is the tool instead, the parts a window function is written with, numbering the rows
 # of each group, why the WHERE cannot see the number, the latest row per group (and when a shortcut is worth
 # it), the tie a second key settles, the latest row against any row, ROW_NUMBER / RANK / DENSE_RANK, the
-# top N, a row beside its group's total, the duplicates (and when a count is enough), which tool (the row test),
+# top N, a row beside its group's total, the duplicates (and when a count is enough), when the highest ID picks the same
+# row and when it does not (Leo's challenge, 2026-12-15), which tool (the row test),
 # and last the production card.
 # Only the video's points (owner, S2·05: cards = the video's points): DISTINCT ON's syntax, LATERAL and
 # the GROUP BY with MAX trap are in the article only, so no card asks for them (cut 2026-12-08).
@@ -146,9 +148,14 @@ cards:
       front: "189 confirmation rows for 172 orders. To get the 172, do you need ROW_NUMBER?"
       back: "No: <code>COUNT(DISTINCT order_id)</code> gives 172, and for a count it is the simpler way. ROW_NUMBER is for when you need the rows themselves: it numbers each order's copies, so you can see which one is first and which are the extra ones."
 
+  # ── 10b. LEO'S CHALLENGE: THE HIGHEST ID, OR THE ORDER YOU NEED ──
   - basic:
-      front: "Is there much that ONLY a window function can do?"
-      back: "Almost everything a window function does can also be done without one, with a count, a join or a subquery. But the ways without are longer and easy to get wrong: join counts back to the rows, and a row whose key is NULL is lost; join each customer's latest date back to the orders, and two orders on that day both come back. A window function says it once, and keeps every row."
+      front: "Each customer's latest order: number one by order date, or each customer's highest order ID kept with <code>WHERE order_id IN (SELECT MAX(order_id) … GROUP BY customer_id)</code>. Both give the same 119 rows. Why?"
+      back: "The order IDs were given out in the order the orders came in: a later order always got a higher ID. While the ID follows the order you need, the highest ID picks the same row, and most of the time that is exactly what to rely on."
+
+  - basic:
+      front: "Each customer's latest SHIPPED order: the highest shipped order ID picks a different row from the last one shipped for 8 of 119 customers. Why, and what do you write instead?"
+      back: "Order IDs follow the date an order came in, not the date it shipped, and orders don't ship in the order they came in. A window function says the order you need: <code>ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY shipped_date DESC, order_id DESC)</code>, unshipped orders left out, then keep rn = 1."
 
   # ── 11. WHICH TOOL: HOW MANY ROWS SHOULD COME BACK? ──
   - cloze: "Which tool? Ask how many rows should come back. {{c1::One per group}}: GROUP BY. {{c2::Every row, with a figure beside it}}: a window function. {{c3::One whole row picked from each group}}: ROW_NUMBER, then keep rn = 1."
@@ -164,8 +171,8 @@ cards:
       back: "A window function: every customer's row stays, with <code>SUM(orders) OVER (PARTITION BY country)</code> beside it."
 
   - basic:
-      front: "Each customer's latest order, the whole row? GROUP BY, or a window function?"
-      back: "A window function: <code>ROW_NUMBER()</code> over each customer's orders, newest first with a tie-break, then keep rn = 1. One whole row is picked out of each customer."
+      front: "Each customer's latest shipped order, the whole row? GROUP BY, or a window function?"
+      back: "A window function: <code>ROW_NUMBER()</code> over each customer's shipped orders, the latest ship date first with a tie-break, then keep rn = 1. One whole row is picked out of each customer."
 
   - basic:
       front: "The customers with more than ten orders? GROUP BY, or a window function?"

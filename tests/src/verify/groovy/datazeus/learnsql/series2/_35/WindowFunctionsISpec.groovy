@@ -27,6 +27,9 @@ import java.sql.SQLException
  *    switzerland-ranked-three-ways, top-three-per-country-two-ways              §5 three ways to rank a tie
  *    share-of-country-orders                                                    §6 a row beside its group's total
  *    courier-confirmations-one-per-order                                        §7 the duplicates
+ *    latest-order-highest-order-id, latest-status-highest-change-id,
+ *    courier-confirmations-copies-numbered, courier-confirmations-copies-lowest-id,
+ *    latest-shipped-highest-order-id, latest-shipped-numbered                    §7b Leo's challenge
  *
  * §8 asserts the trailer's rows and numbers, §9 the data facts the lesson and the KOANS' comments
  * lean on, and §10 walks the koans file itself, as written, on both engines, in order — the predictions
@@ -432,6 +435,121 @@ class WindowFunctionsISpec extends NorthwindCoGateSpec {
         engine << ENGINES
     }
 
+    // --- 7b. LEO'S CHALLENGE: THE SAME ROWS BY ID, AND THE ORDER THE IDS DON'T FOLLOW --------------------------
+    // The video's five slides after count-or-number (2026-12-15). Each pair's right side is a script; its left side is the
+    // lesson's earlier query (latest-order-per-customer, latest-status-per-order) or the copies' numbering, as on screen.
+
+    @Unroll
+    def "[#engine] latest-order-by-id: each customer's highest order ID keeps the same 119 rows as number one per customer; the first 3 as shown"() {
+        given:
+        def db = sqlFor(engine)
+        def byId = db.rows(script("latest-order-highest-order-id")).collect { [it.CompanyName, it.OrderID as int, day(it.OrderDate)] }
+        def numbered = db.rows(script("latest-order-per-customer")).collect { [it.CompanyName, it.OrderID as int, day(it.OrderDate)] }
+
+        expect:
+        byId.size() == 119
+        (byId as Set) == (numbered as Set)
+        byId.take(3) == [["Alpine Fine Foods", 9959, "2024-12-26"], ["Alpine Kitchen", 9975, "2024-12-29"], ["Alpine Provisions", 9995, "2024-12-31"]]
+
+        and: "her last line on latest-shipped: a later order always got a higher order ID, in the whole table"
+        (db.firstRow(inversions('"Orders"', '"OrderID"', '"OrderDate"')).n as int) == 0
+
+        where:
+        engine << ENGINES
+    }
+
+    @Unroll
+    def "[#engine] latest-status-by-id: each order's highest status change ID is the same 10,000 rows as number one per order: Shipped 9720, Cancelled 175, Open 105"() {
+        given:
+        def db = sqlFor(engine)
+        def numberOne = db.rows('''SELECT "StatusChangeID" FROM (SELECT "StatusChangeID", ROW_NUMBER() OVER (PARTITION BY "OrderID"
+                                     ORDER BY "ChangedAt" DESC, "StatusChangeID" DESC) AS rn FROM "OrderStatusHistory") n WHERE rn = 1''')
+                .collect { it.StatusChangeID as int } as Set
+        def highest = db.rows('SELECT MAX("StatusChangeID") AS id FROM "OrderStatusHistory" GROUP BY "OrderID"').collect { it.id as int } as Set
+
+        expect:
+        db.rows(script("latest-status-highest-change-id")).collect { [it.Status, it.Orders as int] } ==
+                [["Shipped", 9720], ["Cancelled", 175], ["Open", 105]]
+        numberOne.size() == 10000
+        numberOne == highest
+
+        where:
+        engine << ENGINES
+    }
+
+    @Unroll
+    def "[#engine] copies-by-id: every row but each order's lowest confirmation ID is the same 17 copies as rn > 1; the first 3 are orders 8000, 8088 and 8204, copied on 2024-12-18"() {
+        given:
+        def db = sqlFor(engine)
+        def row = { [it.ConfirmationID as int, it.OrderID as int, day(it.ReceivedDate)] }
+        def numbered = db.rows(script("courier-confirmations-copies-numbered")).collect(row)
+        def lowest = db.rows(script("courier-confirmations-copies-lowest-id")).collect(row)
+
+        expect:
+        numbered.size() == 17
+        numbered == lowest
+        numbered.take(3) == [[188, 8000, "2024-12-18"], [178, 8088, "2024-12-18"], [173, 8204, "2024-12-18"]]
+
+        and: "her last line on latest-shipped: within an order, a later copy always got a higher confirmation ID"
+        (db.firstRow('''SELECT COUNT(*) AS n FROM "CourierConfirmations" a JOIN "CourierConfirmations" b
+                        ON b."OrderID" = a."OrderID" AND b."ReceivedDate" > a."ReceivedDate"
+                        WHERE b."ConfirmationID" < a."ConfirmationID"''').n as int) == 0
+
+        where:
+        engine << ENGINES
+    }
+
+    @Unroll
+    def "[#engine] latest-shipped: the highest shipped order ID and number one by ship date, 119 rows each, 8 customers differ; Dune Provisions 9940 (27 Dec) or 9925 (29 Dec, ordered two days earlier); the latest ship date joined back 123 rows"() {
+        given:
+        def db = sqlFor(engine)
+        def row = { [it.CompanyName, it.OrderID as int, day(it.ShippedDate)] }
+        def byId = db.rows(script("latest-shipped-highest-order-id")).collect(row)
+        def byDate = db.rows(script("latest-shipped-numbered")).collect(row)
+        def joinedBack = '''SELECT o."CustomerID" FROM "Orders" o
+                            JOIN (SELECT "CustomerID", MAX("ShippedDate") AS "Latest" FROM "Orders" GROUP BY "CustomerID") l
+                              ON l."CustomerID" = o."CustomerID" AND o."ShippedDate" = l."Latest"'''
+
+        expect:
+        byId.size() == 119
+        byDate.size() == 119
+        ((byDate as Set) - (byId as Set)).size() == 8
+        byId.find { it[0] == "Dune Provisions" } == ["Dune Provisions", 9940, "2024-12-27"]
+        byDate.find { it[0] == "Dune Provisions" } == ["Dune Provisions", 9925, "2024-12-29"]
+        db.rows('SELECT "OrderID", "OrderDate" FROM "Orders" WHERE "OrderID" IN (9925, 9940) ORDER BY "OrderID"')
+                .collect { [it.OrderID as int, day(it.OrderDate)] } == [[9925, "2024-12-23"], [9940, "2024-12-25"]]
+
+        and: "her: 123 rows for 119, because 3 customers shipped more than one order on their last day"
+        (db.firstRow('SELECT COUNT(*) AS n FROM (' + joinedBack + ') j').n as int) == 123
+        (db.firstRow('SELECT COUNT(*) AS n FROM (SELECT "CustomerID" FROM (' + joinedBack + ') j GROUP BY "CustomerID" HAVING COUNT(*) > 1) t').n as int) == 3
+
+        and: "9,532 of the 10,000 orders shipped, and every customer that ordered has a shipped one"
+        db.firstRow('SELECT COUNT("ShippedDate") AS s, COUNT(*) AS n, COUNT(DISTINCT CASE WHEN "ShippedDate" IS NOT NULL THEN "CustomerID" END) AS c FROM "Orders"')
+                .with { [it.s as int, it.n as int, it.c as int] } == [9532, 10000, 119]
+
+        and: "her last line: order IDs follow the date an order came in, not the date it shipped"
+        (db.firstRow(inversions('"Orders"', '"OrderID"', '"ShippedDate"')).n as int) > 0
+
+        where:
+        engine << ENGINES
+    }
+
+    @Unroll
+    def "[#engine] the article on latest-shipped's WHERE: without it, PostgreSQL sorts the 468 unshipped orders first in a DESC sort and 69 customers get an unshipped number one, DuckDB sorts them last; NULLS LAST keeps them out on both"() {
+        given:
+        def db = sqlFor(engine)
+        def unshippedFirst = { String order -> db.firstRow('SELECT COUNT(*) AS n FROM (SELECT "ShippedDate", ROW_NUMBER() OVER (PARTITION BY "CustomerID" ORDER BY ' +
+                order + ', "OrderID" DESC) AS rn FROM "Orders") t WHERE rn = 1 AND "ShippedDate" IS NULL').n as int }
+
+        expect:
+        (db.firstRow('SELECT COUNT(*) AS n FROM "Orders" WHERE "ShippedDate" IS NULL').n as int) == 468
+        unshippedFirst('"ShippedDate" DESC') == (engine == "postgres" ? 69 : 0)
+        unshippedFirst('"ShippedDate" DESC NULLS LAST') == 0
+
+        where:
+        engine << ENGINES
+    }
+
     // --- 8. THE TRAILER -----------------------------------------------------------------------------------------
 
     @Unroll
@@ -610,6 +728,13 @@ class WindowFunctionsISpec extends NorthwindCoGateSpec {
 
     private static String script(String name) {
         new File("../courses/learnsql/series2-intermediate/35-window-functions-i/scripts/${name}.sql").text
+    }
+
+    /** The days on which some row has a lower ID than a row of an earlier day, as `n`: 0 when the IDs follow the dates. */
+    private static String inversions(String table, String id, String date) {
+        """WITH g AS (SELECT CAST(${date} AS date) AS d, MIN(${id}) AS lo, MAX(${id}) AS hi FROM ${table}
+                      WHERE ${date} IS NOT NULL GROUP BY CAST(${date} AS date))
+           SELECT COUNT(*) AS n FROM g a WHERE a.lo < (SELECT MAX(b.hi) FROM g b WHERE b.d < a.d)""".toString()
     }
 
     /** A date or a timestamp, as its day: both engines print it the same way. */

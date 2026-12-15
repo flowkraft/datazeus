@@ -22,9 +22,9 @@ dataset: "northwind_co_s"
 {/* keep:intro */}
 <Point title="The data model">
 
-Five tables carry this lesson. **Employees** has one row per employee, and `ReportsTo` holds their manager's `EmployeeID`. **Customers** has one row per customer, with its country. **Orders** has one row per order, with the customer and the date. **OrderStatusHistory** has one row per change of an order's status, with the minute it happened. **CourierConfirmations** is a courier's file: one row per delivery confirmation it sent, and some orders are in it more than once.
+Five tables carry this lesson. **Employees** has one row per employee, and `ReportsTo` holds their manager's `EmployeeID`. **Customers** has one row per customer, with its country. **Orders** has one row per order, with the customer, the date it was placed and the date it shipped (NULL until it ships). **OrderStatusHistory** has one row per change of an order's status, with the minute it happened. **CourierConfirmations** is a courier's file: one row per delivery confirmation it sent, and some orders are in it more than once.
 
-<DataModel tables={[{"name":"Employees","x":10,"y":20,"cols":["EmployeeID","FirstName","LastName","ReportsTo"],"keys":["EmployeeID"],"alone":true},{"name":"Customers","x":277,"y":20,"cols":["CustomerID","CompanyName","Country"],"keys":["CustomerID"]},{"name":"Orders","x":543,"y":20,"cols":["OrderID","CustomerID","OrderDate"],"keys":["OrderID"]},{"name":"OrderStatusHistory","x":810,"y":20,"cols":["StatusChangeID","OrderID","Status","ChangedAt"],"keys":["StatusChangeID"]},{"name":"CourierConfirmations","x":543,"y":180,"cols":["ConfirmationID","OrderID","ReceivedDate"],"keys":["ConfirmationID"]}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]},{"from":["Orders","OrderID"],"to":["OrderStatusHistory","OrderID"]},{"from":["Orders","OrderID"],"to":["CourierConfirmations","OrderID"]}]} notes={[{"x":10,"y":196,"text":"ReportsTo: the manager's EmployeeID."},{"x":10,"y":218,"text":"ChangedAt: to the minute, so two changes can tie."}]} label="Tables used in this lesson: Employees, where ReportsTo holds the manager's EmployeeID; Customers and Orders, related by CustomerID; OrderStatusHistory and CourierConfirmations, each related to Orders by OrderID" />
+<DataModel tables={[{"name":"Employees","x":10,"y":20,"cols":["EmployeeID","FirstName","LastName","ReportsTo"],"keys":["EmployeeID"],"alone":true},{"name":"Customers","x":277,"y":20,"cols":["CustomerID","CompanyName","Country"],"keys":["CustomerID"]},{"name":"Orders","x":543,"y":20,"cols":["OrderID","CustomerID","OrderDate","ShippedDate"],"keys":["OrderID"]},{"name":"OrderStatusHistory","x":810,"y":20,"cols":["StatusChangeID","OrderID","Status","ChangedAt"],"keys":["StatusChangeID"]},{"name":"CourierConfirmations","x":543,"y":180,"cols":["ConfirmationID","OrderID","ReceivedDate"],"keys":["ConfirmationID"]}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]},{"from":["Orders","OrderID"],"to":["OrderStatusHistory","OrderID"]},{"from":["Orders","OrderID"],"to":["CourierConfirmations","OrderID"]}]} notes={[{"x":10,"y":196,"text":"ReportsTo: the manager's EmployeeID."},{"x":10,"y":218,"text":"ChangedAt: to the minute, so two changes can tie."}]} label="Tables used in this lesson: Employees, where ReportsTo holds the manager's EmployeeID; Customers and Orders, related by CustomerID; OrderStatusHistory and CourierConfirmations, each related to Orders by OrderID" />
 
 </Point>
 
@@ -37,6 +37,7 @@ Five tables carry this lesson. **Employees** has one row per employee, and `Repo
 - What happens when two rows tie on the sort key, and how do you stop it?
 - What is the difference between ROW_NUMBER, RANK and DENSE_RANK?
 - How do you find the duplicate rows in a table?
+- When does the highest ID pick the same rows, and when does it pick the wrong one?
 - When do you use GROUP BY, and when a window function?
 
 </Point>
@@ -307,6 +308,8 @@ ORDER BY "ReportsTo", "EmployeeID";
 
 </Say>
 
+**The query on the left:** with ROW_NUMBER
+
 ```sql {2-3}
 SELECT c."CompanyName", o."OrderID", o."OrderDate",
        ROW_NUMBER() OVER (PARTITION BY o."CustomerID"
@@ -336,6 +339,8 @@ ORDER BY rn;
 **Wait — do I even need a window function here? Let me write it without one, on the right:** a plain join, sorted the same way as inside the `OVER`, by date, then by order ID, newest first.
 
 </Say>
+
+**The query on the right:** without a window function
 
 ```sql {5}
 SELECT c."CompanyName", o."OrderID", o."OrderDate"
@@ -723,6 +728,8 @@ ORDER BY "Orders" DESC;
 <ResultCard spec={{"columns":["Status","Orders"],"rows":[["Shipped",9720],["Open",280]],"highlight":{"row":1,"tone":"bad"}}} />
 
 No order is cancelled any more: each of the 175 also has an Open row, and Open comes after Cancelled in the alphabet. The 280 open orders are the 105 still open and those 175.
+
+MAX of the ID is a different thing. `MAX("StatusChangeID")` names one whole row per order, and `WHERE "StatusChangeID" IN (…)` keeps those rows, so every column comes from the same row: 9,720, 175 and 105 again. It works because the higher ID is the later change. Near the end of this lesson, Leo tries it on the latest shipped order, where the ID is not enough.
 {/* /keep */}
 
 <Beat title="ROW_NUMBER, RANK, DENSE_RANK" />
@@ -966,11 +973,223 @@ ORDER BY "OrderID", rn;
 
 </Say>
 
-<Beat title="Anything only a window function can do?" />
+<Beat title="The same rows, by the IDs" />
+
+**The query on the left:** number one per customer
+
+```sql {4}
+WITH numbered AS (
+  SELECT c."CompanyName", o."OrderID", o."OrderDate",
+         ROW_NUMBER() OVER (PARTITION BY o."CustomerID"
+           ORDER BY o."OrderDate" DESC, o."OrderID" DESC) AS rn
+  FROM "Orders" o
+  JOIN "Customers" c ON c."CustomerID" = o."CustomerID"
+)
+SELECT "CompanyName", "OrderID", "OrderDate"
+FROM numbered
+WHERE rn = 1
+ORDER BY "CompanyName";
+```
+
+<ResultCard label={"the first 3 of 119 rows"} spec={{"columns":["CompanyName","OrderID","OrderDate"],"rows":[["Alpine Fine Foods",9959,"2024-12-26 00:00:00.000"],["Alpine Kitchen",9975,"2024-12-29 00:00:00.000"],["Alpine Provisions",9995,"2024-12-31 00:00:00.000"]]}} />
+
+**The query on the right:** the highest order ID per customer
+
+```sql {5}
+SELECT c."CompanyName", o."OrderID", o."OrderDate"
+FROM "Orders" o
+JOIN "Customers" c ON c."CustomerID" = o."CustomerID"
+WHERE o."OrderID" IN (
+  SELECT MAX("OrderID")
+  FROM "Orders"
+  GROUP BY "CustomerID")
+ORDER BY c."CompanyName";
+```
+
+<Say who="leo" pose="proud">
+
+**Mnemosyne, I think I've got how a window function works, and when to use one.** But I have a problem with your examples: with the IDs, I can do them without one.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Show me.**
+
+</Say>
+
+<ResultCard label={"the first 3 of 119 rows"} spec={{"columns":["CompanyName","OrderID","OrderDate"],"rows":[["Alpine Fine Foods",9959,"2024-12-26 00:00:00.000"],["Alpine Kitchen",9975,"2024-12-29 00:00:00.000"],["Alpine Provisions",9995,"2024-12-31 00:00:00.000"]]}} />
+
+<Say who="leo" pose="proud">
+
+**The latest order per customer.** I said it myself: the order ID says which one, the highest. So on the right I keep each customer's highest order ID: the same 119 rows.
+
+</Say>
+
+<Beat />
+
+**The query on the left:** number one per order
+
+```sql {5}
+WITH numbered AS (
+  SELECT "OrderID", "Status",
+         ROW_NUMBER() OVER (PARTITION BY "OrderID"
+           ORDER BY "ChangedAt" DESC,
+                    "StatusChangeID" DESC) AS rn
+  FROM "OrderStatusHistory"
+)
+SELECT "Status", COUNT(*) AS "Orders"
+FROM numbered
+WHERE rn = 1
+GROUP BY "Status"
+ORDER BY "Orders" DESC;
+```
+
+<ResultCard label={"the query on the left"} spec={{"columns":["Status","Orders"],"rows":[["Shipped",9720],["Cancelled",175],["Open",105]]}} />
+
+**The query on the right:** the highest status change ID per order
+
+```sql {4}
+SELECT "Status", COUNT(*) AS "Orders"
+FROM "OrderStatusHistory"
+WHERE "StatusChangeID" IN (
+  SELECT MAX("StatusChangeID")
+  FROM "OrderStatusHistory"
+  GROUP BY "OrderID")
+GROUP BY "Status"
+ORDER BY "Orders" DESC;
+```
+
+<ResultCard label={"the query on the right"} spec={{"columns":["Status","Orders"],"rows":[["Shipped",9720],["Cancelled",175],["Open",105]]}} />
+
+<Say who="leo" pose="proud">
+
+**The latest status, the same way.** You said the higher status change ID was written later, so I keep each order's highest one: 9,720 shipped, 175 cancelled and 105 open, from the same 10,000 rows.
+
+</Say>
+
+<Beat />
+
+**The query on the left:** numbered, every row after number one
+
+```sql {9}
+WITH numbered AS (
+  SELECT "ConfirmationID", "OrderID", "ReceivedDate",
+         ROW_NUMBER() OVER (PARTITION BY "OrderID"
+           ORDER BY "ReceivedDate", "ConfirmationID") AS rn
+  FROM "CourierConfirmations"
+)
+SELECT "ConfirmationID", "OrderID", "ReceivedDate"
+FROM numbered
+WHERE rn > 1
+ORDER BY "OrderID", "ConfirmationID";
+```
+
+<ResultCard label={"the first 3 of 17 rows"} spec={{"columns":["ConfirmationID","OrderID","ReceivedDate"],"rows":[[188,8000,"2024-12-18"],[178,8088,"2024-12-18"],[173,8204,"2024-12-18"]]}} />
+
+**The query on the right:** every row but the lowest confirmation ID
+
+```sql {4}
+SELECT "ConfirmationID", "OrderID", "ReceivedDate"
+FROM "CourierConfirmations"
+WHERE "ConfirmationID" NOT IN (
+  SELECT MIN("ConfirmationID")
+  FROM "CourierConfirmations"
+  GROUP BY "OrderID")
+ORDER BY "OrderID", "ConfirmationID";
+```
+
+<ResultCard label={"the first 3 of 17 rows"} spec={{"columns":["ConfirmationID","OrderID","ReceivedDate"],"rows":[[188,8000,"2024-12-18"],[178,8088,"2024-12-18"],[173,8204,"2024-12-18"]]}} />
+
+<Say who="leo" pose="proud">
+
+**And the copies.** You said a count can't point at a row. A count can't, but MIN can: each order's lowest confirmation ID came first, so every other row is a copy. The same 17 rows.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**All three give the same rows.**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+And, if you noticed, all three of mine are shorter, too.
+
+</Say>
+
+<Beat title="Pointless, or unlucky examples?" />
 
 <Say who="leo" pose="questioning">
 
-**Then, Mnemosyne, is there anything only a window function can do?**
+**Then what's the point of window functions?** Are they pointless, or were your examples just unlucky?
+
+</Say>
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, you make me very happy: that question is the best proof you got it.** You're right. Here, each customer's newest order has the highest ID, each order's newest status too, and each first copy the lowest. A count can't point at a row, but here MIN can.
+
+</Say>
+
+<Say who="mnemosyne" pose="excited">
+
+**But an ID only tells you the order rows were written in.** Ask for each customer's latest shipped order: orders don't ship in the order they came in.
+
+</Say>
+
+<Beat title="The latest shipped order" />
+
+**The query on the left:** the highest order ID, shipped
+
+```sql {5}#warn
+SELECT c."CompanyName", o."OrderID", o."ShippedDate"
+FROM "Orders" o
+JOIN "Customers" c ON c."CustomerID" = o."CustomerID"
+WHERE o."OrderID" IN (
+  SELECT MAX("OrderID")
+  FROM "Orders"
+  WHERE "ShippedDate" IS NOT NULL
+  GROUP BY "CustomerID")
+ORDER BY c."CompanyName";
+```
+
+<ResultCard label={"Dune Provisions' row, of 119"} spec={{"columns":["CompanyName","OrderID","ShippedDate"],"rows":[["Dune Provisions",9940,"2024-12-27 00:00:00.000"]],"highlight":{"row":0,"tone":"fault"}}} />
+
+**The query on the right:** number one by ship date
+
+```sql {4}#good
+WITH numbered AS (
+  SELECT c."CompanyName", o."OrderID", o."ShippedDate",
+         ROW_NUMBER() OVER (PARTITION BY o."CustomerID"
+           ORDER BY o."ShippedDate" DESC, o."OrderID" DESC) AS rn
+  FROM "Orders" o
+  JOIN "Customers" c ON c."CustomerID" = o."CustomerID"
+  WHERE o."ShippedDate" IS NOT NULL
+)
+SELECT "CompanyName", "OrderID", "ShippedDate"
+FROM numbered WHERE rn = 1
+ORDER BY "CompanyName";
+```
+
+<ResultCard label={"Dune Provisions' row, of 119"} spec={{"columns":["CompanyName","OrderID","ShippedDate"],"rows":[["Dune Provisions",9925,"2024-12-29 00:00:00.000"]],"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="leo" pose="surprised">
+
+**Both give 119 rows, but not the same ones.** Dune Provisions' highest order ID, 9940, shipped on the 27th of December. Order 9925 came two days earlier and shipped last, on the 29th.
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**And it's not the only one: for 8 customers, the highest order ID isn't the last order shipped.** Joining the latest ship date back doesn't help either: 123 rows for 119, because 3 customers shipped more than one order on their last day.
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**So MAX of an ID only works while the ID follows the order I need.** ROW_NUMBER says that order itself: the ship date, and the order ID for the ties.
 
 </Say>
 
@@ -978,40 +1197,25 @@ ORDER BY "OrderID", rn;
 -- the ways without a window function
     how many orders?              →  COUNT(DISTINCT …): 172
     team size, per employee?      →  JOIN counts back: Maya Bauer lost
-    latest orders, per customer?  →  JOIN dates back: 125 rows for 119
+    latest order, per customer?   →  MAX(OrderID): the same 119
+    latest shipped, per customer? →  MAX(OrderID): 8 of 119 wrong
 -- a window function
     says it once, every row stays
 ```
 
-<Say who="mnemosyne" pose="smiling-eyes-open">
+<Say who="mnemosyne" pose="pointing-right">
 
-**Almost everything a window function does can also be done without one,** with a count, a join or a subquery. The 172 orders came from a plain count.
-
-</Say>
-
-<Say who="leo" pose="questioning">
-
-**Then why do I need one at all?**
+**Right. In all three of your examples, the ID followed the date:** a later order, status or copy got a higher ID, and you used that smartly. Most of the time, that's exactly what to rely on. **But order IDs follow the date an order came in, not the date it shipped.** When the IDs don't follow the order you need, a window function says that order, once, and keeps every row.
 
 </Say>
 
-<Say who="mnemosyne" pose="smiling-eyes-open">
+{/* keep:latest-shipped:end */}
+<Point title="SQL point" side="right">
 
-**Because the ways without are longer, and easy to get wrong.** Remember when you joined the team counts back to the employees? Maya Bauer was lost: she reports to no one, so her `ReportsTo` is NULL, and a join never matches NULL.
+Both queries say `WHERE "ShippedDate" IS NOT NULL`, and both need it. 468 of the 10,000 orders haven't shipped yet, so their `ShippedDate` is NULL. On the left, the WHERE keeps them out of the MAX. On the right, it decides the answer: in a `DESC` sort, PostgreSQL puts NULLs first, so without the WHERE, 69 customers would get an order that never shipped as their number one. DuckDB puts NULLs last and gives none. Keep the WHERE, or write `ORDER BY "ShippedDate" DESC NULLS LAST`, and both databases agree.
 
-</Say>
-
-<Say who="leo" pose="questioning">
-
-**And my check on the latest orders:** joining each customer's latest date back gave 125 rows for 119 customers.
-
-</Say>
-
-<Say who="mnemosyne" pose="smiling-eyes-open">
-
-**Right: a window function says it once, and keeps every row.**
-
-</Say>
+</Point>
+{/* /keep */}
 
 <Beat title="Which tool? Count the rows" />
 
@@ -1051,7 +1255,7 @@ Each customer, with their country's orders beside them?
 
 <Say who="mnemosyne" pose="questioning">
 
-Each customer's latest order, the whole row?
+Each customer's latest shipped order, the whole row?
 
 </Say>
 
@@ -1146,9 +1350,9 @@ cd c:/DataPallas/db/datazeus
 7. [EXISTS & Correlated Subqueries — and the NOT IN trap](/academy/learn-sql/exists-and-correlated-subqueries)
 8. [Self-JOINs & Hierarchies — rows in the same table](/academy/learn-sql/self-joins-and-hierarchies)
 9. <span className="text-brand"><strong>Window Functions I: OVER, PARTITION BY & ROW_NUMBER</strong> (this lesson)</span>
-10. String Functions, LIKE & Regex — clean up messy data
-11. Window Functions II: LAG, LEAD & Month over Month
-12. Window Functions III: Running Totals & Frames
+10. [String Functions, LIKE & Regex — clean up messy data](/academy/learn-sql/string-functions-and-regex)
+11. [Window Functions II: LAG, LEAD & Month over Month](/academy/learn-sql/window-functions-ii)
+12. [Window Functions III: Running Totals & Frames](/academy/learn-sql/window-functions-iii)
 13. UNION, INTERSECT, EXCEPT — stack and reconcile lists
 14. GROUPING SETS, ROLLUP & CUBE — subtotals in one pass
 15. INSERT, UPDATE, DELETE & Transactions — safely
