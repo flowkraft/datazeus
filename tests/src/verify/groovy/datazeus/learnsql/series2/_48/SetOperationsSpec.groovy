@@ -118,6 +118,14 @@ class SetOperationsSpec extends NorthwindCoGateSpec {
         and: "every supplier's country has a customer too, so the 21 are the customers' own"
         (db.firstRow('''SELECT COUNT(*) AS n FROM (SELECT "Country" FROM "Suppliers" EXCEPT SELECT "Country" FROM "Customers") t''').n as int) == 0
 
+        and: "the slide's picture (owner 2026-12-16: the query left, a diagram of the two lists right): 21 customer countries, 14 supplier countries, the 14 shared and the 7 customer-only ones by name"
+        rows == ["Belgium", "Brazil", "Denmark", "France", "Germany", "Ireland", "Italy",
+                 "Mexico", "Norway", "Poland", "Portugal", "Sweden", "Switzerland", "USA"]
+        (db.firstRow('SELECT COUNT(DISTINCT "Country") AS n FROM "Customers"').n as int) == 21
+        (db.firstRow('SELECT COUNT(DISTINCT "Country") AS n FROM "Suppliers"').n as int) == 14
+        db.rows('SELECT "Country" FROM "Customers" EXCEPT SELECT "Country" FROM "Suppliers" ORDER BY "Country"').collect { it.Country } ==
+            ["Argentina", "Austria", "Canada", "Finland", "Netherlands", "Spain", "United Kingdom"]
+
         where:
         engine << ENGINES
     }
@@ -408,19 +416,25 @@ class SetOperationsSpec extends NorthwindCoGateSpec {
     }
 
     @Unroll
-    def "[#engine] the Short: 172 rows then a re-send of 17, every re-sent row a copy; UNION ALL 189, UNION 172 — 17 gone, no error"() {
+    def "[#engine] the Short: our 177 and the courier's 172 orders; UNION 185, INTERSECT 164, EXCEPT 13, swapped EXCEPT 8"() {
+        // The Short (redesigned 2026-12-15, owner: "the animation has nothing to do with UNION SQL SETS INTERESECT
+        // ETC"): the two lists as two circles, each word lighting the rows it returns.
         given:
         def db = sqlFor(engine)
-        def n = { String q -> db.firstRow(q).n as int }
+        def ours = '''SELECT "OrderID" FROM "Orders" WHERE "Status" = 'Shipped' AND "ShippedDate" IS NULL
+                        AND "OrderDate" >= DATE '2024-03-04' AND "OrderDate" < DATE '2024-08-31' '''
+        def courier = '''SELECT "OrderID" FROM "CourierConfirmations" '''
+        def count = { String q -> db.firstRow("SELECT COUNT(*) AS n FROM (${q}) t".toString()).n as int }
 
-        expect: "the two chutes: 172 rows on 16 December, 17 on 18 December"
-        n('''SELECT COUNT(*) AS n FROM "CourierConfirmations" WHERE "ReceivedDate" = DATE '2024-12-16' ''') == 172
-        n('''SELECT COUNT(*) AS n FROM "CourierConfirmations" WHERE "ReceivedDate" = DATE '2024-12-18' ''') == 17
+        expect: "the two circles: our 177 orders, the courier's 172"
+        count(ours) == 177
+        count('''SELECT DISTINCT "OrderID" FROM "CourierConfirmations" ''') == 172
 
-        and: "all 17 re-sent rows are for orders already in the first file: UNION removes exactly them"
-        n('''SELECT COUNT(*) AS n FROM "CourierConfirmations" r WHERE r."ReceivedDate" = DATE '2024-12-18'
-              AND r."OrderID" IN (SELECT "OrderID" FROM "CourierConfirmations" WHERE "ReceivedDate" = DATE '2024-12-16')''') == 17
-        (db.firstRow(script("confirmation-files-union-all-count")).Rows as int) - (db.firstRow(script("confirmation-files-union-count")).Orders as int) == 17
+        and: "each word and the rows it returns: 13 + 164 + 8 = 185"
+        count("${ours} UNION ${courier}") == 185
+        count("${ours} INTERSECT ${courier}") == 164
+        count("${ours} EXCEPT ${courier}") == 13
+        count("${courier} EXCEPT ${ours}") == 8
 
         where:
         engine << ENGINES
