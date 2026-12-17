@@ -1,0 +1,118 @@
+# Flashcards for Learn SQL · Series 2 · 50 — GROUPING SETS, ROLLUP & CUBE: Subtotals and Grand Totals in One Pass
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
+# a card needs a number (a year's sales in 8 categories and 4 quarters, 3,628,572.55 in all; customers
+# by country and segment, 77 rows with ROLLUP and 80 with CUBE; a country with no regions whose sales
+# come to 400,944.83; freight of one figure per order) the FRONT states it, and the card tests the
+# REASONING. No card names a Northwind table as something to remember. Those numbers are the lesson's,
+# asserted by GroupingSetsRollupCubeSpec.
+#
+# FILE ORDER IS THE CURRICULUM, in the video's order: the report in one GROUP BY with GROUPING SETS and
+# the proof that it is the same, ROLLUP and its hierarchy, what CUBE adds to ROLLUP and where the order
+# matters, CUBE and its groupings, the two kinds of NULL and the money counted twice, GROUPING() and the
+# label, the flag the old way, which databases have them, shorter and faster, the labelled report sorted,
+# the grain, and last the production card.
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - Series 2 · 48 owns UNION ALL and EXCEPT; the cards here use them to state the report and to prove
+#     the rewrite, as known ground.
+#   - Series 1 · 45 owns NULL and three-valued logic; one card here names it where a total meets a real NULL.
+#   - Series 2 · 15 owns the grain of a join; one card here applies it to a rolled-up measure.
+
+deck: "DataZeus::Learn SQL::Series 2::50 GROUPING SETS, ROLLUP & CUBE"
+guid: "datazeus-learn-sql-series2-50-grouping-sets-rollup-cube"
+tags: ["datazeus", "learn-sql", "series-2", "sql"]
+
+cards:
+  # ── 1. ONE GROUP BY: GROUPING SETS ──
+  - basic:
+      front: "A report of a year's sales per category and quarter, each category's total, and the grand total, built from three GROUP BYs glued with UNION ALL. Write it as one GROUP BY over <code>sales(category, quarter, amount)</code>."
+      back: "<code>SELECT category, quarter, SUM(amount) AS sales<br>FROM sales<br>GROUP BY GROUPING SETS ((category, quarter), (category), ());</code><br><br>One pass over the rows, the same rows as the three GROUP BYs. A total row has NULL in the columns it adds up over."
+
+  - cloze: "In <code>GROUPING SETS ((category, quarter), (category), ())</code> each inner bracket is {{c1::one grouping}}, and the empty brackets <code>()</code> are {{c2::the grand total}}."
+
+  - basic:
+      front: "You rewrote a 41-row report as one GROUP BY, and it returns 41 rows too. How do you prove the two return exactly the same rows?"
+      back: "EXCEPT both ways round: old EXCEPT new, and new EXCEPT old. 0 rows and 0 rows, with the same row count on both sides, and they are the same rows. One direction alone misses the rows only the other has."
+
+  # ── 2. ROLLUP ──
+  - basic:
+      front: "8 categories, 4 quarters, every pair has sales. <code>GROUP BY ROLLUP (category, quarter)</code>: which groupings, and how many rows?"
+      back: "(category, quarter), (category) and (): 32 + 8 + 1 = 41 rows. ROLLUP is the same as those three GROUPING SETS."
+
+  - basic:
+      front: "The same sales, <code>GROUP BY ROLLUP (quarter, category)</code>, the columns swapped. How many rows now, and which totals?"
+      back: "37 = 32 + 4 + 1: a total per quarter instead of per category. ROLLUP reads its columns left to right as a hierarchy, so the order you write is the order it totals. The grand total is the same."
+
+  # ── 3. WHAT CUBE ADDS, AND WHERE THE ORDER MATTERS ──
+  - basic:
+      front: "Customers by country and segment, 3 segments. <code>ROLLUP (country, segment)</code> gives 77 rows: 55 + 21 + 1. <code>CUBE (country, segment)</code> gives 80. Which grouping makes the 3 extra rows, and why only that one?"
+      back: "The segment alone: 3 segments, 3 rows. With two columns there are only four groupings, each column in or left out: (country, segment), (country), (segment) and (). ROLLUP makes three of them, so (segment) is the only one left. (segment, country) is not a fifth: it is the same 55 rows as (country, segment)."
+
+  - basic:
+      front: "Customers by country and segment. <code>ROLLUP (country, segment)</code> gives 77 rows, <code>ROLLUP (segment, country)</code> 59. Stack the two with UNION ALL: is that <code>CUBE (country, segment)</code>, 80 rows?"
+      back: "No: 136 rows. Both make the country and segment grouping (the same 55 rows in either order) and the grand total, so those come twice. In ROLLUP's list the order matters: it drops the last column first. Inside one grouping it doesn't. CUBE makes each grouping once, 80 rows, in either order."
+
+  # ── 4. CUBE ──
+  - basic:
+      front: "8 categories, 4 quarters, every pair has sales. <code>GROUP BY CUBE (category, quarter)</code>: how many rows?"
+      back: "45 = 32 + 8 + 4 + 1: each column in or out, so ROLLUP's 41 and a total per quarter as well."
+
+  - cloze: "Each column you add to CUBE {{c1::doubles}} the groupings: two columns make 4, three make {{c2::8}}, four make 16. So give CUBE {{c3::only the columns your report needs}}."
+
+  # ── 5. TWO KINDS OF NULL ──
+  - basic:
+      front: "Sales by country and region with ROLLUP. One country's customers have no region at all, and its sales are 400,944.83. Which rows does that country get?"
+      back: "Two rows with a NULL region, both 400,944.83: the customers whose region is NULL, and the country's total. The rows cannot tell them apart: a total row uses the same NULL that means \"unknown\" in the data."
+
+  - basic:
+      front: "A ROLLUP report by country and region, 20 countries. To get each country's total, you take its rows where the country is not NULL and the region IS NULL. You get 37 rows, adding up to 6,452,194.87; the whole year is 3,628,572.55. What went wrong?"
+      back: "A country with no regions has two such rows, its real-NULL row and its total, so its money is counted twice. The countries with regions come in once, through their totals. <code>IS NULL</code> cannot tell a total from a missing value."
+
+  - cloze: "<code>GROUPING(region)</code> is {{c1::1}} on a row where the query rolled region up into a total, and {{c2::0}} on a row whose region is a real value or a real NULL."
+
+  # ── 6. GROUPING() AND THE LABEL ──
+  - basic:
+      front: "Label a ROLLUP report by country and region: 'All regions' on the total rows, '(no region)' where the data has no region. Why not just <code>COALESCE(region, 'All regions')</code>?"
+      back: "<code>CASE WHEN GROUPING(region) = 1 THEN 'All regions'<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;ELSE COALESCE(region, '(no region)') END</code><br><br>COALESCE alone labels the real NULL 'All regions' too: two totals for one country, and the same money counted twice."
+
+  - basic:
+      front: "The old way, with no GROUPING(): customers per country and region, and each country's total, as two GROUP BYs stacked with UNION ALL. A country with no regions gets two rows with a NULL region. How do you tell its total from its real row?"
+      back: "Each SELECT types its own flag: <code>0 AS is_total</code> in the per-region SELECT, <code>1</code> in the totals SELECT. <code>GROUPING(region)</code> works out the same 0 and 1 for you, from the grouping that made each row."
+
+  # ── 7. WHERE THEY RUN, AND WHAT THEY GIVE YOU ──
+  - basic:
+      front: "Are GROUPING SETS, ROLLUP, CUBE and GROUPING() standard SQL? Which databases have them?"
+      back: "Standard SQL (ANSI) since 1999, but an optional part of it. PostgreSQL, DuckDB, SQL Server and Oracle have all four. MySQL has only ROLLUP and GROUPING(); SQLite has none. There, the old way with UNION ALL does the same job."
+
+  - basic:
+      front: "GROUPING SETS, ROLLUP and CUBE return nothing a UNION ALL of GROUP BYs can't. So what do they give you, and is the one GROUP BY faster?"
+      back: "One GROUP BY instead of a stack of SELECTs that repeat each other, and a name for what you want: ROLLUP for totals level by level, CUBE for each column in or out. A short query has fewer places to go wrong. Speed: the database reads the rows once and works out every grouping from that read; UNION ALL reads them once per SELECT. Usually faster, not always: when speed matters, time both on your own data."
+
+  # ── 8. THE REPORT, LABELLED AND SORTED ──
+  - basic:
+      front: "The quarter is a number. <code>CASE WHEN GROUPING(quarter) = 1 THEN 'All quarters' ELSE quarter END</code>: what happens?"
+      back: "Refused on both engines: one column, one type. PostgreSQL: <code>invalid input syntax for type numeric: \"All quarters\"</code>; DuckDB: <code>Could not convert string 'All quarters' to INT64</code>. Write <code>'Q' || CAST(quarter AS VARCHAR)</code>."
+
+  - basic:
+      front: "A ROLLUP report by category and quarter, labelled: 'All categories' and 'All quarters' on the totals, 'Q1' to 'Q4' on the quarters. Sorted on the two label columns alone, where do the totals land?"
+      back: "The labels sort as text: 'All categories' comes first, and 'All quarters' before Q1, so each total lands above its rows. Sort on GROUPING() first: <code>ORDER BY GROUPING(category), category, GROUPING(quarter), quarter</code>, and each total comes after its own rows."
+
+  # ── 9. THE GRAIN ──
+  - basic:
+      front: "Freight is one figure per order. Freight by country with ROLLUP, summed over orders joined to their order lines, gives a grand total of 2,161,332.75; the orders' own freight adds up to 693,052.88. Why, and how do you fix it?"
+      back: "The join repeats each order's freight on every line, so it is added once per line. Sum each measure at its own grain: one row per order first (a WITH step that sums the lines per order and keeps the freight once), then the ROLLUP over those rows."
+
+  # ── 10. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+  - basic:
+      front: "Write the query. <code>orders</code> has <code>order_id</code>, <code>customer_id</code> and <code>freight</code>; <code>order_details</code> has <code>order_id</code>, <code>unit_price</code>, <code>quantity</code> and <code>discount</code>; <code>customers</code> has <code>customer_id</code> and <code>country</code>. Sales and freight per country, with a grand total labelled 'All countries' and sorted last, and the freight counted once per order."
+      back: "<code>WITH per_order AS (<br>&nbsp;&nbsp;SELECT o.order_id, c.country, o.freight,<br>&nbsp;&nbsp;&nbsp;&nbsp;SUM(d.unit_price * d.quantity * (1 - d.discount)) AS sales<br>&nbsp;&nbsp;FROM orders o<br>&nbsp;&nbsp;JOIN order_details d ON d.order_id = o.order_id<br>&nbsp;&nbsp;JOIN customers c ON c.customer_id = o.customer_id<br>&nbsp;&nbsp;GROUP BY o.order_id, c.country, o.freight<br>)<br>SELECT CASE WHEN GROUPING(country) = 1 THEN 'All countries' ELSE country END AS country,<br>&nbsp;&nbsp;ROUND(SUM(sales), 2) AS sales, ROUND(SUM(freight), 2) AS freight<br>FROM per_order<br>GROUP BY ROLLUP (country)<br>ORDER BY GROUPING(country), country;</code><br><br>One row per order first, so the freight is not repeated per line; GROUPING labels and sorts the total."

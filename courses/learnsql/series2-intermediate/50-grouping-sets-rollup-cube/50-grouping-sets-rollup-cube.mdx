@@ -1,0 +1,1327 @@
+---
+title: "GROUPING SETS, ROLLUP & CUBE — Subtotals and Grand Totals in One Pass"
+description: "Build a report with group totals, subtotals and a grand total in one GROUP BY with GROUPING SETS, ROLLUP and CUBE, tell a total row's NULL from a real one with GROUPING(), label and sort the totals, and sum each measure at its own grain before you roll it up."
+topic: "learn-sql"
+tags: ["sql", "intermediate", "grouping-sets", "rollup", "cube", "grouping", "subtotals"]
+level: "intermediate"
+module: "series2-intermediate"
+order: 50
+date: "2026-12-04"
+published: false
+videoId: "learnsql-series2-50-grouping-sets-rollup-cube"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:equivalent, koan:predict — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series2/_50/GroupingSetsRollupCubeKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+Five tables carry this lesson. **Orders** has one row per order, with its date, its customer and its freight. **Order Details** has one row per product on an order, with its price, quantity and discount: price × quantity × (1 − discount) is the line's sales. **Products** gives each product its category, and **Categories** the category's name. **Customers** gives each customer its company name, a city, a country, a segment (Restaurant, Retail or Wholesale) and, for some of them, a region.
+
+<DataModel tables={[{"name":"Customers","x":10,"y":20,"cols":["CustomerID","CompanyName","City","Country","Region","Segment"],"keys":["CustomerID"]},{"name":"Orders","x":277,"y":20,"cols":["OrderID","CustomerID","OrderDate","Freight"],"keys":["OrderID"]},{"name":"Order Details","x":543,"y":20,"cols":["OrderID","ProductID","UnitPrice","Quantity","Discount"]},{"name":"Products","x":810,"y":120,"cols":["ProductID","CategoryID"],"keys":["ProductID"]},{"name":"Categories","x":543,"y":204,"cols":["CategoryID","CategoryName"],"keys":["CategoryID"]}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]},{"from":["Orders","OrderID"],"to":["Order Details","OrderID"]},{"from":["Products","ProductID"],"to":["Order Details","ProductID"]},{"from":["Categories","CategoryID"],"to":["Products","CategoryID"]}]} notes={[{"x":10,"y":250,"text":"Region: filled for 15 of the 120 customers, NULL for the rest."},{"x":277,"y":220,"text":"Freight: one figure per order."}]} label="Tables used in this lesson: Customers, related to Orders by CustomerID; Order Details, related to Orders by OrderID and to Products by ProductID; Categories, related to Products by CategoryID" />
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- How do you get the detail rows, the subtotals and the grand total from one GROUP BY?
+- How do you check that a rewritten query returns exactly the rows of the old one?
+- What is the difference between GROUPING SETS, ROLLUP and CUBE, and which one do you need?
+- What does CUBE add to ROLLUP, and does the order of the columns matter?
+- How do you tell a total row's NULL from a real NULL in the data?
+- How do you label the total rows and sort them where they belong?
+- Which databases have these keywords, and are they faster than UNION ALL?
+- Why does a measure rolled up over a join come out too big, and how do you fix it?
+
+</Point>
+{/* /keep */}
+
+<Beat title="One report, three GROUP BYs" />
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, I need the 2024 sales per category and quarter,** with a total for each category and one grand total at the bottom.
+
+</Say>
+
+```sql {10,12,14}
+WITH sales AS (
+  SELECT c."CategoryName" AS "Category", EXTRACT(QUARTER FROM o."OrderDate") AS "Quarter",
+         d."UnitPrice" * d."Quantity" * (1 - d."Discount") AS "Amount"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Products" p ON p."ProductID" = d."ProductID"
+  JOIN "Categories" c ON c."CategoryID" = p."CategoryID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+)
+SELECT "Category", "Quarter", ROUND(SUM("Amount"), 2) AS "Sales" FROM sales GROUP BY "Category", "Quarter"
+UNION ALL
+SELECT "Category", NULL, ROUND(SUM("Amount"), 2) FROM sales GROUP BY "Category"
+UNION ALL
+SELECT NULL, NULL, ROUND(SUM("Amount"), 2) FROM sales
+ORDER BY 1, 2;
+```
+
+<ResultCard label={"the last 3 of 41 rows"} spec={{"columns":["Category","Quarter","Sales"],"rows":[["Seafood",4,157717.34],["Seafood","[NULL]",480039.91],["[NULL]","[NULL]",3628572.55]],"highlight":{"row":2,"col":2,"tone":"neutral"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Here's that report the long way.** The WITH step picks the 2024 sales, then three SELECTs glued with UNION ALL: per category and quarter, per category, and the grand total. 41 rows, ending on 3,628,572.55.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**Three GROUP BYs over the same rows, for one report.** Is there a shorter way?
+
+</Say>
+
+<Beat title="GROUPING SETS: one GROUP BY" />
+
+<Say who="mnemosyne" pose="talking">
+
+**Each GROUP BY in that report makes one grouping.** By category and quarter: 32 rows. By category: 8. And with no GROUP BY, all the rows are one group: 1 row, the grand total.
+
+</Say>
+
+| In the report | Grouping | Gives |
+| --- | --- | --- |
+| `GROUP BY "Category", "Quarter"` | `("Category", "Quarter")` | 32 rows: one per category and quarter |
+| `GROUP BY "Category"` | `("Category")` | 8 rows: one per category (Quarter: NULL) |
+| no GROUP BY | `()` | 1 row: all the rows (Category and Quarter: NULL) |
+
+{/* reword:gs-how:1 e29f8bfa */}
+<Say who="leo" pose="thinking">
+
+**So each grouping is one query, and the three are stacked.** The columns a grouping leaves out, I fill with NULL by hand.
+
+</Say>
+{/* /reword */}
+
+{/* reword:gs-how:2 1ae1479a */}
+<Say who="mnemosyne" pose="talking">
+
+**GROUPING SETS takes that list of groupings and runs them all in one GROUP BY.** It stacks their rows and fills in the NULLs itself: 32 + 8 + 1 = 41 rows.
+
+</Say>
+{/* /reword */}
+
+```sql fragment
+GROUP BY GROUPING SETS (("Category", "Quarter"), ("Category"), ())
+```
+
+> **32 + 8 + 1 = 41 rows, from one GROUP BY**
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, one GROUP BY with three groupings: GROUPING SETS.** Each pair of brackets is one grouping, and the empty pair is the grand total.
+
+</Say>
+
+```sql {12}#good ansi="GROUPING SETS"
+WITH sales AS (
+  SELECT c."CategoryName" AS "Category", EXTRACT(QUARTER FROM o."OrderDate") AS "Quarter",
+         d."UnitPrice" * d."Quantity" * (1 - d."Discount") AS "Amount"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Products" p ON p."ProductID" = d."ProductID"
+  JOIN "Categories" c ON c."CategoryID" = p."CategoryID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+)
+SELECT "Category", "Quarter", ROUND(SUM("Amount"), 2) AS "Sales"
+FROM sales
+GROUP BY GROUPING SETS (("Category", "Quarter"), ("Category"), ())
+ORDER BY 1, 2;
+```
+
+<ResultCard label={"the last 3 of 41 rows"} spec={{"columns":["Category","Quarter","Sales"],"rows":[["Seafood",4,157717.34],["Seafood","[NULL]",480039.91],["[NULL]","[NULL]",3628572.55]],"highlight":{"row":2,"col":2,"tone":"good"}}} />
+
+<Say who="leo" pose="excited">
+
+**The same 41 rows, ending on the same 3,628,572.55.**
+
+</Say>
+
+{/* keep:one-pass:end */}
+<Point title="SQL point" side="left">
+
+The inner brackets matter. Each one is a grouping: `("Category", "Quarter")` is one grouping of two columns. Leave them out, and `GROUPING SETS ("Category", "Quarter")` means two groupings of one column each: 12 rows, 8 category totals and 4 quarter totals, with no category and quarter pairs and no grand total. Both engines run it without a word.
+
+</Point>
+{/* /keep */}
+
+<Beat />
+
+**The query on the left:** Both versions of the report
+
+```sql {12,21}
+WITH sales AS (
+  SELECT c."CategoryName" AS "Category",
+    EXTRACT(QUARTER FROM o."OrderDate") AS "Quarter",
+    d."UnitPrice" * d."Quantity" * (1 - d."Discount") AS "Amount"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Products" p ON p."ProductID" = d."ProductID"
+  JOIN "Categories" c ON c."CategoryID" = p."CategoryID"
+  WHERE o."OrderDate" >= DATE '2024-01-01'
+    AND o."OrderDate" < DATE '2025-01-01'
+),
+three AS (
+  SELECT "Category", "Quarter", ROUND(SUM("Amount"), 2) AS "Sales"
+  FROM sales GROUP BY "Category", "Quarter"
+  UNION ALL
+  SELECT "Category", NULL, ROUND(SUM("Amount"), 2)
+  FROM sales GROUP BY "Category"
+  UNION ALL
+  SELECT NULL, NULL, ROUND(SUM("Amount"), 2) FROM sales
+),
+one AS (
+  SELECT "Category", "Quarter", ROUND(SUM("Amount"), 2) AS "Sales"
+  FROM sales
+  GROUP BY GROUPING SETS (("Category", "Quarter"), ("Category"), ())
+)
+```
+
+**The query on the right:** The test: EXCEPT, both ways
+
+```sql {3,6}
+SELECT 'three EXCEPT one' AS "Which",
+       COUNT(*) AS "Rows"
+FROM (SELECT * FROM three EXCEPT SELECT * FROM one) a
+UNION ALL
+SELECT 'one EXCEPT three', COUNT(*)
+FROM (SELECT * FROM one EXCEPT SELECT * FROM three) b;
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**How sure are you they're the same rows, and not rows that look the same?**
+
+</Say>
+
+<ResultCard label={"the query on the right"} spec={{"columns":["Which","Rows"],"rows":[["three EXCEPT one",0],["one EXCEPT three",0]],"highlight":{"row":0,"col":1,"tone":"good","rows":[0,1]}}} />
+
+{/* reword:prove-it:1 25cfd171 */}
+<Say who="leo" pose="proud">
+
+**EXCEPT, run both ways, is the test.** Rows of the three-GROUP-BY version that the one-GROUP-BY version doesn't have: 0. And the other way round: 0 too.
+
+</Say>
+{/* /reword */}
+
+{/* reword:prove-it:2 0ceb49b7 */}
+<Say who="mnemosyne" pose="questioning">
+
+**Then the single GROUP BY can safely replace the three.**
+
+</Say>
+{/* /reword */}
+
+{/* keep:prove-it:end */}
+<Point title="What goes wrong: a filter on one branch">
+
+Three GROUP BYs are three statements to keep in step. Leave Beverages out of the category rows only, and nothing complains: the seven categories add up to 3,261,709.32, while the grand total, from its own branch, still says 3,628,572.55. Beverages' 366,863.23 is in the total and in no row. With one GROUP BY, the WHERE filters every grouping at once, so the totals always add up to their rows.
+
+</Point>
+
+```sql
+WITH sales AS (
+  SELECT c."CategoryName" AS "Category", EXTRACT(QUARTER FROM o."OrderDate") AS "Quarter",
+         d."UnitPrice" * d."Quantity" * (1 - d."Discount") AS "Amount"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Products" p ON p."ProductID" = d."ProductID"
+  JOIN "Categories" c ON c."CategoryID" = p."CategoryID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+)
+SELECT "Category", ROUND(SUM("Amount"), 2) AS "Sales"
+FROM sales
+WHERE "Category" <> 'Beverages'
+GROUP BY "Category"
+UNION ALL
+SELECT NULL, ROUND(SUM("Amount"), 2)
+FROM sales
+ORDER BY 1;
+```
+
+<ResultCard label={"the last 3 of 8 rows"} spec={{"columns":["Category","Sales"],"rows":[["Produce",533796.33],["Seafood",480039.91],["[NULL]",3628572.55]]}} />
+{/* /keep */}
+
+<Beat title="UNION ALL or GROUPING SETS" />
+
+**The query on the left:** The old way: UNION ALL
+
+```sql {5} ansi="UNION ALL"
+SELECT "Segment", COUNT(*) AS "Customers"
+FROM "Customers"
+GROUP BY "Segment"
+UNION ALL
+SELECT NULL, COUNT(*)
+FROM "Customers"
+ORDER BY 1;
+```
+
+<ResultCard label={"all 4 rows"} spec={{"columns":["Segment","Customers"],"rows":[["Restaurant",35],["Retail",46],["Wholesale",39],["[NULL]",120]],"highlight":{"row":3,"tone":"grey"}}} />
+
+**The query on the right:** The new way: GROUPING SETS
+
+```sql {3}#good ansi="GROUPING SETS"
+SELECT "Segment", COUNT(*) AS "Customers"
+FROM "Customers"
+GROUP BY GROUPING SETS (("Segment"), ())
+ORDER BY 1;
+```
+
+<Say who="leo" pose="excited">
+
+**Every customer has a Segment: Restaurant, Retail or Wholesale.** I'll put both ways side by side: customers per segment, and the total. On the left, the old way: two queries, stacked.
+
+</Say>
+
+<ResultCard label={"the query on the right: all 4 rows"} spec={{"columns":["Segment","Customers"],"rows":[["Restaurant",35],["Retail",46],["Wholesale",39],["[NULL]",120]],"highlight":{"row":3,"tone":"grey"}}} />
+
+{/* reword:gs-side:1 e58719c8 */}
+<Say who="mnemosyne" pose="talking">
+
+**On the right, the new way: one GROUPING SETS with two groupings, the segment, and the empty pair for the total.**
+
+</Say>
+{/* /reword */}
+
+<Say who="leo" pose="excited">
+
+**The same 4 rows on both sides, so GROUPING SETS: one query instead of two.** 35, 46 and 39 customers, and 120 in all.
+
+</Say>
+
+<Beat title="ROLLUP: a hierarchy" />
+
+<Say who="mnemosyne" pose="talking">
+
+**Leo, your three groupings are a hierarchy: category and quarter, then category, then everything.** ROLLUP says that in one word.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**How does it know which groupings to make?**
+
+</Say>
+
+{/* reword:rollup-how:2 3dc0f689 */}
+<Say who="mnemosyne" pose="talking">
+
+**It starts with every column you list, then drops the last one, then the next, until none is left.** For category and quarter, that gives exactly your three groupings.
+
+</Say>
+{/* /reword */}
+
+*`ROLLUP ("Category", "Quarter")` makes these groupings:*
+
+| Grouping | Gives |
+| --- | --- |
+| `("Category", "Quarter")` | 32 rows: each category, each quarter |
+| `("Category")` | 8 rows: each category, all quarters |
+| `()` | 1 row: everything |
+
+```sql fragment
+GROUPING SETS (("Category", "Quarter"), ("Category"), ())
+```
+
+> **The same three groupings: the same 41 rows**
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, so the order matters: quarter first, and I'd get a total per quarter, not per category.**
+
+</Say>
+
+> `ROLLUP ("Quarter", "Category")`: a total per quarter instead
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Here's the report again, written with ROLLUP this time.**
+
+</Say>
+
+```sql {12}#good ansi="ROLLUP"
+WITH sales AS (
+  SELECT c."CategoryName" AS "Category", EXTRACT(QUARTER FROM o."OrderDate") AS "Quarter",
+         d."UnitPrice" * d."Quantity" * (1 - d."Discount") AS "Amount"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Products" p ON p."ProductID" = d."ProductID"
+  JOIN "Categories" c ON c."CategoryID" = p."CategoryID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+)
+SELECT "Category", "Quarter", ROUND(SUM("Amount"), 2) AS "Sales"
+FROM sales
+GROUP BY ROLLUP ("Category", "Quarter")
+ORDER BY 1, 2;
+```
+
+<ResultCard label={"the first 5 of 41 rows"} spec={{"columns":["Category","Quarter","Sales"],"rows":[["Beverages",1,71374.42],["Beverages",2,88102.21],["Beverages",3,90738.55],["Beverages",4,116648.05],["Beverages","[NULL]",366863.23]],"highlight":{"row":4,"col":2,"tone":"good"}}} />
+
+<Say who="leo" pose="thinking">
+
+**The same 41 rows: Beverages' four quarters, then Beverages' own total, 366,863.23.**
+
+</Say>
+
+{/* keep:rollup:end */}
+<Point title="The order is the hierarchy">
+
+ROLLUP reads its columns from left to right, as a hierarchy: `ROLLUP (a, b)` means `(a, b)`, `(a)` and `()`. Swap the columns, and the totals change: per quarter now, not per category.
+
+</Point>
+
+```sql
+WITH sales AS (
+  SELECT c."CategoryName" AS "Category", EXTRACT(QUARTER FROM o."OrderDate") AS "Quarter",
+         d."UnitPrice" * d."Quantity" * (1 - d."Discount") AS "Amount"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Products" p ON p."ProductID" = d."ProductID"
+  JOIN "Categories" c ON c."CategoryID" = p."CategoryID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+)
+SELECT "Quarter", "Category", ROUND(SUM("Amount"), 2) AS "Sales"
+FROM sales
+GROUP BY ROLLUP ("Quarter", "Category")
+ORDER BY 1, 2;
+```
+
+<ResultCard label={"the last 3 of 37 rows"} spec={{"columns":["Quarter","Category","Sales"],"rows":[[4,"Seafood",157717.34],[4,"[NULL]",1134450.96],["[NULL]","[NULL]",3628572.55]]}} />
+
+37 rows: the 32 pairs, a total for each of the 4 quarters, and the grand total. The grand total is the same 3,628,572.55, whichever way the hierarchy runs.
+
+{/* /keep */}
+
+<Beat title="GROUPING SETS or ROLLUP" />
+
+**The query on the left:** Written out: GROUPING SETS
+
+```sql {3-4} ansi="GROUPING SETS"
+SELECT "Country", "City", COUNT(*) AS "Customers"
+FROM "Customers"
+GROUP BY GROUPING SETS (("Country", "City"),
+                        ("Country"), ())
+ORDER BY 1, 2;
+```
+
+**The query on the right:** The short way: ROLLUP
+
+```sql {3}#good ansi="ROLLUP"
+SELECT "Country", "City", COUNT(*) AS "Customers"
+FROM "Customers"
+GROUP BY ROLLUP ("Country", "City")
+ORDER BY 1, 2;
+```
+
+<Say who="leo" pose="proud">
+
+**So is ROLLUP only a shorter way to write GROUPING SETS?**
+
+</Say>
+
+<ResultCard label={"the query on the left: Austria's rows, and the last of 80"} spec={{"columns":["Country","City","Customers"],"rows":[["Austria","Graz",3],["Austria","Vienna",3],["Austria","[NULL]",6],["…","…","…"],["[NULL]","[NULL]",120]],"highlight":{"row":2,"tone":"grey","rows":[2,4]}}} />
+
+<ResultCard label={"the query on the right: Austria's rows, and the last of 80"} spec={{"columns":["Country","City","Customers"],"rows":[["Austria","Graz",3],["Austria","Vienna",3],["Austria","[NULL]",6],["…","…","…"],["[NULL]","[NULL]",120]],"highlight":{"row":2,"tone":"grey","rows":[2,4]}}} />
+
+{/* reword:rollup-side:1 29bcddb4 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Yes: ROLLUP is the GROUPING SETS list, written out for you.** The query on the left spells the list out for customers per country and city: both columns, the country alone, and the empty pair. The query on the right asks for ROLLUP of country and city, and gets the same three groupings.
+
+</Say>
+{/* /reword */}
+
+{/* reword:rollup-side:2 7b7ddc48 */}
+<Say who="leo" pose="proud">
+
+**Both return the same 80 rows.** Austria has 3 customers in Graz and 3 in Vienna, 6 in all, and the last row counts all 120.
+
+</Say>
+{/* /reword */}
+
+<Beat title="What ROLLUP leaves out: CUBE" />
+
+**The query on the left:** ROLLUP: a total per country
+
+```sql {3} ansi="ROLLUP"
+SELECT "Country", "Segment", COUNT(*) AS "Customers"
+FROM "Customers"
+GROUP BY ROLLUP ("Country", "Segment")
+ORDER BY 1, 2;
+```
+
+<ResultCard label={"Austria's rows, and the last of 77"} spec={{"columns":["Country","Segment","Customers"],"rows":[["Austria","Restaurant",1],["Austria","Retail",4],["Austria","Wholesale",1],["Austria","[NULL]",6],["…","…","…"],["[NULL]","[NULL]",120]],"highlight":{"row":3,"tone":"grey","rows":[3,5]}}} />
+
+<Say who="leo" pose="excited">
+
+**On the left, ROLLUP of country and segment: 77 rows.** Austria's customers in each segment, Austria's total of 6, and all 120 at the end. But how many Restaurant customers in all, from every country? No row says that.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**ROLLUP can't. It totals level by level: each country and segment, then each country, then everything.** Restaurant customers in all would need grouping by the segment alone, and ROLLUP of country and segment never does that. For that, there's another keyword: CUBE, on the right: 3 more rows, one per segment, 80 in all.
+
+</Say>
+
+**The query on the right:** CUBE: a total per segment too
+
+```sql {3}#good ansi="CUBE"
+SELECT "Country", "Segment", COUNT(*) AS "Customers"
+FROM "Customers"
+GROUP BY CUBE ("Country", "Segment")
+ORDER BY 1, 2;
+```
+
+<ResultCard label={"the last 4 of 80 rows"} spec={{"columns":["Country","Segment","Customers"],"rows":[["[NULL]","Restaurant",35],["[NULL]","Retail",46],["[NULL]","Wholesale",39],["[NULL]","[NULL]",120]],"highlight":{"row":0,"tone":"good","rows":[0,1,2]}}} />
+
+<Say who="leo" pose="excited">
+
+**Restaurant 35, Retail 46, Wholesale 39: the totals ROLLUP left out.** The grand total, 120, is in both.
+
+</Say>
+
+<Beat title="What CUBE adds to ROLLUP" />
+
+<Say who="mnemosyne" pose="talking">
+
+**Here's where CUBE's 3 extra rows come from.** ROLLUP starts with both columns, then drops the last one, then drops them all: 55 rows, 21 and 1. That's the 77. It never groups by the segment alone, and that's the one grouping CUBE adds: 3 segments, so 3 rows, 80 in all.
+
+</Say>
+
+|  | Grouping | Country | Segment | Customers | Rows |
+| --- | --- | --- | --- | --- | --- |
+| ROLLUP | `("Country", "Segment")` | Austria | Retail | 4 | 55 rows |
+| ROLLUP | `("Country")` | Austria | [NULL] | 6 | 21 rows |
+| ROLLUP | `()` | [NULL] | [NULL] | 120 | 1 row |
+| **+ CUBE** | `("Segment")` | [NULL] | Retail | 46 | **3 rows** |
+
+> ROLLUP: 77 rows
+>
+> **CUBE: 77 + 3 = 80 rows**
+
+<Say who="leo" pose="questioning">
+
+**Just one more grouping?** I expected CUBE to add a lot more than 3 rows.
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**With two columns, there are only four groupings: each column is either in or left out.** Look at the rows: a value where the column is in, NULL where it's left out. ROLLUP makes three, so the segment alone is the only one left. Segment and country is not a fifth one: it's the same 55 rows as country and segment. And every country and segment pair with customers, like Austria with Retail, is already one of those 55 rows.
+
+</Say>
+
+> 2 columns, each in or out: 4 groupings
+
+<Beat title="Does the column order matter?" />
+
+<Say who="leo" pose="thinking">
+
+**The order matters in ROLLUP, so could I get CUBE from two of them?** One by country first, one by segment first, stacked with UNION ALL?
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**In ROLLUP's list the order matters, as you found: ROLLUP drops the last column first.** Country first gives the 21 country totals, segment first the 3 segment totals. But a single grouping doesn't care about order: grouping by segment and country makes the same 55 rows as country and segment. And both end with the grand total.
+
+</Say>
+
+| `ROLLUP ("Country", "Segment")` |  | `ROLLUP ("Segment", "Country")` |
+| --- | --- | --- |
+| `("Country", "Segment")`: 55 rows | = the same grouping, any order | `("Segment", "Country")`: 55 rows |
+| `("Country")`: 21 rows | ≠ ROLLUP's order picks this level | `("Segment")`: 3 rows |
+| `()`: 1 row | = the same row | `()`: 1 row |
+| **77 rows** |  | **59 rows** |
+
+<Say who="leo" pose="thinking">
+
+**So stacked, the 55 rows and the grand total come twice: 136 rows, not 80.**
+
+</Say>
+
+> Stacked with UNION ALL: 77 + 59 = 136 rows, the 55 and the 1 twice
+
+<Say who="mnemosyne" pose="talking">
+
+**Right. CUBE makes each grouping once: 80 rows.** And in CUBE the order doesn't matter: segment first gives the same 80.
+
+</Say>
+
+> **CUBE, in either order: each grouping once, 80 rows**
+
+<Beat title="CUBE: each column in or out" />
+
+<Say who="leo" pose="excited">
+
+**And my sales report with ROLLUP has the same gap: a total for each category, but none for each quarter, all categories together.**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Leo, let's see if CUBE can help here: each column in or out, as we just saw.** For category and quarter, that's four groupings: both, category alone, quarter alone, and none.
+
+</Say>
+
+*`CUBE ("Category", "Quarter")` makes these groupings:*
+
+| Grouping | Gives |
+| --- | --- |
+| `("Category", "Quarter")` | 32 rows: each category, each quarter |
+| `("Category")` | 8 rows: each category, all quarters |
+| `("Quarter")` | **4 rows: each quarter, all categories** |
+| `()` | 1 row: everything |
+
+<Say who="leo" pose="excited">
+
+**So 32, 8, 4 and 1: 45 rows. The 4 are the new ones: a total for each quarter.**
+
+</Say>
+
+> **32 + 8 + 4 + 1 = 45 rows**
+
+<Say who="mnemosyne" pose="talking">
+
+**Each column you add to CUBE doubles the groupings: three columns make 8, four make 16.** So give CUBE only the columns your report needs.
+
+</Say>
+
+> 2 columns: 4 groupings · 3 columns: 8 · 4 columns: 16
+
+<Say who="leo" pose="excited">
+
+**Now the report itself, with CUBE.**
+
+</Say>
+
+```sql {12}#good ansi="CUBE"
+WITH sales AS (
+  SELECT c."CategoryName" AS "Category", EXTRACT(QUARTER FROM o."OrderDate") AS "Quarter",
+         d."UnitPrice" * d."Quantity" * (1 - d."Discount") AS "Amount"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Products" p ON p."ProductID" = d."ProductID"
+  JOIN "Categories" c ON c."CategoryID" = p."CategoryID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+)
+SELECT "Category", "Quarter", ROUND(SUM("Amount"), 2) AS "Sales"
+FROM sales
+GROUP BY CUBE ("Category", "Quarter")
+ORDER BY 1, 2;
+```
+
+<ResultCard label={"the last 5 of 45 rows"} spec={{"columns":["Category","Quarter","Sales"],"rows":[["[NULL]",1,871294.47],["[NULL]",2,824947.98],["[NULL]",3,797879.14],["[NULL]",4,1134450.96],["[NULL]","[NULL]",3628572.55]],"highlight":{"row":3,"col":2,"tone":"pick"}}} />
+
+{/* reword:cube:1 7d417977 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**45 rows, and the last five are the four quarter totals and the grand total.**
+
+</Say>
+{/* /reword */}
+
+<Say who="leo" pose="excited">
+
+**The fourth quarter is the big one: 1,134,450.96.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**It is: almost a third of the year's sales.**
+
+</Say>
+
+<Beat title="UNION ALL or CUBE" />
+
+**The query on the left:** The old way: UNION ALL
+
+```sql {7-8} ansi="UNION ALL"
+SELECT "Country", "Segment", COUNT(*) AS "Customers"
+FROM "Customers" GROUP BY "Country", "Segment"
+UNION ALL
+SELECT "Country", NULL, COUNT(*)
+FROM "Customers" GROUP BY "Country"
+UNION ALL
+SELECT NULL, "Segment", COUNT(*)
+FROM "Customers" GROUP BY "Segment"
+UNION ALL
+SELECT NULL, NULL, COUNT(*) FROM "Customers"
+ORDER BY 1, 2;
+```
+
+<ResultCard label={"the last 4 of 80 rows"} spec={{"columns":["Country","Segment","Customers"],"rows":[["[NULL]","Restaurant",35],["[NULL]","Retail",46],["[NULL]","Wholesale",39],["[NULL]","[NULL]",120]],"highlight":{"row":0,"tone":"grey","rows":[0,1,2]}}} />
+
+**The query on the right:** The new way: CUBE
+
+```sql {3}#good ansi="CUBE"
+SELECT "Country", "Segment", COUNT(*) AS "Customers"
+FROM "Customers"
+GROUP BY CUBE ("Country", "Segment")
+ORDER BY 1, 2;
+```
+
+{/* reword:cube-side:0 b27b78cc */}
+<Say who="leo" pose="excited">
+
+**Customers per country and segment, in all four groupings.** The query on the left needs four SELECTs, stacked with UNION ALL.
+
+</Say>
+{/* /reword */}
+
+<ResultCard label={"the query on the right: the last 4 of 80 rows"} spec={{"columns":["Country","Segment","Customers"],"rows":[["[NULL]","Restaurant",35],["[NULL]","Retail",46],["[NULL]","Wholesale",39],["[NULL]","[NULL]",120]],"highlight":{"row":0,"tone":"grey","rows":[0,1,2]}}} />
+
+{/* reword:cube-side:1 61922913 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**The query on the right does it in one line: CUBE of country and segment.**
+
+</Say>
+{/* /reword */}
+
+<Say who="leo" pose="excited">
+
+**The same rows on both sides, but the CUBE query is much more compact, and it says just what I asked for: all four groupings.** The last 4: a total for each segment, then all 120 customers.
+
+</Say>
+
+<Beat title="Two kinds of NULL" />
+
+<Say who="mnemosyne" pose="talking">
+
+**One catch all three keywords share: a total row has NULL in the column it totals.** So what if that column has real NULLs too? Like the customers' region: here are Canada's and Germany's customers.
+
+</Say>
+
+```sql {1} ansi="SELECT"
+SELECT "Country", "CompanyName", "Region"
+FROM "Customers"
+WHERE "Country" IN ('Canada', 'Germany')
+ORDER BY 1, 2;
+```
+
+<ResultCard label={"Canada's 5 customers, and 3 of Germany's 9"} spec={{"columns":["Country","CompanyName","Region"],"rows":[["Canada","Emerald Fine Foods","BC"],["Canada","Golden Supermarket","BC"],["Canada","Pampas Foods","BC"],["Canada","Tundra Foods","QC"],["Canada","Upland Trading","QC"],["Germany","Amber Grocers","[NULL]"],["Germany","Bramble Grocers","[NULL]"],["Germany","Coastal Foods","[NULL]"],["…","…","…"]],"highlight":{"row":5,"col":2,"tone":"neutral","rows":[5,6,7]}}} />
+
+{/* reword:regions:1 92dd4f92 */}
+<Say who="leo" pose="thinking">
+
+**Each of Canada's 5 customers has a region, BC or QC. None of Germany's 9 has one: their region is NULL.**
+
+</Say>
+{/* /reword */}
+
+<Say who="mnemosyne" pose="talking">
+
+**Only the USA, Canada and Brazil have regions filled in: 15 of the 120 customers.**
+
+</Say>
+
+<Beat />
+
+**The query on the left:** Plain GROUP BY: the real NULL
+
+```sql {10} ansi="GROUP BY"
+SELECT cu."Country", cu."Region",
+  ROUND(SUM(d."UnitPrice" * d."Quantity"
+    * (1 - d."Discount")), 2) AS "Sales"
+FROM "Orders" o
+JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+JOIN "Customers" cu ON cu."CustomerID" = o."CustomerID"
+WHERE o."OrderDate" >= DATE '2024-01-01'
+  AND o."OrderDate" < DATE '2025-01-01'
+  AND cu."Country" IN ('Canada', 'Germany')
+GROUP BY cu."Country", cu."Region"
+ORDER BY 1, 2;
+```
+
+<ResultCard label={"the query on the left"} spec={{"columns":["Country","Region","Sales"],"rows":[["Canada","BC",14298.4],["Canada","QC",7941.64],["Germany","[NULL]",400944.83]],"highlight":{"row":2,"tone":"neutral"}}} />
+
+**The query on the right:** ROLLUP: a total that looks the same
+
+```sql {3} ansi="ROLLUP"
+-- the same query as on the left,
+-- with ROLLUP:
+GROUP BY ROLLUP (cu."Country", cu."Region")
+ORDER BY 1, 2;
+```
+
+{/* reword:two-nulls:0 2a6433a6 */}
+<Say who="leo" pose="surprised">
+
+**Now their 2024 sales by country and region.** The plain GROUP BY on the left gives Canada's BC and QC, and one row for Germany with a NULL region, because its customers have none.
+
+</Say>
+{/* /reword */}
+
+<ResultCard label={"the query on the right: all 6 rows"} spec={{"columns":["Country","Region","Sales"],"rows":[["Canada","BC",14298.4],["Canada","QC",7941.64],["Canada","[NULL]",22240.04],["Germany","[NULL]",400944.83],["Germany","[NULL]",400944.83],["[NULL]","[NULL]",423184.87]],"highlight":{"row":3,"tone":"neutral","rows":[3,4]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**On the right, the same query with ROLLUP: it adds a total for each country, with NULL in the region.** Leo, now Germany is there twice: 400,944.83 and 400,944.83. Which one is the total?
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**I can't tell from the rows which is which.** One of the two is Germany's customers with no region, the other is ROLLUP's total for Germany, but both show the same NULL and the same money.
+
+</Say>
+
+> **One:** from the data
+>
+> **The other:** how ROLLUP shows totals
+
+<Say who="mnemosyne" pose="questioning">
+
+**The two rows look exactly the same, so you can't tell them apart from the rows alone. The NULL lesson of the beginner series: NULL means unknown.** A total row uses the same NULL to mean all. GROUPING SETS and CUBE make their totals the same way, and so does the UNION ALL way when you type NULL.
+
+</Say>
+
+{/* keep:two-nulls:end */}
+<Point title="SQL point" side="right">
+
+This is the NULL lesson of the beginner series again. NULL means unknown, and `NULL = NULL` is not true, so no comparison on the column itself can tell a total row from a row whose value is missing: both say `IS NULL`. Only the query knows which rows it added, and GROUPING() asks it.
+
+</Point>
+{/* /keep */}
+
+<Beat title="The same money twice" />
+
+<Say who="leo" pose="surprised">
+
+**I know, Mnemo: the rows alone can't tell them apart. But you know me: tell me I can't, and I'll try twice as hard.** So, just the country totals: ROLLUP marks a total with a NULL region, so I keep the rows where the region is NULL, but not the grand total, the row with no country. Count them and add them up: one row per country, I hope.
+
+</Say>
+
+```sql {12}#warn
+WITH report AS (
+  SELECT cu."Country", cu."Region",
+         SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) AS "Sales"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Customers" cu ON cu."CustomerID" = o."CustomerID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+  GROUP BY ROLLUP (cu."Country", cu."Region")
+)
+SELECT COUNT(*) AS "Rows", ROUND(SUM("Sales"), 2) AS "Sales"
+FROM report
+WHERE "Country" IS NOT NULL AND "Region" IS NULL;
+```
+
+<ResultCard spec={{"columns":["Rows","Sales"],"rows":[[37,6452194.87]],"highlight":{"row":0,"col":1,"tone":"fault"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**That's 37 rows, 6,452,194.87.**
+
+</Say>
+
+{/* reword:twice:2 116a9ba4 */}
+<Say who="leo" pose="surprised">
+
+**37 rows for only 20 countries, and a sum bigger than the whole year's 3,628,572.55.** Every country without regions got in twice: once with its own row, once with its total.
+
+</Say>
+{/* /reword */}
+
+*`WHERE "Country" IS NOT NULL AND "Region" IS NULL` lets through:*
+
+| Countries | Row | What it is | Rows |
+| --- | --- | --- | --- |
+| 17 countries with no regions, like Germany | Germany · [NULL] · 400944.83 | from the data | 2 rows each: 34 |
+|  | Germany · [NULL] · 400944.83 | ROLLUP's total |  |
+| USA, Canada, Brazil | Canada · [NULL] · 22240.04 | ROLLUP's total | 1 row each: 3 |
+
+> **34 + 3 = 37 rows, not 20**
+
+<Say who="mnemosyne" pose="questioning">
+
+**And nothing warned you: the query ran.**
+
+</Say>
+
+<Beat title="GROUPING(): a total or a real NULL" />
+
+<Say who="mnemosyne" pose="talking">
+
+**Leo, now that you've seen what goes wrong: SQL has a function made for exactly this, GROUPING(). It comes with GROUPING SETS, ROLLUP and CUBE, and it tells a total from a real NULL.** Let me show you on Germany's two rows: it's 1 on a total row and 0 on a real one.
+
+</Say>
+
+> **`GROUPING("Region")`:** 1 on a total row, 0 on a real one
+
+<Say who="leo" pose="questioning">
+
+**How does it know which row is the total?**
+
+</Say>
+
+{/* reword:grouping-how:2 a145992d */}
+<Say who="mnemosyne" pose="talking">
+
+**It knows which grouping each row came from.** If Region was in the grouping, it returns 0: the NULL comes from the data. If Region was left out, it returns 1: the NULL stands for all regions.
+
+</Say>
+{/* /reword */}
+
+| Row | Grouping | Gives |
+| --- | --- | --- |
+| Germany · [NULL] · 400944.83 | `("Country", "Region")` | `GROUPING("Region") = 0` (Region was in the grouping: the NULL is in the data) |
+| Germany · [NULL] · 400944.83 | `("Country")` | `GROUPING("Region") = 1` (Region was left out: the NULL means all regions) |
+
+{/* reword:label:0 f04f704d */}
+<Say who="leo" pose="proud">
+
+**Then a CASE does the labelling: where GROUPING is 1, the region reads All regions, and a real NULL reads (no region).**
+
+</Say>
+{/* /reword */}
+
+```sql {2-3}#good ansi="GROUPING"
+SELECT cu."Country",
+       CASE WHEN GROUPING(cu."Region") = 1 THEN 'All regions'
+            ELSE COALESCE(cu."Region", '(no region)') END AS "Region",
+       ROUND(SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 2) AS "Sales"
+FROM "Orders" o
+JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+JOIN "Customers" cu ON cu."CustomerID" = o."CustomerID"
+WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+  AND cu."Country" IN ('Canada', 'Germany')
+GROUP BY ROLLUP (cu."Country", cu."Region")
+ORDER BY GROUPING(cu."Country"), cu."Country", GROUPING(cu."Region"), cu."Region";
+```
+
+<ResultCard label={"the first 5 of 6 rows"} spec={{"columns":["Country","Region","Sales"],"rows":[["Canada","BC",14298.4],["Canada","QC",7941.64],["Canada","All regions",22240.04],["Germany","(no region)",400944.83],["Germany","All regions",400944.83]],"highlight":{"row":3,"col":1,"tone":"good","rows":[3,4]}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, why not just COALESCE the region to All regions?**
+
+</Say>
+
+{/* reword:label:2 de4e15e1 */}
+<Say who="leo" pose="proud">
+
+**Because COALESCE would turn Germany's real NULL into All regions as well: two rows calling themselves the total, and the same money twice again.**
+
+</Say>
+{/* /reword */}
+
+{/* keep:label:end */}
+<Point title="GROUPING over several columns">
+
+Give GROUPING() several columns, and it returns one number: one bit per column, 1 where that column was rolled up. Over `("Category", "Quarter")` a pair row is 0, a category total 1, and the grand total 3: the level of the row, ready to sort or filter on.
+
+</Point>
+
+```sql
+WITH sales AS (
+  SELECT c."CategoryName" AS "Category", EXTRACT(QUARTER FROM o."OrderDate") AS "Quarter",
+         d."UnitPrice" * d."Quantity" * (1 - d."Discount") AS "Amount"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Products" p ON p."ProductID" = d."ProductID"
+  JOIN "Categories" c ON c."CategoryID" = p."CategoryID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+)
+SELECT GROUPING("Category", "Quarter") AS "Level",
+       "Category", "Quarter", ROUND(SUM("Amount"), 2) AS "Sales"
+FROM sales
+GROUP BY ROLLUP ("Category", "Quarter")
+ORDER BY 1 DESC, 2, 3;
+```
+
+<ResultCard label={"the first 3 of 41 rows"} spec={{"columns":["Level","Category","Quarter","Sales"],"rows":[[3,"[NULL]","[NULL]",3628572.55],[1,"Beverages","[NULL]",366863.23],[1,"Condiments","[NULL]",173750.2]]}} />
+
+The 41 rows are 32 at level 0, 8 at level 1 and 1 at level 3. SQL Server, Oracle and DuckDB also have GROUPING_ID(), which packs the flags into one number the same way. PostgreSQL has no GROUPING_ID: there, GROUPING() with several columns is the way, and it runs on all of them.
+
+<Point title="Only the totals">
+
+GROUPING() works in HAVING as well. Keep the rows where the quarter was rolled up, and the report is the totals only: one row per category, and the grand total.
+
+</Point>
+
+```sql
+WITH sales AS (
+  SELECT c."CategoryName" AS "Category", EXTRACT(QUARTER FROM o."OrderDate") AS "Quarter",
+         d."UnitPrice" * d."Quantity" * (1 - d."Discount") AS "Amount"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Products" p ON p."ProductID" = d."ProductID"
+  JOIN "Categories" c ON c."CategoryID" = p."CategoryID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+)
+SELECT "Category", ROUND(SUM("Amount"), 2) AS "Sales"
+FROM sales
+GROUP BY ROLLUP ("Category", "Quarter")
+HAVING GROUPING("Quarter") = 1
+ORDER BY GROUPING("Category"), "Category";
+```
+
+<ResultCard label={"the last 3 of 9 rows"} spec={{"columns":["Category","Sales"],"rows":[["Produce",533796.33],["Seafood",480039.91],["[NULL]",3628572.55]]}} />
+{/* /keep */}
+
+<Beat title="By hand or with GROUPING()" />
+
+**The query on the left:** The old way: a flag typed by hand
+
+```sql {1,6} ansi="UNION ALL"
+SELECT "Country", "Region", 0 AS "IsTotal",
+       COUNT(*) AS "Customers"
+FROM "Customers" WHERE "Country" = 'Germany'
+GROUP BY "Country", "Region"
+UNION ALL
+SELECT "Country", NULL, 1, COUNT(*)
+FROM "Customers" WHERE "Country" = 'Germany'
+GROUP BY "Country"
+ORDER BY 3;
+```
+
+**The query on the right:** The new way: GROUPING
+
+```sql {2}#good ansi="GROUPING"
+SELECT "Country", "Region",
+       GROUPING("Region") AS "IsTotal",
+       COUNT(*) AS "Customers"
+FROM "Customers" WHERE "Country" = 'Germany'
+GROUP BY GROUPING SETS (("Country", "Region"),
+                        ("Country"))
+ORDER BY 3;
+```
+
+<Say who="leo" pose="proud">
+
+**And without the GROUPING function? Germany's 9 customers have no region, so their two rows look the same.**
+
+</Say>
+
+<ResultCard label={"the query on the left"} spec={{"columns":["Country","Region","IsTotal","Customers"],"rows":[["Germany","[NULL]",0,9],["Germany","[NULL]",1,9]],"highlight":{"row":0,"col":2,"tone":"grey","rows":[0,1]}}} />
+
+{/* reword:grouping-side:1 0a10617d */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**In the old way, each SELECT types its own flag: 0 on the real rows, 1 on the total.**
+
+</Say>
+{/* /reword */}
+
+<ResultCard label={"the query on the right"} spec={{"columns":["Country","Region","IsTotal","Customers"],"rows":[["Germany","[NULL]",0,9],["Germany","[NULL]",1,9]],"highlight":{"row":0,"col":2,"tone":"grey","rows":[0,1]}}} />
+
+{/* reword:grouping-side:2 05d3b61e */}
+<Say who="leo" pose="proud">
+
+**With GROUPING, the database works the flag out itself: the same 0 and 1, and the same 9 customers.**
+
+</Say>
+{/* /reword */}
+
+<Beat title="Which databases have them" />
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, is this standard SQL, or only DuckDB and PostgreSQL?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Standard SQL, ANSI, since 1999: GROUPING SETS, ROLLUP, CUBE and GROUPING.** PostgreSQL, DuckDB, SQL Server and Oracle have all four.
+
+</Say>
+
+*Standard SQL (ANSI) since 1999:* `GROUPING SETS` · `ROLLUP` · `CUBE` · `GROUPING`
+
+- **PostgreSQL, DuckDB, SQL Server, Oracle:** all four
+
+<Say who="leo" pose="questioning">
+
+**And MySQL? And SQLite?**
+
+</Say>
+
+{/* reword:ansi:3 67a8a0c0 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**These keywords are an optional part of the standard, so not every database has them.** MySQL has only ROLLUP and GROUPING, and SQLite has none of them. On those two, the old way with UNION ALL does the same job.
+
+</Say>
+{/* /reword */}
+
+- **MySQL:** only ROLLUP and GROUPING
+- **SQLite:** none of them
+
+> The old way, UNION ALL, runs on all of them.
+
+{/* keep:ansi:end */}
+<Point title="MySQL writes it differently">
+
+MySQL's ROLLUP goes after the columns, not around them: `GROUP BY category, quarter WITH ROLLUP`. GROUPING() came to MySQL with version 8.0. There is no GROUPING SETS and no CUBE.
+
+</Point>
+{/* /keep */}
+
+<Beat title="Shorter, and faster?" />
+
+<Say who="leo" pose="thinking">
+
+**Let me check I've got this right.** GROUPING SETS, ROLLUP, CUBE and GROUPING are helpers for reports. Everything they did today, we could also do the old way, with UNION ALL. They just make the query shorter, and it says more clearly what it does. Is that it?
+
+</Say>
+
+*Helpers for reports?* `GROUPING SETS` · `ROLLUP` · `CUBE` · `GROUPING`
+
+<Say who="mnemosyne" pose="talking">
+
+**Yes, that's a good way to see them.** Everything they return, UNION ALL can return too. What they give you is one GROUP BY instead of a stack of SELECTs that repeat each other, and a name for what you want: ROLLUP for totals level by level, CUBE for each column in or out. And one short query has fewer places to go wrong than a long one.
+
+</Say>
+
+- **The rows:** the same as UNION ALL
+- **The query:** one GROUP BY, not a stack of SELECTs
+
+<Say who="leo" pose="thinking">
+
+**And speed?** If both ways give the same rows, is the new way faster? Or does the database run both the same way in the end?
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Not the same way.** With GROUPING SETS, the database reads the rows once and works out all three groupings from that one read. With UNION ALL, each SELECT reads them again: three times for our category report. So the new way is usually faster, but not always, and on data as small as ours you won't see a difference. When speed matters, time both on your own data.
+
+</Say>
+
+- **Reads the rows:** once, not once per SELECT
+- **Faster:** usually, not always
+
+> Speed matters? Time both on your own data.
+
+<Beat title="The report, labelled and sorted" />
+
+<Say who="leo" pose="proud">
+
+**Now GROUPING can finish the category report: no NULL on the total rows, but a name, All categories and All quarters.** A report anyone can read.
+
+</Say>
+
+```sql {15}#good
+WITH sales AS (
+  SELECT c."CategoryName" AS "Category", EXTRACT(QUARTER FROM o."OrderDate") AS "Quarter",
+         d."UnitPrice" * d."Quantity" * (1 - d."Discount") AS "Amount"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Products" p ON p."ProductID" = d."ProductID"
+  JOIN "Categories" c ON c."CategoryID" = p."CategoryID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+)
+SELECT CASE WHEN GROUPING("Category") = 1 THEN 'All categories' ELSE "Category" END AS "Category",
+       CASE WHEN GROUPING("Quarter") = 1 THEN 'All quarters' ELSE 'Q' || CAST("Quarter" AS VARCHAR) END AS "Quarter",
+       ROUND(SUM("Amount"), 2) AS "Sales"
+FROM sales
+GROUP BY ROLLUP ("Category", "Quarter")
+ORDER BY GROUPING("Category"), "Category", GROUPING("Quarter"), "Quarter";
+```
+
+<ResultCard label={"the last 3 of 41 rows"} spec={{"columns":["Category","Quarter","Sales"],"rows":[["Seafood","Q4",157717.34],["Seafood","All quarters",480039.91],["All categories","All quarters",3628572.55]],"highlight":{"row":2,"col":2,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**The quarter is a number and the label is text, so the number gets a CAST.** One column, one type.
+
+</Say>
+
+{/* reword:report-labelled:2 e3601de0 */}
+<Say who="leo" pose="proud">
+
+**The ORDER BY puts GROUPING first, so each total lands right after the rows it adds up.**
+
+</Say>
+{/* /reword */}
+
+> **Seafood's total:** was Seafood, NULL
+>
+> **The grand total:** was NULL, NULL
+
+{/* reword:report-labelled:3 582dd8d5 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Sorted on the labels alone, the totals would sort as text:** All categories would come first, and All quarters ahead of Q1.
+
+</Say>
+{/* /reword */}
+
+{/* keep:report-labelled:end */}
+<Point title="Why the CAST">
+
+Without the CAST, the quarter column would hold the number 1 on one row and the text 'All quarters' on another. Both engines refuse: PostgreSQL with `invalid input syntax for type numeric: "All quarters"`, DuckDB with `Could not convert string 'All quarters' to INT64`.
+
+</Point>
+
+<Point title="SQL point" side="left">
+
+Sort the unlabelled report on its columns, descending, and the engines disagree on where the totals go. PostgreSQL puts NULLs first when sorting descending, so its first row is the grand total; DuckDB puts them last, so its first row is Seafood's Q4. Sort on GROUPING() first, and the order is the same on every engine.
+
+</Point>
+{/* /keep */}
+
+<Beat title="Freight rolled up: the grain" />
+
+<Say who="leo" pose="surprised">
+
+**One more column for the report: the freight beside the sales, by country, with ROLLUP.**
+
+</Say>
+
+```sql {3}#warn
+SELECT cu."Country",
+       ROUND(SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 2) AS "Sales",
+       ROUND(SUM(o."Freight"), 2) AS "Freight"
+FROM "Orders" o
+JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+JOIN "Customers" cu ON cu."CustomerID" = o."CustomerID"
+GROUP BY ROLLUP (cu."Country")
+ORDER BY GROUPING(cu."Country") DESC, 3 DESC;
+```
+
+<ResultCard label={"the first 3 of 22 rows"} spec={{"columns":["Country","Sales","Freight"],"rows":[["[NULL]",15017031.15,2161332.75],["Germany",1843311.18,285422.62],["Spain",1888866.87,263284.89]],"highlight":{"row":0,"col":2,"tone":"fault"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Here's the total row: 15,017,031.15 in sales, and 2,161,332.75 in freight.**
+
+</Say>
+
+{/* reword:grain:2 37c3afe2 */}
+<Say who="leo" pose="surprised">
+
+**Mnemosyne, that freight is too big.** Freight is stored once per order, but we joined the order lines, so each order's freight is added once for every line.
+
+</Say>
+{/* /reword */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, that's the grain: one row per order line, not per order.** The sales are right; the freight is counted once per line. You've met this again and again, from GROUP BY in the first series to joins and CTEs in this one: when you group and sum, get the grain right first. GROUPING SETS, ROLLUP and CUBE are still GROUP BY, so it matters here just as much.
+
+</Say>
+
+<Beat title="One row per order first" />
+
+<Say who="leo" pose="proud">
+
+**One row per order first, in a WITH step: its sales added up, its freight once. Then the ROLLUP.**
+
+</Say>
+
+```sql {7}#good
+WITH per_order AS (
+  SELECT o."OrderID", cu."Country", o."Freight",
+         SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) AS "Sales"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  JOIN "Customers" cu ON cu."CustomerID" = o."CustomerID"
+  GROUP BY o."OrderID", cu."Country", o."Freight"
+)
+SELECT "Country", ROUND(SUM("Sales"), 2) AS "Sales", ROUND(SUM("Freight"), 2) AS "Freight"
+FROM per_order
+GROUP BY ROLLUP ("Country")
+ORDER BY GROUPING("Country") DESC, 3 DESC;
+```
+
+<ResultCard label={"the first 3 of 22 rows"} spec={{"columns":["Country","Sales","Freight"],"rows":[["[NULL]",15017031.15,693052.88],["Germany",1843311.18,88364.1],["Spain",1888866.87,86520.02]],"highlight":{"row":0,"col":2,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Now the freight total is 693,052.88.** Was every country wrong by the same amount?
+
+</Say>
+
+> **Germany, before:** 285422.62, 3.23 times too big
+>
+> **Spain, before:** 263284.89, 3.04 times too big
+
+<Say who="leo" pose="proud">
+
+**No: Germany's freight was 3.23 times too big, Spain's 3.04.** And those wrong country totals added up to a grand total just as wrong, but nothing failed, and anyone would have believed it.
+
+</Say>
+
+<Beat title="What to take away, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Here are the four rules.** GROUPING SETS names the groupings, ROLLUP is a hierarchy, CUBE takes each column in or out. A total row has NULL in the column it totals, and so can a real row. **Label the totals with the GROUPING function, not with COALESCE alone.** And add up each measure at its own grain before you roll it up.
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**Germany twice is the one I'll remember: same figure, and only GROUPING knew which was the total.**
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series2 _50
+```
+
+- [x] GROUPING SETS: orders per channel and year, and the totals
+- [x] equivalent: the UNION ALL report, in one GROUP BY
+- [ ] ROLLUP: stock movements per year and type, and the totals
+- [ ] …and more, ending with one you write yourself
+
+`…/learnsql/series2/_50/GroupingSetsRollupCubeKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was GROUPING SETS, ROLLUP and CUBE.** Totals and subtotals in one GROUP BY, and GROUPING to tell a total from a real NULL. **Next lesson: INSERT, UPDATE and DELETE.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Good: from reading the data to changing it.**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. [CTEs (WITH) — a long query, in named steps](/academy/learn-sql/ctes)
+6. [VIEWs, CREATE TABLE AS & Temp Tables — query or answer](/academy/learn-sql/views)
+7. [EXISTS & Correlated Subqueries — and the NOT IN trap](/academy/learn-sql/exists-and-correlated-subqueries)
+8. [Self-JOINs & Hierarchies — rows in the same table](/academy/learn-sql/self-joins-and-hierarchies)
+9. [Window Functions I: OVER, PARTITION BY & ROW_NUMBER](/academy/learn-sql/window-functions-i)
+10. [String Functions, LIKE & Regex — clean up messy data](/academy/learn-sql/string-functions-and-regex)
+11. [Window Functions II: LAG, LEAD & Month over Month](/academy/learn-sql/window-functions-ii)
+12. [Window Functions III: Running Totals & Frames](/academy/learn-sql/window-functions-iii)
+13. [UNION, INTERSECT, EXCEPT — stack and reconcile lists](/academy/learn-sql/set-operations)
+14. <span className="text-brand"><strong>GROUPING SETS, ROLLUP & CUBE — subtotals in one pass</strong> (this lesson)</span>
+15. INSERT, UPDATE, DELETE & Transactions — safely
+16. UPSERT & MERGE — insert or update, safely re-run
+17. Median and Percentiles — WITHIN GROUP, not AVG
+18. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}
