@@ -304,29 +304,55 @@ ON CONFLICT ("ProductID") DO NOTHING;''')
         engine << ENGINES
     }
 
-    /** The Short's stacks (shorts/learnsql-series2-56-short-upsert): each product's price changes, oldest first, [year, price]. */
-    private static final List SHORT_STACKS = [
-            [13, [[2020, 14.65], [2022, 15.45], [2022, 16.12], [2023, 17.03], [2024, 18.37]]],
-            [21, [[2023, 9.17], [2023, 9.67], [2024, 10.38], [2024, 10.05]]],
-            [34, [[2021, 39.33], [2021, 41.78], [2021, 43.9], [2022, 45.44], [2022, 48.01]]],
-            [41, [[2020, 8.0], [2022, 8.54], [2023, 9.05], [2024, 9.69]]],
-            [47, [[2022, 25.63], [2023, 27.03]]],
-            [68, [[2020, 47.13], [2020, 49.94], [2024, 53.04]]],
-            [74, [[2021, 24.44], [2023, 25.85], [2024, 26.93]]]]
+    // --- 9b. THE SHORT -----------------------------------------------------------------------------------------
+    // shorts/learnsql-series2-56-short-upsert, "INSERT vs UPSERT vs MERGE — What's the Difference?": one story on
+    // the lesson's copy, every figure it shows or says, run with the lesson's own statements.
 
     @Unroll
-    def "[#engine] the Short: Bramble's 26 price changes, oldest first per product, with their years; the first of each is DuckDB's answer, the last the catalogue's price"() {
+    def "[#engine] the Short: 7 rows, Nordic Couscous at 18.37; INSERT of 81 and 82 twice with no primary key, 11 rows for 9 products, no error; UPSERT refused with no primary key, with one 9 rows (19.10) and still 9 on the second run; MERGE with no primary key, the same 9 rows, once or twice"() {
         given:
-        def rows = sqlFor(engine).rows('''SELECT pc."ProductID", pc."ChangedDate", pc."NewPrice" FROM "PriceChanges" pc
-            JOIN "Products" p ON p."ProductID" = pc."ProductID" WHERE p."SupplierID" = 3 ORDER BY pc."ProductID", pc."ChangedDate"''')
-        def stacks = rows.groupBy { it[0] as int }.collect { id, rs -> [id, rs.collect { [day(it[1]).take(4) as int, dec(it[2])] }] }
-        def want = SHORT_STACKS.collect { id, ps -> [id, ps.collect { [it[0], dec(it[1])] }] }
+        def upsert = statements(script("insert-on-conflict-do-update"))[1]
+        def merge = statements(script("merge-and-drop-copy"))[1]
+        def list = 'SELECT * FROM bramble_products ORDER BY "ProductID"'
+        def short56 = new File("../../../../cli-remotion/src/videos/rb/shorts/learnsql-series2-56-short-upsert/index.tsx")
 
-        expect:
-        stacks == want
-        stacks.sum { it[1].size() } == 26
-        stacks.collect { [it[0], it[1].first()[1]] } == OLDEST.collect { [it[0], dec(it[1])] }
-        stacks.collect { [it[0], it[1].last()[1]] } == BRAMBLE.collect { [it[0], dec(it[2])] }
+        when:
+        makeCopy(engine, false)
+        def first = runE(engine, 'SELECT COUNT(*) FROM bramble_products;\nSELECT "UnitPrice" FROM bramble_products WHERE "ProductID" = 13;')
+        def insert = runE(engine, script("import-twice-no-key"))
+        def refused = runE(engine, "${upsert};".toString())
+        def merged = runE(engine, "BEGIN;\n${merge};\n${merge};\n${list};\nROLLBACK;".toString())
+        makeCopy(engine, true)
+        def upserted = runE(engine, "BEGIN;\n${upsert};\n${list};\n${upsert};\n${list};\nROLLBACK;".toString())
+
+        then: "the-question: the copy as it is"
+        (selects(first)[0][0][0] as int) == 7
+        dec(selects(first)[1][0][0]) == dec(18.37)
+
+        and: "insert: 2 rows, 2 rows again, 11 rows for 9 products, no error"
+        errors(insert) == []
+        writes(insert) == [2, 2]
+        selects(insert)[0].collect { it.collect { it as int } } == [[11, 9]]
+
+        and: "upsert: refused with no primary key; with one, 9 rows (7 updated, 81 and 82 added), and the second run still 9"
+        refused.size() == 1 && refused[0].error != null
+        errors(upserted) == []
+        writes(upserted) == [9, 9]
+        norm(selects(upserted)[0]) == norm(NEW_LIST)
+        norm(selects(upserted)[1]) == norm(NEW_LIST)
+        dec(selects(upserted)[0][0][2]) == dec(19.10)
+
+        and: "merge: no primary key needed, the same 9 rows, run once or twice"
+        errors(merged) == []
+        writes(merged) == [9, 9]
+        norm(selects(merged)[0]) == norm(NEW_LIST)
+
+        and: "the Short shows these figures"
+        !short56.exists() || ['"18.37"', '"19.10"', "11 rows · 9 products · no error", "7 updated · 2 added", "run 2: still 9 rows",
+                              "9 rows · no primary key needed"].every { short56.text.contains(it) }
+
+        cleanup:
+        dropCopy(engine)
 
         where:
         engine << ENGINES
