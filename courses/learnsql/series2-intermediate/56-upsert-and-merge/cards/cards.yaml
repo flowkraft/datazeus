@@ -1,0 +1,149 @@
+# Flashcards for Learn SQL · Series 2 · 56 — UPSERT & MERGE: Insert or Update in One Statement, and Loads You Can Run Twice
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
+# a card needs a number (a copy of a supplier's 7 products; an import of 2 new ones; a price history of
+# 26 rows for 7 products) the FRONT states it, and the card tests the REASONING. No card names a
+# Northwind table as something to remember. Those numbers are the lesson's, asserted by UpsertAndMergeSpec;
+# no card gives away a koan's answer.
+#
+# FILE ORDER IS THE CURRICULUM, in the video's order: the copy and its missing key; the plain INSERT run
+# twice; ON CONFLICT needs a key; the key, and a second run that fails; ON CONFLICT DO NOTHING; DO UPDATE
+# and EXCLUDED; the same key twice in one load, on PostgreSQL and on DuckDB; one source row per key, and the
+# check that proves it; MERGE; in other databases; the four rules; and last the production card. The
+# article's own notes sit next to the slide they belong to.
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - Series 2 · 55 owns INSERT, UPDATE, DELETE and BEGIN … ROLLBACK; the cards here use them as known
+#     ground.
+#   - Series 2 · 35 owns ROW_NUMBER and PARTITION BY; one card here uses it to keep one row per key.
+#   - The video names which database has which statement, and so does one card here; Series 4 covers
+#     writing UPSERT on every engine (MySQL's ON DUPLICATE KEY UPDATE and the rest).
+
+deck: "DataZeus::Learn SQL::Series 2::56 UPSERT & MERGE"
+guid: "datazeus-learn-sql-series2-56-upsert-and-merge"
+tags: ["datazeus", "learn-sql", "series-2", "sql"]
+
+cards:
+  # ── 1. THE COPY, AND A PLAIN INSERT RUN TWICE ──
+  - basic:
+      front: "<code>products</code> has a primary key on product_id. You copy it with <code>CREATE TABLE products_copy AS SELECT * FROM products</code>. Does the copy have the key?"
+      back: "No. CREATE TABLE AS copies the columns and the rows, but never the rule that each product can be in the table only once. Until it gets a key of its own, the copy takes the same product twice."
+
+  - basic:
+      front: "A copy of a supplier's 7 products has no key. An import of 2 new products runs, then runs again. How many rows, and what error?"
+      back: "11 rows for 9 products, and no error: the 2 new ones are in twice. Nothing says a product can be there only once."
+
+  # ── 2. ON CONFLICT NEEDS A KEY ──
+  - basic:
+      front: "<code>INSERT … ON CONFLICT (product_id) DO NOTHING</code> into a table with no key on product_id. What happens, and why?"
+      back: "Both engines refuse the whole statement before a single row goes in (PostgreSQL: <code>there is no unique or exclusion constraint matching the ON CONFLICT specification</code>). The error is not a conflict: without a key the database can't find one, so DO NOTHING never gets its turn. Key first, then ON CONFLICT."
+
+  - basic:
+      front: "<code>INSERT … ON CONFLICT DO NOTHING</code>, with no column after ON CONFLICT, into a table with no key, twice. What do PostgreSQL and DuckDB do?"
+      back: "PostgreSQL has nothing to conflict with, so it inserts both times, as if ON CONFLICT were not there. DuckDB refuses and asks for the conflict columns. Name the column."
+
+  # ── 3. A KEY, AND A SECOND RUN THAT FAILS ──
+  - basic:
+      front: "The same copy, now with <code>PRIMARY KEY (product_id)</code>. The import of 2 new products runs twice, inside <code>BEGIN …</code>. What happens to the second run, and to the transaction?"
+      back: "The second run fails on the key (PostgreSQL: <code>duplicate key value violates unique constraint</code>), and after the error the transaction accepts no more statements until the ROLLBACK, on PostgreSQL and on DuckDB. ROLLBACK, and the copy is back to its 7 rows; the key stays, because it went on before BEGIN."
+
+  - basic:
+      front: "An import already ran twice on a table with no key: 11 rows for 9 products. Now you add <code>PRIMARY KEY (product_id)</code>. What happens?"
+      back: "Both engines refuse the key, because the data already has duplicates; the 11 rows stay. The key goes on before the first import."
+
+  - cloze: "A plain INSERT can't run twice: without a key it {{c1::adds the same rows again}}, and with one {{c2::the second run fails}}."
+
+  # ── 4. ON CONFLICT DO NOTHING ──
+  - basic:
+      front: "A keyed copy of 7 products. The import of 2 new products, with <code>ON CONFLICT (product_id) DO NOTHING</code>, runs three times. What does each run report, and how many rows are there after?"
+      back: "2, then 0, then 0 rows, and no error: 9 rows, the 7 there were and the 2 new ones. The key won't take a product twice, and DO NOTHING skips it instead of failing."
+
+  # ── 5. ON CONFLICT DO UPDATE AND EXCLUDED ──
+  - basic:
+      front: "In <code>ON CONFLICT (product_id) DO UPDATE SET unit_price = EXCLUDED.unit_price</code>, what is EXCLUDED, and can you give it another name?"
+      back: "The incoming row that the conflict kept out of the table: excluded means kept out. It's a fixed word, not an alias: you don't pick it and you don't declare it. SET takes its values; the table's own row is named by the table's name."
+
+  - basic:
+      front: "A keyed copy of 7 products gets a list of 9: its 7 at new prices and 2 new products, with <code>ON CONFLICT (product_id) DO UPDATE</code>. How many rows does it report, and how do you know how many were updated and how many inserted?"
+      back: "9: the engines count updates and inserts together. Read the split off the table: 7 rows before, 9 after, so 2 inserted, and the 7 prices changed, so 7 updated."
+
+  - basic:
+      front: "Why one INSERT … ON CONFLICT DO UPDATE, and not two statements: an UPDATE for the products already there, then an INSERT for the new ones?"
+      back: "In between the two, another import running at the same moment can add the same product, and the INSERT fails. The upsert decides and writes in one statement."
+
+  - basic:
+      front: "The same 9-row DO UPDATE runs twice and reports 9 both times. With <code>WHERE products.unit_price &lt;&gt; EXCLUDED.unit_price</code> added to DO UPDATE, what do the two runs report?"
+      back: "9, then 0. A row whose price is already right is left alone, so the run that changes nothing reports nothing. Without the WHERE, it rewrites the same prices and counts them."
+
+  # ── 6. THE SAME KEY TWICE IN ONE LOAD ──
+  - basic:
+      front: "A price history of 26 rows for 7 products (one product 5 times) goes into <code>INSERT … ON CONFLICT (product_id) DO UPDATE</code> on PostgreSQL. What happens?"
+      back: "PostgreSQL refuses: <code>ON CONFLICT DO UPDATE command cannot affect row a second time</code>, and nothing is written. The rows of one command come in no set order, so which of a product's five prices it kept would be luck. Its hint asks for each key only once in the same command."
+
+  - basic:
+      front: "The same 26-row history into the same DO UPDATE, on DuckDB. What happens?"
+      back: "7 rows updated, no error and no warning, and each product gets its OLDEST price: 14.65 where the catalogue says 18.37. Only a check against the catalogue shows it."
+
+  - basic:
+      front: "With <code>ORDER BY changed_date DESC</code> in the feed, DuckDB's DO UPDATE lands each product's latest price. Is that the fix?"
+      back: "No. Which row DuckDB keeps is how the engine behaves, not a rule a statement can stand on, and PostgreSQL still refuses. The fix is one source row per key."
+
+  # ── 7. ONE SOURCE ROW PER KEY ──
+  - basic:
+      front: "<code>price_changes(product_id, changed_date, new_price)</code> holds several rows per product. Feed an upsert only each product's latest price."
+      back: "<code>WITH latest AS (<br>&nbsp;&nbsp;SELECT product_id, new_price,<br>&nbsp;&nbsp;&nbsp;&nbsp;ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY changed_date DESC) AS rn<br>&nbsp;&nbsp;FROM price_changes<br>)<br>INSERT INTO products (product_id, unit_price)<br>SELECT product_id, new_price FROM latest WHERE rn = 1<br>ON CONFLICT (product_id) DO UPDATE SET unit_price = EXCLUDED.unit_price;</code><br><br>26 rows become 7, and on both engines all 7 prices match the catalogue."
+
+  - basic:
+      front: "The feed now has one row per product, and all 7 products are already in the keyed copy. Why still ON CONFLICT DO UPDATE, and not a plain INSERT?"
+      back: "The primary key refuses a second row for the same product: a plain INSERT would fail with a duplicate key. DO UPDATE updates the 7, and when the next file brings a product the copy doesn't have yet, it inserts that one: one statement handles both."
+
+  - basic:
+      front: "The copy, <code>products</code>, was made from the catalogue, so its 7 prices match the catalogue before the upsert even runs. How do you prove the upsert wrote them?"
+      back: "Set every price in the copy to 0 first, in the same transaction:<br><code>UPDATE products SET unit_price = 0;</code><br>Then only the upsert can bring them back: 7 rows set to 0, 7 upserted, and all 7 equal the catalogue. ROLLBACK at the end."
+
+  # ── 8. MERGE ──
+  - basic:
+      front: "Write the upsert of a list <code>s(product_id, product_name, unit_price)</code> into <code>products</code> as MERGE."
+      back: "<code>MERGE INTO products AS t<br>USING s<br>ON t.product_id = s.product_id<br>WHEN MATCHED THEN UPDATE SET product_name = s.product_name, unit_price = s.unit_price<br>WHEN NOT MATCHED THEN INSERT (product_id, product_name, unit_price)<br>&nbsp;&nbsp;VALUES (s.product_id, s.product_name, s.unit_price);</code><br><br>The standard spelling: PostgreSQL from 15, DuckDB from 1.4, and the only one on SQL Server and Oracle."
+
+  - basic:
+      front: "Is UPSERT a SQL keyword?"
+      back: "No. It's the nickname for the job, update or insert, and PostgreSQL's manual gives it to INSERT … ON CONFLICT DO UPDATE. MERGE does the same job, the standard way. Neither statement has the word UPSERT in it."
+
+  - basic:
+      front: "ON CONFLICT DO UPDATE and MERGE do the same job. How does each one decide what to do with an incoming row?"
+      back: "ON CONFLICT is an INSERT with a plan B: it inserts, and only when the primary key says the row is already there does it skip it or update it. MERGE looks first: its ON condition pairs each incoming row with a row in the table, key or no key, and then each WHEN line decides: update, insert, or even delete."
+
+  - basic:
+      front: "ON CONFLICT needs a key on the column. Does MERGE?"
+      back: "No: MERGE matches on its own ON condition, so it runs on a table with no key (9 rows from the 9-row list, on both engines). Keep the key anyway: it keeps each product in the table once, so every incoming row matches one row at most."
+
+  - basic:
+      front: "The 26-row price history (one product 5 times) goes into MERGE instead of ON CONFLICT. What do PostgreSQL and DuckDB do?"
+      back: "The same as with ON CONFLICT: PostgreSQL refuses (<code>MERGE command cannot affect row a second time</code>), and DuckDB reports 26 rows and lands a mix of prices. MERGE needs one source row per key too."
+
+  - basic:
+      front: "On PostgreSQL, two imports bring the same new product at the same moment. What happens with ON CONFLICT DO UPDATE, and with MERGE?"
+      back: "ON CONFLICT makes the second import wait, then update the row the first one inserted. With MERGE, both find no match: the primary key stops the second one with a duplicate key error, and without a key the product would be in twice. For an import on a key: ON CONFLICT."
+
+  # ── 9. IN OTHER DATABASES ──
+  - basic:
+      front: "Which databases have MERGE, which have INSERT … ON CONFLICT, and what do MySQL and MariaDB write?"
+      back: "MERGE is standard SQL: PostgreSQL from 15, DuckDB from 1.4, and SQL Server and Oracle, which have only MERGE. ON CONFLICT is not standard: PostgreSQL, DuckDB and SQLite have it. MySQL and MariaDB have neither: they write INSERT, then ON DUPLICATE KEY UPDATE. On every database: one source row for each key."
+
+  # ── 10. THE RULES ──
+  - cloze: "Four rules for an import: before the first import, {{c1::put a key on the column that identifies a row}}; {{c2::ON CONFLICT DO NOTHING}} makes an import you can run twice; {{c3::ON CONFLICT DO UPDATE with EXCLUDED, or MERGE}} inserts or updates in one statement; and send only {{c4::one source row for each key}}."
+
+  # ── 11. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+  - basic:
+      front: "Write it, so it can run twice. <code>products</code> has <code>product_id</code> (no key yet) and <code>unit_price</code>; <code>price_changes</code> has <code>product_id</code>, <code>changed_date</code> and <code>new_price</code>, several rows per product. Set each product's price to its latest change, and add any product the table doesn't have."
+      back: "<code>ALTER TABLE products ADD PRIMARY KEY (product_id);  -- once, before the first run<br>WITH latest AS (<br>&nbsp;&nbsp;SELECT product_id, new_price,<br>&nbsp;&nbsp;&nbsp;&nbsp;ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY changed_date DESC) AS rn<br>&nbsp;&nbsp;FROM price_changes<br>)<br>INSERT INTO products (product_id, unit_price)<br>SELECT product_id, new_price FROM latest WHERE rn = 1<br>ON CONFLICT (product_id) DO UPDATE SET unit_price = EXCLUDED.unit_price<br>WHERE products.unit_price &lt;&gt; EXCLUDED.unit_price;</code><br><br>A key to conflict on, one source row per key, and a WHERE so a second run reports 0."

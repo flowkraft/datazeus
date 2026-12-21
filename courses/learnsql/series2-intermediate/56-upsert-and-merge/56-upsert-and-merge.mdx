@@ -1,0 +1,819 @@
+---
+title: "UPSERT & MERGE — Insert or Update in One Statement, and Loads You Can Run Twice"
+description: "Write an import you can run twice: give the table a key, skip the rows already there with ON CONFLICT DO NOTHING, insert or update in one statement with DO UPDATE and EXCLUDED or with MERGE, and feed it one row per key."
+topic: "learn-sql"
+tags: ["sql", "intermediate", "upsert", "merge", "on-conflict", "insert"]
+level: "intermediate"
+module: "series2-intermediate"
+order: 56
+date: "2026-12-04"
+published: false
+videoId: "learnsql-series2-56-upsert-and-merge"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:predict, koan:complete — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series2/_56/UpsertAndMergeKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+Three tables carry this lesson, and one copy. **Suppliers** has one row per supplier; supplier 3 is Bramble Producers. **Products** has one row per product, with its supplier and its price. **PriceChanges** has one row per price change, with the product, the day and the new price. **bramble_products** is the lesson's own copy of Bramble's 7 products: the only table it writes to.
+
+<DataModel tables={[{"name":"Suppliers","x":10,"y":20,"cols":["SupplierID","CompanyName"],"keys":["SupplierID"]},{"name":"Products","x":277,"y":20,"cols":["ProductID","ProductName","SupplierID","UnitPrice"],"keys":["ProductID"]},{"name":"PriceChanges","x":543,"y":20,"cols":["PriceChangeID","ProductID","ChangedDate","OldPrice","NewPrice"],"keys":["PriceChangeID"]},{"name":"bramble_products","x":810,"y":20,"cols":["ProductID","ProductName","UnitPrice"]}]} links={[{"from":["Suppliers","SupplierID"],"to":["Products","SupplierID"]},{"from":["Products","ProductID"],"to":["PriceChanges","ProductID"]}]} notes={[{"x":10,"y":235,"text":"Bramble Producers: supplier 3, 7 products."},{"x":420,"y":262,"text":"26 changes for Bramble's 7 products, June 2020 to September 2024."},{"x":810,"y":235,"text":"No key, at first."}]} label="Tables used in this lesson: Suppliers, related to Products by SupplierID, Products related to PriceChanges by ProductID, and the lesson's copy bramble_products" />
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- Why can't a plain INSERT run twice, with a key or without one?
+- How do you make an import skip the rows already there?
+- How do you insert the new rows and update the ones already there, in one statement?
+- What is EXCLUDED?
+- What happens when one import sends the same key twice, on PostgreSQL and on DuckDB?
+- How do you feed an import one row per key?
+- How is the same import written as MERGE?
+
+ON CONFLICT and MERGE need only the last lesson's INSERT, UPDATE and BEGIN … ROLLBACK. The cure for the trap borrows ROW_NUMBER, from the first window functions lesson, in a WITH step, the last lesson's shape, and says where it comes from.
+
+</Point>
+{/* /keep */}
+
+<Beat title="An import you can run twice" />
+
+<Say who="leo" pose="excited">
+
+**Mnemosyne, at the end of the last lesson you promised me an import I can run twice: UPSERT and MERGE.**
+
+</Say>
+
+```sql {1}
+CREATE TABLE bramble_products AS
+SELECT "ProductID", "ProductName", "UnitPrice"
+FROM "Products"
+WHERE "SupplierID" = 3;
+SELECT * FROM bramble_products ORDER BY "ProductID";
+```
+
+<ResultCard label={"the first 3 of 7 rows"} spec={{"columns":["ProductID","ProductName","UnitPrice"],"rows":[[13,"Nordic Couscous",18.37],[21,"Classic Oat Flakes",10.05],[34,"Highland Syrup",48.01]]}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Then let's import a price list from one of our suppliers, Bramble Producers: supplier 3, with 7 products in the Products table.** We practise on a copy. CREATE TABLE AS saves the result of a SELECT as a new table: here Bramble's 7 products, with their ID, name and price.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**So the copy has 7 rows, and everything we import goes into the copy, not into the company's Products table.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Yes, and one thing the copy does not get: the key.** In Products, ProductID is the primary key: a rule that each product can be in the table only once. CREATE TABLE AS copies the columns and the rows, but never that rule. We leave our copy without a key on purpose, to see first what goes wrong without one.
+
+</Say>
+
+{/* keep:the-ask:end */}
+<Point title="Every write on a copy">
+
+The lessons after this one read Products as it is, so this lesson never writes to it. It writes only to bramble_products: made here, given its key in "A key, and a second run that fails", and every write after that between BEGIN and ROLLBACK. The last script drops it. If you stop halfway, drop it yourself:
+
+</Point>
+
+```sql
+DROP TABLE IF EXISTS bramble_products;
+```
+{/* /keep */}
+
+<Beat title="The same import, twice" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, Bramble's list has two new products: 81, Alpine Muesli, and 82, Mountain Honey.** They are made up for this lesson: our catalogue ends at product 80.
+
+</Say>
+
+```sql {7-9}
+BEGIN;
+
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+VALUES (81, 'Alpine Muesli', 12.40),
+       (82, 'Mountain Honey', 16.90);
+
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+VALUES (81, 'Alpine Muesli', 12.40),
+       (82, 'Mountain Honey', 16.90);
+
+SELECT COUNT(*) AS "Rows", COUNT(DISTINCT "ProductID") AS "Products"
+FROM bramble_products;
+
+ROLLBACK;
+```
+
+<Say who="leo" pose="surprised">
+
+**An INSERT adds them. But what happens if someone runs the same import a second time, by mistake?**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Our copy has no key, so nothing will stop the second INSERT. Let's see it inside a transaction:** BEGIN starts it, the same INSERT runs twice, and then we count. COUNT(*) counts the rows, and COUNT(DISTINCT ProductID) counts each product only once. ROLLBACK at the end undoes everything since BEGIN, so the copy ends the way it started.
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**Hmm, the first INSERT added 2 rows, and the second INSERT added the same 2 rows again.** The count says 11 rows, but only 9 different products. And there was no error.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**That is what a table without a key does: nothing in it says that a product can be there only once, so it takes the same product twice, without an error.** ROLLBACK undoes both INSERTs: the copy has its 7 rows again.
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**If my bank paid my salary twice, I wouldn't complain. But the same muesli twice in a price list is just a mess.**
+
+</Say>
+
+<Beat title="ON CONFLICT needs a key" />
+
+<Say who="leo" pose="thinking">
+
+**Then I need an INSERT that skips the products already in the table. Is that what UPSERT does?**
+
+</Say>
+
+```sql {4}
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+VALUES (81, 'Alpine Muesli', 12.40),
+       (82, 'Mountain Honey', 16.90)
+ON CONFLICT ("ProductID") DO NOTHING;
+```
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Yes. UPSERT is a nickname, for update or insert. PostgreSQL writes it as INSERT with ON CONFLICT, which isn't standard SQL; the standard statement, MERGE, comes later.** ON CONFLICT DO NOTHING skips an incoming row whose ProductID is already in the table: that is a conflict. But to find one, the database checks each incoming ProductID against a key, and our copy has none. So the database will refuse this INSERT. Let's run it and see.
+
+</Say>
+
+```
+SQL Error [42P10]: ERROR: there is no unique or exclusion constraint matching the ON CONFLICT specification
+```
+
+{/* reword:no-key:2 30707ac9 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**It fails before it inserts a single row: the error says no unique constraint matches the ON CONFLICT ("ProductID").** A unique constraint is the same kind of rule as a primary key: a value can be in the table only once. Without one, the database cannot find a conflict, so it rejects the whole statement. DuckDB rejects it too.
+
+</Say>
+{/* /reword */}
+
+<Say who="leo" pose="thinking">
+
+**So this error is not a conflict. The DO NOTHING part never got its turn: without a key, the database can't find a conflict.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Exactly: ON CONFLICT needs a key.** So the proper way is a key on ProductID first, and ON CONFLICT after it. Let's add the key.
+
+</Say>
+
+<Beat title="A key, and a second run that fails" />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**ALTER TABLE ADD PRIMARY KEY puts a key on ProductID: from now on, each ProductID can be in the copy only once.** Our 7 products have 7 different IDs, so the key goes on without a problem.
+
+</Say>
+
+```sql {1}
+ALTER TABLE bramble_products ADD PRIMARY KEY ("ProductID");
+BEGIN;
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+VALUES (81, 'Alpine Muesli', 12.40),
+       (82, 'Mountain Honey', 16.90);
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+VALUES (81, 'Alpine Muesli', 12.40),
+       (82, 'Mountain Honey', 16.90);
+ROLLBACK;
+```
+
+<Say who="leo" pose="thinking">
+
+**Then I run the plain INSERT twice again, inside a transaction. With the key on, the second run should fail now.**
+
+</Say>
+
+```
+SQL Error [23505]: ERROR: duplicate key value violates unique constraint "bramble_products_pkey"
+```
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**The first INSERT adds 81 and 82. The second INSERT fails: duplicate key, because 81 is already there.** And after an error, the transaction accepts no more statements until the ROLLBACK.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**So a plain INSERT can't run twice: without a key, it adds the same rows again, and with a key, it fails.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**ROLLBACK, and the copy is back to its 7 rows. The key stays, because we added it before BEGIN.**
+
+</Say>
+
+{/* keep:the-key:end */}
+<Point title="ON CONFLICT with no target">
+
+Leave out the column after ON CONFLICT, and the two engines part ways on a table with no key. PostgreSQL has nothing to conflict with, so it inserts both times: 11 rows, as if ON CONFLICT were not there. DuckDB refuses: "There are no UNIQUE/PRIMARY KEY constraints that refer to this table, specify ON CONFLICT columns manually". This lesson always names the column.
+
+</Point>
+
+<Point title="The key goes on before the first import">
+
+Run the import twice first and add the key afterwards, and both engines refuse the key. PostgreSQL says it "could not create unique index "bramble_products_pkey"", DuckDB that the "Data contains duplicates on indexed column(s)". The 11 rows stay. Add the key before the first import.
+
+</Point>
+
+<Point title="A key error stops the transaction">
+
+The last lesson's mistyped column stopped the transaction on PostgreSQL only; DuckDB went on. A key error stops it on both. Inside BEGIN, after the second run fails, PostgreSQL answers "current transaction is aborted" and DuckDB "Current transaction is aborted (please ROLLBACK)". ROLLBACK, and the copy is back to 7 rows.
+
+</Point>
+{/* /keep */}
+
+<Beat title="ON CONFLICT DO NOTHING" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Now the key is on, so ON CONFLICT DO NOTHING can find a conflict: when a ProductID is already in the copy, the database skips that row.** Let's run it three times.
+
+</Say>
+
+```sql {5,10,15}
+BEGIN;
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+VALUES (81, 'Alpine Muesli', 12.40),
+       (82, 'Mountain Honey', 16.90)
+ON CONFLICT ("ProductID") DO NOTHING;
+
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+VALUES (81, 'Alpine Muesli', 12.40),
+       (82, 'Mountain Honey', 16.90)
+ON CONFLICT ("ProductID") DO NOTHING;
+
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+VALUES (81, 'Alpine Muesli', 12.40),
+       (82, 'Mountain Honey', 16.90)
+ON CONFLICT ("ProductID") DO NOTHING;
+
+SELECT COUNT(*) AS "Rows" FROM bramble_products;
+
+ROLLBACK;
+```
+
+<Say who="leo" pose="proud">
+
+**The first run inserts 2 rows, the second inserts 0, and the third inserts 0.** The copy has 9 rows, and there was no error.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, three runs and no error. How sure are you that nothing went in twice?**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**The key doesn't allow a ProductID twice, and the count says 9: the 7 products we had, plus the 2 new ones, once each.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**That is an import you can run twice: the second run adds nothing.** ROLLBACK, and the copy has its 7 rows again.
+
+</Say>
+
+<Beat title="ON CONFLICT DO UPDATE" />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Bramble's list also has new prices for its 7 products: each one 4 percent higher than in our catalogue.** These prices are made up for this lesson, like the two new products.
+
+</Say>
+
+```sql {8}
+BEGIN;
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+VALUES (13, 'Nordic Couscous', 19.10), (21, 'Classic Oat Flakes', 10.45),
+       (34, 'Highland Syrup', 49.93), (41, 'Nordic Ale', 10.08),
+       (47, 'Spiced Dried Apricots', 28.11), (68, 'Smoked Feta', 55.16),
+       (74, 'Heritage Pesto', 28.01), (81, 'Alpine Muesli', 12.40),
+       (82, 'Mountain Honey', 16.90)
+ON CONFLICT ("ProductID") DO UPDATE
+SET "ProductName" = EXCLUDED."ProductName",
+    "UnitPrice" = EXCLUDED."UnitPrice";
+SELECT * FROM bramble_products ORDER BY "ProductID";
+ROLLBACK;
+```
+
+<Say who="leo" pose="thinking">
+
+**So 7 products to update and 2 new products to insert. Can one statement do both?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Yes: ON CONFLICT DO UPDATE. When a ProductID is already in the copy, it updates that row instead of inserting a new one.** EXCLUDED is the incoming row that was not inserted, so SET takes the name and the price from it.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**Mnemosyne, you said EXCLUDED is the incoming row. Is EXCLUDED a name we pick, like an alias, or a fixed word?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**A fixed word: we don't pick it, and we don't declare it. ON CONFLICT DO UPDATE gives that name to the incoming row that the conflict kept out of the table: excluded means kept out.** So EXCLUDED."UnitPrice" is the new price from Bramble's list. PostgreSQL, DuckDB and SQLite all use the same word.
+
+</Say>
+
+<ResultCard label={"the last 3 of 9 rows, before the ROLLBACK"} spec={{"columns":["ProductID","ProductName","UnitPrice"],"rows":[[74,"Heritage Pesto",28.01],[81,"Alpine Muesli",12.4],[82,"Mountain Honey",16.9]],"highlight":{"row":0,"tone":"good","rows":[0,1,2]}}} />
+
+<Say who="leo" pose="thinking">
+
+**The INSERT reports 9 rows: 7 updated and 2 inserted, and the copy has 9 rows now.** Heritage Pesto costs 28.01: 26.93 plus 4 percent. And 81 and 82 are new.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Without ON CONFLICT, it takes two statements: an UPDATE for the 7, and an INSERT for the 2 new ones.** In between, another import running at the same moment can add the same product, and the INSERT fails.
+
+</Say>
+
+{/* keep:do-update:end */}
+<Point title="Count only what changed">
+
+Run the DO UPDATE twice and it reports 9 rows both times: it writes the same prices again. Put a WHERE on DO UPDATE, and a row whose price is already right is left alone. The first run reports 9 rows, the second 0, and the copy holds 9 rows after both.
+
+</Point>
+
+```sql
+BEGIN;
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+VALUES (13, 'Nordic Couscous', 19.10), (21, 'Classic Oat Flakes', 10.45),
+       (34, 'Highland Syrup', 49.93), (41, 'Nordic Ale', 10.08),
+       (47, 'Spiced Dried Apricots', 28.11), (68, 'Smoked Feta', 55.16),
+       (74, 'Heritage Pesto', 28.01), (81, 'Alpine Muesli', 12.40),
+       (82, 'Mountain Honey', 16.90)
+ON CONFLICT ("ProductID") DO UPDATE
+SET "UnitPrice" = EXCLUDED."UnitPrice"
+WHERE bramble_products."UnitPrice" <> EXCLUDED."UnitPrice";
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+VALUES (13, 'Nordic Couscous', 19.10), (21, 'Classic Oat Flakes', 10.45),
+       (34, 'Highland Syrup', 49.93), (41, 'Nordic Ale', 10.08),
+       (47, 'Spiced Dried Apricots', 28.11), (68, 'Smoked Feta', 55.16),
+       (74, 'Heritage Pesto', 28.01), (81, 'Alpine Muesli', 12.40),
+       (82, 'Mountain Honey', 16.90)
+ON CONFLICT ("ProductID") DO UPDATE
+SET "UnitPrice" = EXCLUDED."UnitPrice"
+WHERE bramble_products."UnitPrice" <> EXCLUDED."UnitPrice";
+SELECT COUNT(*) AS "Rows" FROM bramble_products;
+ROLLBACK;
+```
+
+<ResultCard label={"before the ROLLBACK"} spec={{"columns":["Rows"],"rows":[[9]]}} />
+{/* /keep */}
+
+<Beat title="The same product, five times" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, Bramble's next file is not a price list. It is every price change since 2020: the table PriceChanges, with 26 rows for Bramble's 7 products.**
+
+</Say>
+
+```sql
+SELECT "ProductID", "ChangedDate", "NewPrice"
+FROM "PriceChanges"
+WHERE "ProductID" = 13
+ORDER BY "ChangedDate";
+```
+
+<ResultCard label={"Nordic Couscous: 5 of Bramble's 26 price changes"} spec={{"columns":["ProductID","ChangedDate","NewPrice"],"rows":[[13,"2020-10-08",14.65],[13,"2022-05-26",15.45],[13,"2022-10-18",16.12],[13,"2023-10-11",17.03],[13,"2024-07-08",18.37]],"highlight":{"row":0,"tone":"neutral","rows":[0,4]}}} />
+
+<Say who="leo" pose="thinking">
+
+**So one product can be in it several times. Nordic Couscous, product 13, is in it five times: from 14.65 in 2020 up to 18.37 in 2024.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**And 18.37, the newest price, is the price in our catalogue today.** What happens if all 26 rows go into the same INSERT with ON CONFLICT DO UPDATE?
+
+</Say>
+
+<Beat title="PostgreSQL refuses" />
+
+<Say who="leo" pose="thinking">
+
+**PriceChanges has no product names and no supplier, so the JOIN to Products brings both, and WHERE keeps supplier 3: Bramble.**
+
+</Say>
+
+```sql {5-6}
+BEGIN;
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+SELECT pc."ProductID", p."ProductName", pc."NewPrice"
+FROM "PriceChanges" pc
+JOIN "Products" p ON p."ProductID" = pc."ProductID"
+WHERE p."SupplierID" = 3
+ON CONFLICT ("ProductID") DO UPDATE
+SET "UnitPrice" = EXCLUDED."UnitPrice";
+ROLLBACK;
+```
+
+```
+SQL Error [21000]: ERROR: ON CONFLICT DO UPDATE command cannot affect row a second time
+  Hint: Ensure that no rows proposed for insertion within the same command have duplicate constrained values.
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**All 26 rows go into the same INSERT with ON CONFLICT DO UPDATE, and PostgreSQL refuses: the command cannot affect a row a second time.** Nothing is written.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**That's fair: Nordic Couscous comes five times, so which of its five prices should PostgreSQL keep?**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**PostgreSQL doesn't guess. ON CONFLICT DO UPDATE may change each row only once per command, and the rows of one command come in no set order: updating Nordic Couscous five times would keep whichever price came last, by luck.** Its hint asks you to send each ProductID only once in the same command.
+
+</Say>
+
+<Beat title="DuckDB: no error" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**DuckDB doesn't refuse. Here is the same script on DuckDB, with a SELECT that puts each price in the copy beside the price in the catalogue.**
+
+</Say>
+
+```sql {9-10}
+BEGIN;
+INSERT INTO bramble_products ("ProductID", "ProductName", "UnitPrice")
+SELECT pc."ProductID", p."ProductName", pc."NewPrice"
+FROM "PriceChanges" pc
+JOIN "Products" p ON p."ProductID" = pc."ProductID"
+WHERE p."SupplierID" = 3
+ON CONFLICT ("ProductID") DO UPDATE
+SET "UnitPrice" = EXCLUDED."UnitPrice";
+SELECT b."ProductID", b."UnitPrice" AS "Now", p."UnitPrice" AS "Catalogue"
+FROM bramble_products b JOIN "Products" p ON p."ProductID" = b."ProductID"
+ORDER BY b."ProductID";
+ROLLBACK;
+```
+
+<ResultCard label={"on DuckDB: the first 3 of 7 rows, before the ROLLBACK"} spec={{"columns":["ProductID","Now","Catalogue"],"rows":[[13,14.65,18.37],[21,9.17,10.05],[34,39.33,48.01]],"highlight":{"row":0,"col":1,"tone":"fault"}}} />
+
+<Say who="leo" pose="surprised">
+
+**DuckDB updated 7 rows and gave no error. But Nordic Couscous costs 14.65 in the copy and 18.37 in the catalogue: 14.65 is its oldest price, from 2020.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**DuckDB keeps the first row it reads for each product and skips the other rows for it.** The history is stored oldest first, so all 7 products got their oldest price.
+
+</Say>
+
+<Say who="leo" pose="surprised">
+
+**Hmm... so DuckDB ran it with no error and no warning, and every price it wrote is wrong.**
+
+</Say>
+
+{/* keep:on-duckdb:end */}
+<Point title="An ORDER BY in the feed">
+
+Add ORDER BY "ChangedDate" to the feed, and DuckDB keeps the same oldest prices. Add ORDER BY "ChangedDate" DESC, and it lands the catalogue's prices. PostgreSQL refuses all three. Which row DuckDB keeps is how the engine behaves today, not a rule a statement can stand on. One source row per key is.
+
+</Point>
+{/* /keep */}
+
+<Beat title="One row per product" />
+
+<Say who="leo" pose="proud">
+
+**Then the INSERT must get only one row for each product: the newest one.** ROW_NUMBER numbers each product's price changes 1, 2, 3, newest first, because of ORDER BY ChangedDate DESC. PARTITION BY ProductID starts again at 1 for each product.
+
+</Say>
+
+```sql {5-6}
+BEGIN;
+UPDATE bramble_products SET "UnitPrice" = 0;
+WITH latest AS (
+  SELECT pc."ProductID", pc."NewPrice",
+         ROW_NUMBER() OVER (PARTITION BY pc."ProductID"
+                            ORDER BY pc."ChangedDate" DESC) AS rn
+  FROM "PriceChanges" pc JOIN "Products" p ON p."ProductID" = pc."ProductID"
+  WHERE p."SupplierID" = 3
+)
+INSERT INTO bramble_products ("ProductID", "UnitPrice")
+SELECT "ProductID", "NewPrice" FROM latest WHERE rn = 1
+ON CONFLICT ("ProductID") DO UPDATE
+SET "UnitPrice" = EXCLUDED."UnitPrice";
+ROLLBACK;
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**The WITH step gives this numbered list a name, latest, and the INSERT reads it like a table.** WHERE rn = 1 keeps one row for each product: the 26 rows become 7, and PostgreSQL and DuckDB both update 7 rows, with no error.
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**One row per product, the newest. Then why still ON CONFLICT DO UPDATE, and not a plain INSERT?**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**These 7 products are already in the copy, and the primary key refuses a second row for the same ProductID: a plain INSERT would fail with a duplicate key.** Their prices must be updated. And the next file may bring a product the copy doesn't have yet: ON CONFLICT DO UPDATE inserts that one, so one statement handles both.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, the copy was made from the catalogue, so it already had the catalogue's prices before the INSERT. How do you know it was the INSERT that wrote them?**
+
+</Say>
+
+<ResultCard label={"the copy beside the catalogue, before the ROLLBACK: the first 3 of 7"} spec={{"columns":["ProductID","Now","Catalogue"],"rows":[[13,18.37,18.37],[21,10.05,10.05],[34,48.01,48.01]],"highlight":{"row":0,"tone":"good","rows":[0,1,2]}}} />
+
+<Say who="leo" pose="proud">
+
+**I set every price in the copy to 0 first, in the same transaction: then only the INSERT can bring them back.** The same check as on DuckDB: Nordic Couscous is back at 18.37, and all 7 products match the catalogue.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**That is the rule for every import: one source row for each key.** ROLLBACK, and the copy is back as it was.
+
+</Say>
+
+{/* keep:one-per-key:end */}
+<Point title="The whole check, to run yourself">
+
+The card leaves the check out, so the query stays readable. Here is the script with it: the SELECT that puts the copy beside the catalogue, before the ROLLBACK.
+
+</Point>
+
+```sql {14-16}
+BEGIN;
+UPDATE bramble_products SET "UnitPrice" = 0;
+WITH latest AS (
+  SELECT pc."ProductID", pc."NewPrice",
+         ROW_NUMBER() OVER (PARTITION BY pc."ProductID"
+                            ORDER BY pc."ChangedDate" DESC) AS rn
+  FROM "PriceChanges" pc JOIN "Products" p ON p."ProductID" = pc."ProductID"
+  WHERE p."SupplierID" = 3
+)
+INSERT INTO bramble_products ("ProductID", "UnitPrice")
+SELECT "ProductID", "NewPrice" FROM latest WHERE rn = 1
+ON CONFLICT ("ProductID") DO UPDATE
+SET "UnitPrice" = EXCLUDED."UnitPrice";
+SELECT b."ProductID", b."UnitPrice" AS "Now", p."UnitPrice" AS "Catalogue"
+FROM bramble_products b JOIN "Products" p ON p."ProductID" = b."ProductID"
+ORDER BY b."ProductID";
+ROLLBACK;
+```
+{/* /keep */}
+
+<Beat title="The same import, as MERGE" />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**The same import can also be written with MERGE, the statement standard SQL has for it.** The table to change comes after MERGE INTO, the incoming rows after USING, and the match after ON: the same ProductID.
+
+</Say>
+
+```sql {2}
+BEGIN;
+MERGE INTO bramble_products AS t
+USING (VALUES (13, 'Nordic Couscous', 19.10), (21, 'Classic Oat Flakes', 10.45),
+              (34, 'Highland Syrup', 49.93), (41, 'Nordic Ale', 10.08),
+              (47, 'Spiced Dried Apricots', 28.11), (68, 'Smoked Feta', 55.16),
+              (74, 'Heritage Pesto', 28.01), (81, 'Alpine Muesli', 12.40),
+              (82, 'Mountain Honey', 16.90)) AS s ("ProductID", "ProductName", "UnitPrice")
+ON t."ProductID" = s."ProductID"
+WHEN MATCHED THEN UPDATE SET "ProductName" = s."ProductName", "UnitPrice" = s."UnitPrice"
+WHEN NOT MATCHED THEN INSERT ("ProductID", "ProductName", "UnitPrice")
+  VALUES (s."ProductID", s."ProductName", s."UnitPrice");
+SELECT COUNT(*) AS "Rows" FROM bramble_products;
+ROLLBACK;
+DROP TABLE bramble_products;
+```
+
+<Say who="leo" pose="proud">
+
+**WHEN MATCHED, the product is already there, so MERGE updates its name and price. WHEN NOT MATCHED, the product is new, so MERGE inserts it.**
+
+</Say>
+
+<ResultCard label={"before the ROLLBACK"} spec={{"columns":["Rows"],"rows":[[9]],"grid":true,"highlight":{"row":0,"col":0,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**MERGE reports 9 rows, and the copy has the same 9 rows as after ON CONFLICT DO UPDATE.**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Wait: the same 9 rows, and I never typed the word UPSERT. You called it a nickname, so which one is the UPSERT: ON CONFLICT or MERGE?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Sharp question. Both do the job. UPSERT isn't a keyword in either: it's the nickname for that job, update or insert, and PostgreSQL's manual gives it to ON CONFLICT DO UPDATE.** MERGE does the same job, the standard way.
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**So MERGE is just the longer, standard way to write ON CONFLICT?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**No, and that's the part worth remembering: they are two different tools.** ON CONFLICT is an INSERT with a plan B: it inserts, and only when the primary key says the product is already there does it skip it or update it. MERGE looks first: its ON condition pairs each incoming row with a row in the table, here by the same ProductID, whether ProductID is a primary key or not. Then each WHEN line decides: update, insert, or even delete.
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Hmm... so a plain INSERT adds the same product twice without a primary key and fails with one, ON CONFLICT needs one, and MERGE works either way. Then for MERGE, our primary key is just in the way?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**No, it still helps: it keeps each product in the table once, so every incoming row matches one row at most.** And for our price list, on PostgreSQL: ON CONFLICT. If two imports bring the same new product at the same moment, ON CONFLICT makes the second one wait, then update; with MERGE, the primary key stops the second one with a duplicate key error, and without it the product would be in twice. MERGE is the tool when you match on columns that are not a primary key, or when some rows must be deleted.
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Got it: for our price list, ON CONFLICT. Then ROLLBACK, and DROP TABLE removes the copy: the database is back the way it was before the lesson.**
+
+</Say>
+
+{/* keep:merge:end */}
+<Point title="MERGE fed the same key twice">
+
+Feed MERGE the 26 price changes, and PostgreSQL refuses again: "MERGE command cannot affect row a second time". DuckDB reports 26 rows and lands a mix. Nordic Couscous gets 15.45, neither its first price nor its last; Highland Syrup gets its latest, 48.01; the other five get their oldest. One source row per key, again.
+
+</Point>
+{/* /keep */}
+
+<Beat title="In other databases" />
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, PostgreSQL and DuckDB have both tools. Do other databases have them too?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**MERGE is standard SQL: PostgreSQL has it from version 15, DuckDB from version 1.4.** ON CONFLICT is not standard: PostgreSQL, DuckDB and SQLite have it.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**And SQL Server, Oracle and MySQL?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**SQL Server and Oracle have only MERGE. MySQL and MariaDB have neither: they write INSERT, then ON DUPLICATE KEY UPDATE.**
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**Hmm... so the statement changes from one database to another, but the rule doesn't: one source row for each key.**
+
+</Say>
+
+<Beat title="What to take away, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, remember four rules for an import.** One: before the first import, put a key on the column that identifies a row. Two: ON CONFLICT DO NOTHING makes an import you can run twice. Three: ON CONFLICT DO UPDATE with EXCLUDED, or MERGE, inserts or updates in one statement. Four: send only one source row for each key.
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**I'll remember Nordic Couscous at 14.65: DuckDB wrote the oldest prices with no error, and only the check against the catalogue showed it.**
+
+</Say>
+
+{/* keep:the-rule:end */}
+<Point title="Where this goes next">
+
+A load you can run twice is called idempotent. The ETL & Data Pipelines course covers Idempotency: the load on a schedule, with TRUNCATE+INSERT or MERGE, and row counts to prove it. Each engine writes the import its own way: Series 4 covers UPSERT on every engine.
+
+</Point>
+{/* /keep */}
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series2 _56
+```
+
+- [x] predict: a plain INSERT, run twice, with no key
+- [x] ON CONFLICT DO NOTHING: a new courier, imported twice
+- [ ] predict: two runs of DO NOTHING, one row already there
+- [ ] …and more, ending with one you write yourself
+
+`…/learnsql/series2/_56/UpsertAndMergeKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was UPSERT and MERGE: an import you can run twice, that inserts the new rows and updates the ones already there.** **Next lesson: the median and percentiles.** The median is the middle value of a list, and it tells you more than the average when a few values are very big.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Good: the typical value, not just the average.**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. [CTEs (WITH) — a long query, in named steps](/academy/learn-sql/ctes)
+6. [VIEWs, CREATE TABLE AS & Temp Tables — query or answer](/academy/learn-sql/views)
+7. [EXISTS & Correlated Subqueries — and the NOT IN trap](/academy/learn-sql/exists-and-correlated-subqueries)
+8. [Self-JOINs & Hierarchies — rows in the same table](/academy/learn-sql/self-joins-and-hierarchies)
+9. [Window Functions I: OVER, PARTITION BY & ROW_NUMBER](/academy/learn-sql/window-functions-i)
+10. [String Functions, LIKE & Regex — clean up messy data](/academy/learn-sql/string-functions-and-regex)
+11. [Window Functions II: LAG, LEAD & Month over Month](/academy/learn-sql/window-functions-ii)
+12. [Window Functions III: Running Totals & Frames](/academy/learn-sql/window-functions-iii)
+13. [UNION, INTERSECT, EXCEPT — stack and reconcile lists](/academy/learn-sql/set-operations)
+14. [GROUPING SETS, ROLLUP & CUBE — subtotals in one pass](/academy/learn-sql/grouping-sets-rollup-cube)
+15. INSERT, UPDATE, DELETE & Transactions — safely
+16. <span className="text-brand"><strong>UPSERT & MERGE — insert or update, safely re-run</strong> (this lesson)</span>
+17. Median and Percentiles — WITHIN GROUP, not AVG
+18. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}
