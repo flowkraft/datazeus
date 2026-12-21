@@ -1,0 +1,146 @@
+# Flashcards for Learn SQL · Series 2 · 55 — INSERT, UPDATE, DELETE & Transactions: Change the Data, Safely
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
+# a card needs a number (a courier's file of 189 confirmations for 172 orders; 164 orders with no ship
+# date that the courier confirmed; 9,532 invoices already written) the FRONT states it, and the card
+# tests the REASONING. No card names a Northwind table as something to remember. Those numbers are the
+# lesson's and its koans', asserted by InsertUpdateDeleteSpec.
+#
+# FILE ORDER IS THE CURRICULUM, in the video's order: the three statements and the missing WHERE, BEGIN and
+# ROLLBACK, the SELECT before the UPDATE, one row for each order, the correct dates overwritten and the
+# number of rows an UPDATE reports, the changes that belong together, INSERT with a SELECT, the result to
+# check, a view after the change and after the ROLLBACK, the two ways to write the UPDATE, DELETE of the
+# extra rows, COMMIT and TRUNCATE, other databases, the error inside a transaction (the article's note),
+# the four rules, and last the production card.
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - Series 2 · 35 owns ROW_NUMBER and PARTITION BY; the cards here use it to keep one row per order, as
+#     known ground.
+#   - Series 2 · 22 owns views and CREATE TABLE AS, and asks what a view and a copy return after new
+#     invoices; the one card here adds the ROLLBACK.
+#   - Series 2 · 56 owns insert-or-update (UPSERT and MERGE); no card here touches it.
+
+deck: "DataZeus::Learn SQL::Series 2::55 INSERT, UPDATE, DELETE & Transactions"
+guid: "datazeus-learn-sql-series2-55-insert-update-delete"
+tags: ["datazeus", "learn-sql", "series-2", "sql"]
+
+cards:
+  # ── 1. INSERT, UPDATE, DELETE ──
+  - basic:
+      front: "Add two couriers with one statement: number 5, Harbour Freight, and number 6, Bay Parcel. The table is <code>shippers(shipper_id, company_name, phone)</code>; make up the phone numbers."
+      back: "<code>INSERT INTO shippers<br>&nbsp;&nbsp;(shipper_id, company_name, phone)<br>VALUES<br>&nbsp;&nbsp;(5, 'Harbour Freight',<br>&nbsp;&nbsp;&nbsp;'+44 20 7946 0175'),<br>&nbsp;&nbsp;(6, 'Bay Parcel',<br>&nbsp;&nbsp;&nbsp;'+1 206 555 0188');</code><br><br>First the table and its columns, then VALUES. Each pair of brackets is one new row, with its values in the same order as the columns."
+
+  - basic:
+      front: "You want to give courier 5 a new phone number, and you run <code>UPDATE shippers SET phone = '+44 20 7946 0199';</code>. What happens? Does the database warn you?"
+      back: "Every courier now has that phone number, and the database shows no error and no warning. An UPDATE with no WHERE changes every row of the table, and a DELETE with no WHERE removes every row. Add <code>WHERE shipper_id = 5</code>."
+
+  # ── 2. BEGIN AND ROLLBACK ──
+  - basic:
+      front: "A table has 189 rows. You run <code>BEGIN;</code>, delete the 2 rows of one order, count the rows, run <code>ROLLBACK;</code>, and count them again. What are the two counts?"
+      back: "187 before the ROLLBACK, and 189 after it. BEGIN opens a transaction, a group of changes: COMMIT saves all of them, ROLLBACK undoes all of them."
+
+  - cloze: "Without {{c1::BEGIN}}, the database saves each statement as soon as it finishes, so a ROLLBACK after it has {{c2::nothing to undo}}."
+
+  # ── 3. SELECT BEFORE YOU UPDATE ──
+  - basic:
+      front: "<code>UPDATE products SET units_on_order = 0 WHERE discontinued;</code><br><br>How do you see exactly which rows this UPDATE will change, before you run it?"
+      back: "Replace the UPDATE with a SELECT, and keep the same WHERE:<br><br><code>SELECT product_id, units_on_order<br>FROM products<br>WHERE discontinued;</code><br><br>A SELECT changes nothing. Note the number of rows it returns: the UPDATE must report the same number."
+
+  - basic:
+      front: "164 orders have no ship date, and a courier's file has their delivery dates. Before the UPDATE, you run a SELECT that joins these orders to the file. It returns 181 rows. What does that tell you?"
+      back: "Some orders are in the file two or three times: 164 orders plus 17 extra rows make 181. Before the UPDATE, keep one row for each order: number the file's rows with <code>ROW_NUMBER() OVER (PARTITION BY order_id …)</code> in a WITH step, and use only the rows with number 1."
+
+  # ── 4. ONE ROW FOR EACH ORDER ──
+  - basic:
+      front: "<code>UPDATE … FROM</code> copies delivery dates from a file onto 164 orders. Some orders are in the file two or three times, always with the same date. The dates come out right anyway, so why keep only one row for each order?"
+      back: "Because you check an UPDATE by the number of rows it reports, and the extra rows can change that number: for the same 164 orders, PostgreSQL reports 164 and DuckDB reports 181. With one row for each order, both report 164. And if an order had two different dates in the file, you couldn't be sure which one is written."
+
+  # ── 5. CORRECT VALUES OVERWRITTEN ──
+  - basic:
+      front: "You fill in the missing ship date of 164 orders from a courier's file:<br><br><code>UPDATE orders AS o<br>SET shipped_date = c.delivered_date<br>FROM confirmations c<br>WHERE c.order_id = o.order_id;</code><br><br>The file has one row for each order, but the UPDATE reports 172 rows. What happened, and which condition is missing?"
+      back: "8 orders in the file already had a correct ship date, and the UPDATE overwrote it: 164 + 8 = 172. The database showed no error, because the SQL is valid. Add <code>AND o.shipped_date IS NULL</code>: now only the orders with no ship date change, and it reports 164."
+
+  - basic:
+      front: "On PostgreSQL or DuckDB, <code>UPDATE products SET units_on_order = 0 WHERE discontinued</code> reports 6 rows. With <code>AND units_on_order &gt; 0</code> added, it reports 5. One discontinued product already had 0 on order. Why are the two numbers different?"
+      back: "The UPDATE reports every row that its WHERE matched, even a row that was set to the value it already had. If you want the number of rows that really change, put that condition in the WHERE."
+
+  # ── 6. CHANGES THAT BELONG TOGETHER ──
+  - basic:
+      front: "An UPDATE fills in the ship date of 164 orders, and then an INSERT creates their 164 invoices. Why run both inside one transaction, between one BEGIN and one COMMIT?"
+      back: "So that they are saved together or undone together. If the INSERT fails or creates the wrong number of invoices, one ROLLBACK undoes the dates too. Without the transaction, you could end up with 164 orders that have a ship date but no invoice."
+
+  # ── 7. INSERT WITH A SELECT ──
+  - basic:
+      front: "<code>new_invoices(order_id, invoice_date, amount, freight)</code> has 164 rows. Add them all to <code>invoices(invoice_id, order_id, invoice_date, amount, freight)</code> with one statement. The database doesn't create invoice_id by itself: continue from the highest one."
+      back: "<code>INSERT INTO invoices<br>&nbsp;&nbsp;(invoice_id, order_id,<br>&nbsp;&nbsp;&nbsp;invoice_date, amount, freight)<br>SELECT<br>&nbsp;&nbsp;(SELECT MAX(invoice_id)<br>&nbsp;&nbsp;&nbsp;FROM invoices)<br>&nbsp;&nbsp;&nbsp;&nbsp;+ ROW_NUMBER()<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;OVER (ORDER BY order_id),<br>&nbsp;&nbsp;order_id, invoice_date,<br>&nbsp;&nbsp;amount, freight<br>FROM new_invoices;</code><br><br>INSERT can take its rows from a SELECT instead of VALUES. ROW_NUMBER adds 1, 2, 3 and so on; with MAX + 1, all 164 rows would get the same ID."
+
+  # ── 8. CHECK THE RESULT ──
+  - basic:
+      front: "There were 9,532 invoices, and 177 orders with no ship date; a courier confirmed 164 of these orders. In one transaction, you filled in the 164 dates and created 164 invoices. Which two numbers do you check before COMMIT, and what must they be?"
+      back: "The number of invoices: 9,532 + 164 = 9,696. And the number of orders that still have no ship date: 177 - 164 = 13, the orders that the courier didn't confirm. If both are right, run COMMIT; if not, run ROLLBACK."
+
+  - basic:
+      front: "A view lists the orders with no invoice: 468 orders. Inside a transaction, you create invoices for 164 of them, and then you run ROLLBACK. What does the view return before the ROLLBACK, and after it?"
+      back: "304 before it, and 468 after it. A view saves only its query and runs it every time you read it, so it shows the data as it is at that moment, inside the transaction too."
+
+  # ── 9. TWO WAYS TO WRITE THE UPDATE ──
+  - basic:
+      front: "Does <code>UPDATE … FROM</code> work in every database?"
+      back: "No, it isn't in the SQL standard. PostgreSQL, DuckDB, SQL Server and SQLite have it, and Oracle since version 23ai. MySQL writes it as an UPDATE with a JOIN. The standard way, a subquery in SET, works in every database."
+
+  - basic:
+      front: "Write it the standard way, without <code>UPDATE … FROM</code>: give every order with no ship date the delivery date from the courier's file, and don't touch the orders that aren't in the file. <code>orders(order_id, shipped_date)</code>, <code>confirmations(order_id, delivered_date)</code>; an order can be in the file two or three times."
+      back: "<code>UPDATE orders<br>SET shipped_date = (<br>&nbsp;&nbsp;SELECT MIN(c.delivered_date)<br>&nbsp;&nbsp;FROM confirmations c<br>&nbsp;&nbsp;WHERE c.order_id = orders.order_id)<br>WHERE shipped_date IS NULL<br>AND EXISTS (<br>&nbsp;&nbsp;SELECT 1 FROM confirmations c<br>&nbsp;&nbsp;WHERE c.order_id = orders.order_id);</code><br><br>The subquery finds the date for each order, and EXISTS skips the orders that aren't in the file."
+
+  - basic:
+      front: "<code>UPDATE orders<br>SET shipped_date = (<br>&nbsp;&nbsp;SELECT c.delivered_date<br>&nbsp;&nbsp;FROM confirmations c<br>&nbsp;&nbsp;WHERE c.order_id = orders.order_id)<br>WHERE shipped_date IS NULL;</code><br><br>It fails: the subquery returned more than one row. Why, and how do you fix it?"
+      back: "Some orders are in <code>confirmations</code> two or three times, but a subquery in SET must return one value for each order. <code>SELECT MIN(c.delivered_date)</code> returns one date, whatever the number of rows."
+
+  # ── 10. DELETE THE EXTRA ROWS ──
+  - basic:
+      front: "A courier's file has 189 rows for 172 orders: some orders are in it two or three times. Delete the extra rows, and keep the first confirmation received for each order. <code>confirmations(confirmation_id, order_id, received_date)</code>"
+      back: "<code>WITH numbered AS (<br>&nbsp;&nbsp;SELECT confirmation_id,<br>&nbsp;&nbsp;&nbsp;&nbsp;ROW_NUMBER() OVER (<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;PARTITION BY order_id<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;ORDER BY received_date,<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;confirmation_id) AS rn<br>&nbsp;&nbsp;FROM confirmations<br>)<br>DELETE FROM confirmations<br>WHERE confirmation_id IN (<br>&nbsp;&nbsp;SELECT confirmation_id<br>&nbsp;&nbsp;FROM numbered<br>&nbsp;&nbsp;WHERE rn &gt; 1);</code><br><br>It deletes 17 rows: 189 - 17 = 172, one row for each order. Run it as a SELECT first, to see the 17 rows."
+
+  - basic:
+      front: "Six price changes were imported twice. This DELETE should remove the 6 extra rows, but it deletes 25. Why?<br><br><code>DELETE FROM price_changes<br>WHERE product_id IN (<br>&nbsp;&nbsp;SELECT product_id FROM price_changes<br>&nbsp;&nbsp;GROUP BY product_id, changed_date<br>&nbsp;&nbsp;HAVING COUNT(*) &gt; 1);</code>"
+      back: "The subquery returns product IDs, so the DELETE removes every price change of those products: all their dates, and the original rows too. Number the rows of each product and date with ROW_NUMBER, and delete only the rows with a number above 1, by their own ID."
+
+  # ── 11. COMMIT AND TRUNCATE ──
+  - basic:
+      front: "In one transaction you delete a row, then run COMMIT. In the next one you delete all the other rows, then run ROLLBACK. Which rows does the ROLLBACK bring back?"
+      back: "Only the rows that the second transaction deleted. A ROLLBACK undoes the changes made after its own BEGIN; the row deleted before the COMMIT is gone for good."
+
+  - basic:
+      front: "<code>TRUNCATE confirmations_copy;</code><br><br>What does TRUNCATE do? Can you use it to remove only some of the rows?"
+      back: "It removes all the rows of the table, like a DELETE with no WHERE. The empty table stays. You can't give TRUNCATE a WHERE: to remove only some of the rows, use <code>DELETE … WHERE</code>."
+
+  # ── 12. IN OTHER DATABASES ──
+  - basic:
+      front: "How do you start a transaction in PostgreSQL, in MySQL, in SQL Server and in Oracle?"
+      back: "PostgreSQL and MySQL: <code>BEGIN</code> or <code>START TRANSACTION</code>, which is the standard form. DuckDB accepts both too.<br>SQL Server: <code>BEGIN TRANSACTION</code>.<br>Oracle: you write nothing, because a transaction starts by itself with your first change.<br><br>COMMIT and ROLLBACK are the same in all of them."
+
+  - basic:
+      front: "In MySQL or Oracle, you empty a table with TRUNCATE, and then you run ROLLBACK. Are the rows back?"
+      back: "No. In MySQL and Oracle, TRUNCATE is saved at once, so ROLLBACK can't bring the rows back. If you may need them back, use DELETE. In PostgreSQL and DuckDB, a ROLLBACK does undo a TRUNCATE."
+
+  # ── 13. AN ERROR INSIDE A TRANSACTION (the article's note) ──
+  - basic:
+      front: "In PostgreSQL, you run BEGIN and a DELETE, and then you mistype a column name. Now every statement fails with <code>current transaction is aborted</code>, even the correct ones. What do you do?"
+      back: "Run ROLLBACK. After an error, PostgreSQL refuses every other statement of the transaction until you end it. The ROLLBACK also undoes the DELETE, so start again from BEGIN."
+
+  # ── 14. THE FOUR RULES ──
+  - cloze: "Four rules for changing data. Before an UPDATE or a DELETE, run a {{c1::SELECT}} with the same WHERE, and note the number of rows. Give the UPDATE only {{c2::one source row}} for each row it changes. Add a condition that skips the rows that are {{c3::already correct}}. BEGIN, make the change, check the number of rows, then {{c4::COMMIT or ROLLBACK}}."
+
+  # ── 15. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+  - basic:
+      front: "Write the whole change, so that you can undo it. Give every order with no ship date the delivery date from the courier's file, don't change the orders that already have a ship date, and check the number of rows before you save.<br><br><code>orders(order_id, shipped_date)</code><br><code>confirmations(confirmation_id, order_id, delivered_date, received_date)</code>, where an order can have two or three rows."
+      back: "<code>BEGIN;<br>WITH one_per_order AS (<br>&nbsp;&nbsp;SELECT order_id, delivered_date,<br>&nbsp;&nbsp;&nbsp;&nbsp;ROW_NUMBER() OVER (<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;PARTITION BY order_id<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;ORDER BY received_date,<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;confirmation_id) AS rn<br>&nbsp;&nbsp;FROM confirmations<br>)<br>UPDATE orders AS o<br>SET shipped_date = c.delivered_date<br>FROM one_per_order c<br>WHERE c.order_id = o.order_id<br>&nbsp;&nbsp;AND c.rn = 1<br>&nbsp;&nbsp;AND o.shipped_date IS NULL;<br>-- as many rows as the SELECT?<br>COMMIT;&nbsp;&nbsp;-- or ROLLBACK;</code><br><br>One row for each order, only the empty dates, and COMMIT only after you have checked the number of rows."

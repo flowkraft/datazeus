@@ -122,6 +122,48 @@ abstract class KoanBase extends Specification {
     }
 
     /**
+     * A WRITE KOAN (Learn SQL Series 2 · 55 on): run the learner's INSERT, UPDATE or DELETE inside a
+     * transaction on the koans' copy, read the koan's own `check` query while the change is still
+     * there, then ROLLBACK. So every koan after it starts from the same data, and the shipped
+     * database is never touched (the copy is thrown away at the end anyway). `setup` runs first,
+     * in the same transaction: rows a koan needs that are not in the data (an import run twice).
+     * `expected` works as in shouldReturn: a List compares the check's rows, anything else its
+     * first cell. The hint names the rows the statement reported, the count the lesson checks;
+     * `reports`, when a koan gives it, is the number of rows the statement must report.
+     */
+    protected boolean shouldChange(Object expected, String statement, String check, List<String> setup = [], Integer reports = null) {
+        if (statement == null || statement.trim().isEmpty() || statement.contains("___")) {
+            throw new KoanHint("you haven't written the statement yet - replace the ___ with SQL.\n" +
+                    "afterwards, the koan's check should return ${show(expected)}")
+        }
+        db.execute("BEGIN TRANSACTION")
+        try {
+            setup.each { db.execute(it) }
+            int reported
+            try {
+                db.execute(statement)
+                reported = db.updateCount
+            } catch (Exception e) {
+                throw new KoanHint("your statement didn't run:\n" + sqlError(e.message) +
+                        "\n\nthe statement you ran:\n" + showSql(statement))
+            }
+            Object actual = (expected instanceof List) ? rows(check) : firstCell(check)
+            if (actual != expected) {
+                throw new KoanHint("your statement reported ${reported} row${reported == 1 ? '' : 's'}, and after it\n" +
+                        "the koan's check returned ${show(actual)},\n" +
+                        "but it should return ${show(expected)}" + firstDifference(actual, expected))
+            }
+            if (reports != null && reported != reports) {
+                throw new KoanHint("the values are right, but your statement reported ${reported} row${reported == 1 ? '' : 's'},\n" +
+                        "and it should report ${reports}")
+            }
+            return true
+        } finally {
+            try { db.execute("ROLLBACK") } catch (Exception ignored) { }
+        }
+    }
+
+    /**
      * When both results have as many rows and the same first row, the two lines above read the
      * same; name the first row that differs, so the hint still shows the mistake (a NULL on row 3,
      * say). Every other hint is left exactly as it was.

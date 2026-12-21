@@ -1,0 +1,966 @@
+---
+title: "INSERT, UPDATE, DELETE & Transactions — Change the Data, Safely"
+description: "INSERT, UPDATE and DELETE explained on real data, inside BEGIN and ROLLBACK: run a SELECT before every UPDATE, use one source row for each row it changes, skip the rows that are already correct, create 164 invoices with one INSERT … SELECT, and see what changes in MySQL, SQL Server and Oracle."
+topic: "learn-sql"
+tags: ["sql", "intermediate", "insert", "update", "delete", "transactions", "rollback"]
+level: "intermediate"
+module: "series2-intermediate"
+order: 55
+date: "2026-12-04"
+published: false
+videoId: "learnsql-series2-55-insert-update-delete"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:predict, koan:diagnose — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series2/_55/InsertUpdateDeleteKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+Five tables carry this lesson. **Shippers** lists 4 courier companies: it is the small table for the first examples. **Orders** has one row per order, with its status, its order date, its ship date and its freight cost. **CourierConfirmations** is the file that one courier, Speedy Express, sent us: one row per delivery it confirms, with the order, the day it was delivered and the day we received the confirmation. The courier confirmed some orders two or three times, so the file has more rows than orders. **Order Details** has one row per product on an order, with its price, quantity and discount. **Invoices** has one row per invoiced order, with its date, its amount and its freight cost.
+
+<DataModel tables={[{"name":"CourierConfirmations","x":10,"y":20,"cols":["ConfirmationID","OrderID","DeliveredDate","ReceivedDate"],"keys":["ConfirmationID"]},{"name":"Orders","x":277,"y":20,"cols":["OrderID","Status","OrderDate","ShippedDate","Freight"],"keys":["OrderID"]},{"name":"Order Details","x":543,"y":20,"cols":["OrderID","ProductID","UnitPrice","Quantity","Discount"]},{"name":"Invoices","x":810,"y":20,"cols":["InvoiceID","OrderID","InvoiceDate","Amount","Freight"],"keys":["InvoiceID"]},{"name":"Shippers","x":10,"y":200,"cols":["ShipperID","CompanyName","Phone"],"keys":["ShipperID"],"alone":true}]} links={[{"from":["Orders","OrderID"],"to":["CourierConfirmations","OrderID"]},{"from":["Orders","OrderID"],"to":["Order Details","OrderID"]},{"from":["Orders","OrderID"],"to":["Invoices","OrderID"]}]} notes={[{"x":218,"y":234,"text":"Shippers: 4 courier companies, the small table for the first examples."},{"x":218,"y":260,"text":"CourierConfirmations: 189 rows for 172 orders, so 17 extra rows."},{"x":218,"y":286,"text":"Orders: 177 are marked Shipped but have no ship date, March to August 2024."}]} label="Tables used in this lesson: Orders, related to CourierConfirmations, Order Details and Invoices by OrderID; Shippers on its own" />
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- What do INSERT, UPDATE and DELETE do, and what happens if you forget the WHERE?
+- How do you undo a wrong change?
+- How do you see which rows an UPDATE will change, before you run it?
+- Why does the same UPDATE report 181 rows in DuckDB, but 164 in PostgreSQL?
+- How do you stop an UPDATE from overwriting values that are already correct?
+- How do you create 164 invoices with one INSERT?
+- After a change, what does a view return, and what does a saved copy of the rows return?
+- How do you delete only the extra rows, and keep one row for each order?
+- Which of these statements work in MySQL, SQL Server and Oracle?
+
+To follow the lesson, you need to know SELECT with WHERE. Some queries also use JOIN, WITH, ROW_NUMBER or a subquery, and the text says what each of them does there.
+
+</Point>
+{/* /keep */}
+
+<Beat title="164 orders with no ship date" />
+
+<Say who="leo" pose="excited">
+
+**Mnemosyne, until now we have used SELECT to read data.** Today I want to change data, with INSERT, UPDATE and DELETE.
+
+</Say>
+
+```sql {4}
+SELECT "OrderID" FROM "Orders"
+WHERE "Status" = 'Shipped' AND "ShippedDate" IS NULL
+  AND "OrderDate" >= DATE '2024-03-04' AND "OrderDate" < DATE '2024-08-31'
+INTERSECT
+SELECT "OrderID" FROM "CourierConfirmations"
+ORDER BY "OrderID";
+```
+
+{/* reword:the-ask:1 aef170a3 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Then let's repair a problem at Northwind Company: 164 orders from March to August 2024 are marked Shipped, but their ship date is empty.** The company sends an invoice only when an order has a ship date, so these 164 orders were never invoiced.
+
+</Say>
+{/* /reword */}
+
+<Say who="leo" pose="excited">
+
+**How do we know that these orders were really delivered?**
+
+</Say>
+
+<ResultCard label={"the first 3 of 164 rows"} spec={{"columns":["OrderID"],"rows":[[8000],[8006],[8011]]}} />
+
+{/* reword:the-ask:3 87f4af6a */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**The courier, Speedy Express, sent us a file with the deliveries it confirms: the table CourierConfirmations.** The query builds two lists: the orders that are marked Shipped but have no ship date, and the orders in the courier's file. INTERSECT keeps only the orders that are in both lists: our 164 orders.
+
+</Say>
+{/* /reword */}
+
+<Say who="leo" pose="excited">
+
+**So we make two changes for these 164 orders:** an UPDATE fills in the missing ship date, and an INSERT creates the missing invoice.
+
+</Say>
+
+<Beat title="INSERT, UPDATE and DELETE on a small table" />
+
+<ResultCard label={"the table before: 4 rows"} spec={{"columns":["ShipperID","CompanyName","Phone"],"rows":[[1,"Speedy Express","+44 20 7946 0101"],[2,"United Package","+49 30 901820"],[3,"Federal Shipping","+1 206 555 0199"],[4,"Northern Freight Lines","+46 8 505 000"]]}} />
+
+{/* reword:three-writes:0 5ba12a96 */}
+<Say who="mnemosyne" pose="talking">
+
+**Leo, first let's see the three statements on a small table: Shippers, with 4 courier companies.** INSERT adds new rows. First you write the table and its columns, then VALUES and the new rows: here, couriers 5 and 6.
+
+</Say>
+{/* /reword */}
+
+```sql fragment
+INSERT INTO "Shippers" ("ShipperID", "CompanyName", "Phone")
+VALUES (5, 'Harbour Freight', '+44 20 7946 0175'),
+       (6, 'Bay Parcel', '+1 206 555 0188');
+```
+
+<ResultCard label={"2 rows inserted: the table has 6 rows"} spec={{"columns":["ShipperID","CompanyName","Phone"],"rows":[[1,"Speedy Express","+44 20 7946 0101"],[2,"United Package","+49 30 901820"],[3,"Federal Shipping","+1 206 555 0199"],[4,"Northern Freight Lines","+46 8 505 000"],[5,"Harbour Freight","+44 20 7946 0175"],[6,"Bay Parcel","+1 206 555 0188"]],"highlight":{"row":4,"rows":[4,5],"tone":"good"}}} />
+
+<Say who="leo" pose="thinking">
+
+**So each pair of brackets after VALUES is one new row, with its values in the same order as the columns.** And how do I change a row that is already in the table?
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**With UPDATE. SET gives the column its new value, here a new phone number, and WHERE says which rows to change:** here, only the courier with ShipperID 5.
+
+</Say>
+
+```sql fragment
+UPDATE "Shippers" SET "Phone" = '+44 20 7946 0199'
+WHERE "ShipperID" = 5;
+```
+
+<ResultCard label={"1 row updated: only the courier with ShipperID 5"} spec={{"columns":["ShipperID","CompanyName","Phone"],"rows":[[1,"Speedy Express","+44 20 7946 0101"],[2,"United Package","+49 30 901820"],[3,"Federal Shipping","+1 206 555 0199"],[4,"Northern Freight Lines","+46 8 505 000"],[5,"Harbour Freight","+44 20 7946 0199"],[6,"Bay Parcel","+1 206 555 0188"]],"highlight":{"row":4,"rows":[4],"col":2,"tone":"good"}}} />
+
+<Say who="leo" pose="thinking">
+
+**Courier 5 has a new phone number, and all the other rows are the same as before.** And how do I remove rows?
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**With DELETE. It removes whole rows, and WHERE says which ones: here, couriers 5 and 6.** Now the table has its 4 rows again.
+
+</Say>
+
+```sql fragment
+DELETE FROM "Shippers"
+WHERE "ShipperID" IN (5, 6);
+```
+
+<ResultCard label={"2 rows deleted: the table has 4 rows again"} spec={{"columns":["ShipperID","CompanyName","Phone"],"rows":[[1,"Speedy Express","+44 20 7946 0101"],[2,"United Package","+49 30 901820"],[3,"Federal Shipping","+1 206 555 0199"],[4,"Northern Freight Lines","+46 8 505 000"]]}} />
+
+{/* reword:three-writes:5 b9a3e120 */}
+<Say who="leo" pose="thinking">
+
+**So if I forget the WHERE, the UPDATE changes every row in the table, and the DELETE removes every row in the table.**
+
+</Say>
+{/* /reword */}
+
+```sql fragment {1-2}#err
+UPDATE "Shippers" SET "Phone" = '+44 20 7946 0199';
+DELETE FROM "Shippers";
+```
+
+> **No WHERE: every row in the table is changed or deleted.**
+
+<Beat title="BEGIN and ROLLBACK: undo a change" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Now our real task: an UPDATE that fills in the 164 missing ship dates in the Orders table.**
+
+</Say>
+
+```sql {1,7}
+BEGIN;
+
+DELETE FROM "CourierConfirmations" WHERE "OrderID" = 8000;
+
+SELECT COUNT(*) AS "Rows" FROM "CourierConfirmations";
+
+ROLLBACK;
+
+SELECT COUNT(*) AS "Rows" FROM "CourierConfirmations";
+```
+
+<Say who="leo" pose="thinking">
+
+**Before I run it, I need a way to undo it, because a wrong UPDATE would damage the company's data.** I also need numbers that show me if the result is correct.
+
+</Say>
+
+{/* reword:safe-first:2 ac37020a */}
+<Say who="mnemosyne" pose="questioning">
+
+**Start with BEGIN. It opens a transaction: a group of changes that are saved together or undone together.** COMMIT saves all the changes you made after BEGIN. ROLLBACK undoes all of them.
+
+</Say>
+{/* /reword */}
+
+{/* reword:safe-first:3 6717b491 */}
+<Say who="leo" pose="thinking">
+
+**Before the real UPDATE, I'll test BEGIN and ROLLBACK with a small DELETE.** The table CourierConfirmations has 189 rows, and 2 of them are for order 8000. The DELETE removes these 2 rows, so the first SELECT COUNT returns 187.
+
+</Say>
+{/* /reword */}
+
+{/* reword:safe-first:4 492deb5e */}
+<Say who="mnemosyne" pose="questioning">
+
+**ROLLBACK undoes the DELETE, so the 2 deleted rows are back in the table.** The second SELECT COUNT returns 189 again, the same number as before the DELETE.
+
+</Say>
+{/* /reword */}
+
+| Statement | Result | Why |
+| --- | --- | --- |
+| `BEGIN` | **189 rows in the table** | nothing is deleted yet |
+| `DELETE` | **2 rows deleted** | both rows are for order 8000 |
+| first `SELECT COUNT(*)` | **187 rows** | 189 - 2 = 187 |
+| `ROLLBACK` | **2 rows restored** | ROLLBACK undoes the DELETE |
+| second `SELECT COUNT(*)` | **189 rows again** | 187 + 2 = 189, as before the DELETE |
+
+<Say who="leo" pose="thinking">
+
+**So ROLLBACK works, and I can undo a wrong UPDATE in the same way.** But what happens if I forget BEGIN?
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Without BEGIN, the database saves each statement as soon as it finishes.** A ROLLBACK after it has nothing to undo, so the deleted rows are lost.
+
+</Say>
+
+*The same statements without `BEGIN`:*
+
+| Statement | Result | Why |
+| --- | --- | --- |
+| `DELETE` | **2 rows deleted** | saved as soon as the DELETE finishes |
+| first `SELECT COUNT(*)` | **187 rows** | 189 - 2 = 187 |
+| `ROLLBACK` | **0 rows restored** | without BEGIN: nothing to undo |
+| second `SELECT COUNT(*)` | **187 rows** | the 2 deleted rows are lost |
+
+{/* keep:safe-first:end */}
+<Point title="Try the three Shippers statements yourself">
+
+The INSERT, the UPDATE and the DELETE on Shippers had no BEGIN, so the database would save each of them. Here they are again between BEGIN and ROLLBACK, and now you can run them: after the ROLLBACK, Shippers has its 4 original rows.
+
+</Point>
+
+```sql
+BEGIN;
+INSERT INTO "Shippers" ("ShipperID", "CompanyName", "Phone")
+VALUES (5, 'Harbour Freight', '+44 20 7946 0175'),
+       (6, 'Bay Parcel', '+1 206 555 0188');
+UPDATE "Shippers" SET "Phone" = '+44 20 7946 0199'
+WHERE "ShipperID" = 5;
+SELECT "ShipperID", "CompanyName", "Phone" FROM "Shippers" ORDER BY "ShipperID";
+DELETE FROM "Shippers"
+WHERE "ShipperID" IN (5, 6);
+ROLLBACK;
+```
+
+<ResultCard label={"the last 2 of 6 rows, before the DELETE"} spec={{"columns":["ShipperID","CompanyName","Phone"],"rows":[[5,"Harbour Freight","+44 20 7946 0199"],[6,"Bay Parcel","+1 206 555 0188"]],"highlight":{"row":0,"col":2,"tone":"good"}}} />
+
+<Point title="A mistyped column name inside a transaction">
+
+Suppose you write BEGIN, the DELETE for order 8000 works, and then you mistype a column name in the next statement. Both databases show an error, but they continue differently:
+
+- **PostgreSQL** refuses every statement after the error, with the message "current transaction is aborted, commands ignored until end of transaction block", until you run ROLLBACK.
+- **DuckDB** refuses only the statement with the mistyped name. The transaction stays open, and the DELETE before it still counts: the table has 187 rows inside the transaction.
+
+In both databases, run ROLLBACK, and the table has its 189 rows again.
+
+</Point>
+{/* /keep */}
+
+<Beat title="SELECT before you UPDATE" />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, this is our UPDATE: it fills in the empty ship dates with the courier's delivery dates.** Don't run it yet. First, find out exactly which rows it will change.
+
+</Say>
+
+```sql fragment {1-2}#warn
+UPDATE "Orders" AS o
+SET "ShippedDate" = c."DeliveredDate"
+FROM "CourierConfirmations" c
+WHERE c."OrderID" = o."OrderID"
+  AND o."ShippedDate" IS NULL;
+```
+
+> **Don't run it yet!**
+
+<Say who="leo" pose="surprised">
+
+**So I want to see the rows that the UPDATE will change, before they are changed.** How do I do that?
+
+</Say>
+
+{/* reword:select-first:2 e4ea988e */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Replace UPDATE with SELECT, and keep the same conditions. A SELECT changes nothing: it only shows the rows that the UPDATE will change.** JOIN puts the courier's delivery date next to each order, because both tables have the OrderID. In SQL, an empty value is called NULL, so ShippedDate IS NULL keeps the orders with an empty ship date.
+
+</Say>
+{/* /reword */}
+
+```sql {1}#good
+SELECT o."OrderID", o."ShippedDate", c."DeliveredDate"
+FROM "Orders" o
+JOIN "CourierConfirmations" c
+   ON c."OrderID" = o."OrderID"
+WHERE o."ShippedDate" IS NULL
+ORDER BY o."OrderID", c."ConfirmationID";
+```
+
+<ResultCard label={"the first 3 of 181 rows"} spec={{"columns":["OrderID","ShippedDate","DeliveredDate"],"rows":[[8000,"[NULL]","2024-03-11"],[8000,"[NULL]","2024-03-11"],[8006,"[NULL]","2024-03-13"]],"highlight":{"row":0,"tone":"neutral","rows":[0,1]}}} />
+
+<Say who="leo" pose="surprised">
+
+**Hmm, the SELECT returns 181 rows, but there are only 164 orders to repair.** Order 8000 is in the list twice.
+
+</Say>
+
+{/* reword:select-first:4 eeb23691 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**That's because the courier confirmed some orders more than once: 11 orders twice and 3 orders three times.** This makes 17 extra rows in its file: the same order again, with the same delivery date.
+
+</Say>
+{/* /reword */}
+
+<Say who="leo" pose="surprised">
+
+**So 164 orders plus 17 extra rows make 181 rows.** Before I run the UPDATE, I want exactly one row for each order.
+
+</Say>
+
+> **181 rows:** 164 orders + 17 extra rows
+
+<Beat title="One row for each order" />
+
+{/* reword:one-per-order:0 e26e0c58 */}
+<Say who="leo" pose="proud">
+
+**ROW_NUMBER can help: it numbers the courier's rows 1, 2, 3, and PARTITION BY OrderID starts again at 1 for each order.** The confirmation that we received first gets the number 1. So every order has exactly one row with the number 1, and that is the row I keep.
+
+</Say>
+{/* /reword */}
+
+```sql {3,10}#good
+WITH one_per_order AS (
+  SELECT "OrderID", "DeliveredDate",
+         ROW_NUMBER() OVER (PARTITION BY "OrderID"
+                            ORDER BY "ReceivedDate", "ConfirmationID") AS rn
+  FROM "CourierConfirmations"
+)
+SELECT o."OrderID", o."ShippedDate", c."DeliveredDate"
+FROM "Orders" o
+JOIN one_per_order c ON c."OrderID" = o."OrderID"
+WHERE c.rn = 1
+  AND o."ShippedDate" IS NULL
+ORDER BY o."OrderID";
+```
+
+<ResultCard label={"the first 2 of 164 rows"} spec={{"columns":["OrderID","ShippedDate","DeliveredDate"],"rows":[[8000,"[NULL]","2024-03-11"],[8006,"[NULL]","2024-03-13"]],"highlight":{"row":0,"col":0,"tone":"good"}}} />
+
+{/* reword:one-per-order:1 936d86ca */}
+<Say who="mnemosyne" pose="questioning">
+
+**The WITH step gives this numbered list a name, one_per_order, and the SELECT below it reads the list like a table.** The column rn holds the number, so WHERE rn = 1 keeps 164 rows, one for each order.
+
+</Say>
+{/* /reword */}
+
+<Say who="leo" pose="proud">
+
+**But the extra rows have the same delivery date, so the UPDATE would write the same date anyway.** Why do I have to remove them?
+
+</Say>
+
+{/* reword:one-per-order:3 6dfd5a55 */}
+<Say who="mnemosyne" pose="questioning">
+
+**Because you check an UPDATE by the number of rows it reports, and the extra rows can change that number.** Order 8000 is in the courier's file twice: PostgreSQL uses one row and ignores the other, but DuckDB counts both. So for the same 164 orders, PostgreSQL reports 164 updated rows, and DuckDB reports 181. With one row for each order, both report 164.
+
+</Say>
+{/* /reword */}
+
+> **Order 8000, in the file twice:** PostgreSQL counts 1, DuckDB counts 2
+
+<Beat title="8 correct dates overwritten" />
+
+{/* reword:the-guard:0 9d9fd29c */}
+<Say who="mnemosyne" pose="questioning">
+
+**Now the UPDATE, with one row for each order.** SET writes the new ShippedDate, FROM names the list that has the courier's dates, and WHERE matches each order with its own row in that list. We use the delivery date, because the real ship date was never recorded.
+
+</Say>
+{/* /reword */}
+
+```sql {12}#warn
+BEGIN;
+WITH one_per_order AS (
+  SELECT "OrderID", "DeliveredDate",
+         ROW_NUMBER() OVER (PARTITION BY "OrderID"
+                            ORDER BY "ReceivedDate", "ConfirmationID") AS rn
+  FROM "CourierConfirmations"
+)
+UPDATE "Orders" AS o                  -- the table to change
+SET "ShippedDate" = c."DeliveredDate" -- the new value
+FROM one_per_order c                  -- the list it comes from
+WHERE c."OrderID" = o."OrderID"       -- the same order in both
+  AND c.rn = 1;                       -- one row for each order
+SELECT "OrderID", "ShippedDate" FROM "Orders" WHERE "OrderID" = 8012;
+ROLLBACK;
+```
+
+<Say who="leo" pose="surprised">
+
+**Wait, this UPDATE has no condition ShippedDate IS NULL. The courier's file also has 8 orders that already have a correct ship date,** and the UPDATE will overwrite those dates too.
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, let's run it inside a transaction, and then look at one of those 8 orders: order 8012.**
+
+</Say>
+
+<ResultCard label={"172 rows updated: order 8012, before the ROLLBACK"} spec={{"columns":["OrderID","ShippedDate"],"rows":[[8012,"2024-03-11 00:00:00.000"]],"highlight":{"row":0,"col":1,"tone":"fault"}}} />
+
+{/* reword:the-guard:3 ed840225 */}
+<Say who="leo" pose="surprised">
+
+**It updated 172 rows: our 164 orders, plus the 8 orders that were already correct.** Order 8012 shipped on the 9th of March, but now its ship date is the 11th. All 8 correct dates are now wrong by two days.
+
+</Say>
+{/* /reword */}
+
+> **Before the UPDATE:** 2024-03-09, the correct date
+
+<Say who="mnemosyne" pose="questioning">
+
+**And the database shows no error and no warning, because the SQL is valid.** ROLLBACK undoes the UPDATE, and order 8012 has its correct ship date again: the 9th of March.
+
+</Say>
+
+{/* keep:the-guard:end */}
+<Point title="Before the next transaction: create the view and the snapshot">
+
+After the new invoices are in, this lesson reads two lists from the lesson on views: `unbilled_orders` and `unbilled_snapshot`. Both contain the orders that have no invoice. The first one is a **view**: a saved query, which runs again every time you read it. The second one is a **snapshot**: a table with a copy of the rows, as they were when you created it.
+
+If you don't have them yet, create both now, before the next BEGIN. These two statements don't change any order or invoice. In the view's query, LEFT JOIN keeps every order and leaves the invoice columns empty when the order has no invoice, so `"InvoiceID" IS NULL` keeps only the orders with no invoice: 468 orders. If you create the snapshot later, after the INSERT, it will contain only 304 orders, because 164 of the 468 will have an invoice by then.
+
+</Point>
+
+```sql
+CREATE VIEW unbilled_orders AS
+SELECT o."OrderID", o."CustomerID", o."ShippedDate"
+FROM "Orders" o
+LEFT JOIN "Invoices" i
+  ON i."OrderID" = o."OrderID"
+WHERE i."InvoiceID" IS NULL;
+
+CREATE TABLE unbilled_snapshot AS
+SELECT * FROM unbilled_orders;
+```
+{/* /keep */}
+
+<Beat title="UPDATE only the empty dates" />
+
+<Say who="leo" pose="proud">
+
+**I add the missing condition: AND ShippedDate IS NULL. Now the UPDATE changes only the orders that have no ship date.** It must report 164 rows, the same number that my SELECT returned.
+
+</Say>
+
+```sql {13}#good
+BEGIN;
+WITH one_per_order AS (
+  SELECT "OrderID", "DeliveredDate",
+         ROW_NUMBER() OVER (PARTITION BY "OrderID"
+                            ORDER BY "ReceivedDate", "ConfirmationID") AS rn
+  FROM "CourierConfirmations"
+)
+UPDATE "Orders" AS o
+SET "ShippedDate" = c."DeliveredDate"
+FROM one_per_order c
+WHERE c."OrderID" = o."OrderID"
+  AND c.rn = 1
+  AND o."ShippedDate" IS NULL;
+```
+
+<ResultCard spec={{"columns":["Updated Rows"],"rows":[[164]],"grid":true,"highlight":{"row":0,"col":0,"tone":"good"}}} />
+
+{/* reword:the-update:1 d5465f5e */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Correct: it reports 164 updated rows.** We don't run COMMIT or ROLLBACK yet, because the new invoices must be part of the same transaction: the dates and the invoices are saved together or undone together.
+
+</Say>
+{/* /reword */}
+
+<Beat title="164 invoices in one INSERT" />
+
+{/* reword:the-invoices:0 08bac311 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**The 164 orders now have a ship date, so we can create the missing invoices.** INSERT can take its rows from a SELECT instead of VALUES. The SELECT must list its columns in the same order as the INSERT.
+
+</Say>
+{/* /reword */}
+
+```sql {12-13}
+WITH new_invoices AS (
+  SELECT o."OrderID", CAST(o."ShippedDate" AS DATE) AS "InvoiceDate",
+         SUM(ROUND(d."UnitPrice" * d."Quantity" * (1 - d."Discount"), 2)) AS "Amount",
+         o."Freight"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  LEFT JOIN "Invoices" i ON i."OrderID" = o."OrderID"
+  WHERE o."ShippedDate" IS NOT NULL
+    AND i."InvoiceID" IS NULL
+  GROUP BY o."OrderID", o."ShippedDate", o."Freight"
+)
+INSERT INTO "Invoices" ("InvoiceID", "OrderID", "InvoiceDate", "Amount", "Freight")
+SELECT (SELECT MAX("InvoiceID") FROM "Invoices") + ROW_NUMBER() OVER (ORDER BY "OrderID"),
+       "OrderID", "InvoiceDate", "Amount", "Freight"
+FROM new_invoices;
+```
+
+{/* reword:the-invoices:1 7d89d77e */}
+<Say who="leo" pose="thinking">
+
+**The WITH step finds the orders that have a ship date but no invoice, and prepares one invoice for each.** The amount is the price of the order's products after the discount. The freight cost comes from the order, and the invoice date is the ship date.
+
+</Say>
+{/* /reword */}
+
+{/* reword:the-invoices:2 de968ca5 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Each invoice also needs its own InvoiceID, and this table doesn't create one automatically.** So we take the highest InvoiceID in the table, 9532, and ROW_NUMBER adds 1, 2, 3 and so on: the new invoices get the numbers 9533 to 9696.
+
+</Say>
+{/* /reword */}
+
+<ResultCard spec={{"columns":["Updated Rows"],"rows":[[164]],"grid":true,"highlight":{"row":0,"col":0,"tone":"good"}}} />
+
+<Say who="leo" pose="thinking">
+
+**The INSERT reports 164 rows: one new invoice for each of the 164 orders.** Before the INSERT, I can also run the WITH step with a simple SELECT, to check the invoices first.
+
+</Say>
+
+> **CloudBeaver:** inserted rows are also called Updated Rows
+
+{/* keep:the-invoices:end */}
+<Point title="How to round the amount of an invoice">
+
+The query rounds each product line to the cent and then adds the lines. We know that this is the company's rule, because we tested it on the 9,532 invoices that already exist: it gives exactly the amount of all 9,532. If you add the lines first and round only the total, 884 of them come out different. With no rounding at all, only 3,342 match.
+
+This is also why the 164 new invoices add up to 242,383.13, which is 9 cents more than the 242,383.04 in the lesson on set operations: that query added the lines first and rounded the total. So before an INSERT calculates an amount, test the calculation on rows that already exist.
+
+</Point>
+{/* /keep */}
+
+<Beat title="Check the result" />
+
+{/* reword:the-fix:0 5f0a2968 */}
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, now let's check the result with two numbers: how many invoices there are, and how many orders from March to August 2024 are marked Shipped but still have no ship date.**
+
+</Say>
+{/* /reword */}
+
+```sql
+SELECT (SELECT COUNT(*) FROM "Invoices") AS "Invoices",
+       (SELECT COUNT(*) FROM "Orders"
+        WHERE "Status" = 'Shipped' AND "ShippedDate" IS NULL
+          AND "OrderDate" >= DATE '2024-03-04'
+          AND "OrderDate" < DATE '2024-08-31') AS "Still undated";
+```
+
+<ResultCard spec={{"columns":["Invoices","Still undated"],"rows":[[9696,13]],"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="leo" pose="proud">
+
+**There were 9,532 invoices before, and now there are 9,696: exactly 164 more.** 13 orders still have no ship date, because they are not in the courier's file. We don't know if they were delivered, so we didn't change them.
+
+</Say>
+
+> **9,696 - 9,532 = 164:** the new invoices
+
+<Say who="mnemosyne" pose="questioning">
+
+**Both numbers are what we expected: the 164 orders now have a ship date and an invoice, and the other 13 orders were not changed.**
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="excited">
+
+**In the views lesson, we saved the list of orders with no invoice twice: once as a view, and once as a snapshot.** The view saves only the query. The snapshot is a table with a copy of the rows. Now that the new invoices are in, let's read both again.
+
+</Say>
+
+```sql
+SELECT (SELECT COUNT(*) FROM unbilled_orders) AS "View",
+       (SELECT COUNT(*) FROM unbilled_snapshot) AS "Snapshot";
+```
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Before we added the invoices, both of them had 468 orders.**
+
+</Say>
+
+<ResultCard spec={{"columns":["View","Snapshot"],"rows":[[304,468]],"highlight":{"row":0,"col":0,"tone":"good","alsoColumns":[{"col":1,"tone":"neutral"}]}}} />
+
+<Say who="leo" pose="excited">
+
+**Now the view returns 304 orders: it runs its query every time we read it, so the 164 orders with a new invoice are no longer in the list.** The snapshot still has 468 orders, because a copy doesn't change when the data changes.
+
+</Say>
+
+> **468 - 164 = 304:** the orders in the view
+
+<Beat title="ROLLBACK undoes everything" />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Nothing is saved yet: the UPDATE and the INSERT are still inside the open transaction.** Now we run ROLLBACK, and the database undoes both of them.
+
+</Say>
+
+```sql {1}#good
+ROLLBACK;
+SELECT (SELECT COUNT(*) FROM "Invoices") AS "Invoices",
+       (SELECT COUNT(*) FROM "Orders"
+        WHERE "Status" = 'Shipped' AND "ShippedDate" IS NULL
+          AND "OrderDate" >= DATE '2024-03-04'
+          AND "OrderDate" < DATE '2024-08-31') AS "Still undated",
+       (SELECT COUNT(*) FROM unbilled_orders) AS "View";
+```
+
+<ResultCard spec={{"columns":["Invoices","Still undated","View"],"rows":[[9532,177,468]],"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="leo" pose="excited">
+
+**All the numbers are back to where they started: 9,532 invoices, 177 orders with no ship date, and 468 orders in the view.** The 177 are our 164 orders, plus the 13 orders that the courier didn't confirm.
+
+</Say>
+
+> **177 orders:** our 164 + 13 not confirmed by the courier
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**In this lesson, every change to the company's data ends with ROLLBACK, so the next lessons can use the same data.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**At work, I would check the numbers and then run COMMIT instead of ROLLBACK, to save the changes.** I wish I could also use ROLLBACK to undo a bad Monday morning.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Ha, ha, ha… Leo, I would like that too, but ROLLBACK only undoes changes in a database.**
+
+</Say>
+
+{/* keep:rollback:end */}
+<Point title="If you run COMMIT by mistake">
+
+After a COMMIT, ROLLBACK can't undo the change. To get the original data back, install the dataset again from the Seed Data / Apps tab of your connection: the Northwind Company install script drops the northwind_co_s schema and creates it again, with the original rows. This also removes the view and the snapshot, so create them again with the two statements above.
+
+</Point>
+{/* /keep */}
+
+<Beat title="Two ways to write this UPDATE" />
+
+**The query on the left:** The standard way: a subquery in SET
+
+```sql fragment {3,7} ansi="subquery in SET"
+UPDATE "Orders"
+SET "ShippedDate" = (
+  SELECT MIN(c."DeliveredDate")
+  FROM "CourierConfirmations" c
+  WHERE c."OrderID" = "Orders"."OrderID")
+WHERE "ShippedDate" IS NULL
+  AND EXISTS (
+    SELECT 1 FROM "CourierConfirmations" c
+    WHERE c."OrderID" = "Orders"."OrderID");
+```
+
+**The query on the right:** UPDATE ... FROM: not standard
+
+```sql fragment {9}
+WITH one_per_order AS (
+  SELECT "OrderID", "DeliveredDate",
+    ROW_NUMBER() OVER (PARTITION BY "OrderID"
+      ORDER BY "ReceivedDate", "ConfirmationID") AS rn
+  FROM "CourierConfirmations"
+)
+UPDATE "Orders" AS o
+SET "ShippedDate" = c."DeliveredDate"
+FROM one_per_order c
+WHERE c."OrderID" = o."OrderID"
+  AND c.rn = 1
+  AND o."ShippedDate" IS NULL;
+```
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, our UPDATE reads the dates from another table, with UPDATE ... FROM.** Does that work in every database?
+
+</Say>
+
+{/* reword:update-two-ways:1 8dc03223 */}
+<Say who="mnemosyne" pose="talking">
+
+**No: UPDATE ... FROM isn't in the SQL standard.** PostgreSQL, DuckDB, SQL Server and SQLite have it, and Oracle since version 23ai. MySQL writes it as an UPDATE with a JOIN. **The query on the left is the standard way, which works in every database: a subquery in SET.**
+
+</Say>
+{/* /reword */}
+
+{/* reword:update-two-ways:2 c7291910 */}
+<Say who="leo" pose="questioning">
+
+**In the standard way, the subquery is a SELECT inside the UPDATE, and it finds the delivery date for each order. EXISTS skips the orders that are not in the courier's file.** But why do we need MIN?
+
+</Say>
+{/* /reword */}
+
+<ResultCard label={"the query on the left"} spec={{"columns":["Updated Rows"],"rows":[[164]],"grid":true}} />
+
+<ResultCard label={"the query on the right"} spec={{"columns":["Updated Rows"],"rows":[[164]],"grid":true}} />
+
+<Say who="mnemosyne" pose="talking">
+
+**Because some orders are in the courier's file two or three times. Without MIN, the subquery returns more than one date for such an order, and the UPDATE fails with an error.** With MIN, both ways update the same 164 rows, with the same dates.
+
+</Say>
+
+{/* keep:update-two-ways:end */}
+<Point title="Try both ways yourself">
+
+These two statements have no BEGIN, so the database would save the change as soon as you run one of them. To try them, write `BEGIN;` before the UPDATE and `ROLLBACK;` after it, and run one way at a time.
+
+</Point>
+{/* /keep */}
+
+<Beat title="DELETE the extra rows" />
+
+{/* reword:delete-extra-copies:0 65a758f3 */}
+<Say who="leo" pose="proud">
+
+**The courier's file still has its 17 extra rows.** In the window functions lesson, we found them with ROW_NUMBER, and now it is time to delete them. How do I delete only the extra rows?
+
+</Say>
+{/* /reword */}
+
+```sql {9}
+BEGIN;
+WITH numbered AS (
+  SELECT "ConfirmationID",
+         ROW_NUMBER() OVER (PARTITION BY "OrderID"
+                            ORDER BY "ReceivedDate", "ConfirmationID") AS rn
+  FROM "CourierConfirmations"
+)
+DELETE FROM "CourierConfirmations"
+WHERE "ConfirmationID" IN (SELECT "ConfirmationID" FROM numbered WHERE rn > 1);
+SELECT COUNT(*) AS "Rows", COUNT(DISTINCT "OrderID") AS "Orders" FROM "CourierConfirmations";
+ROLLBACK;
+```
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**ROW_NUMBER numbers the rows of each order, and the DELETE removes every row with a number above 1, so one row stays for each order.** Run it as a SELECT first: it returns the 17 rows that the DELETE will remove.
+
+</Say>
+
+<ResultCard label={"17 rows deleted; before the ROLLBACK"} spec={{"columns":["Rows","Orders"],"rows":[[172,172]],"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="leo" pose="proud">
+
+**The DELETE removed 17 rows: now there are 172 rows for 172 different orders.** After the ROLLBACK, the file has its 189 rows again.
+
+</Say>
+
+> **189 - 17 = 172:** one row for each order
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, we don't delete these rows for good: the file is the courier's proof of its deliveries, so we keep it as we received it.** Our UPDATE worked without this DELETE, because it used only one row for each order.
+
+</Say>
+
+<Beat title="COMMIT, tested on a copy" />
+
+<Say who="leo" pose="thinking">
+
+**Until now, we ended every transaction with ROLLBACK.** Can we also try COMMIT, which saves the changes?
+
+</Say>
+
+```sql {4-5}
+CREATE TABLE confirmations_copy AS
+SELECT * FROM "CourierConfirmations";
+BEGIN;
+TRUNCATE confirmations_copy;
+COMMIT;
+SELECT COUNT(*) AS "Rows" FROM confirmations_copy;
+DROP TABLE confirmations_copy;
+```
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Yes, but on a copy of the courier's table, so the original stays safe. CREATE TABLE AS makes the copy.** Then TRUNCATE removes all the rows from the copy, like a DELETE with no WHERE, and COMMIT saves that change.
+
+</Say>
+
+<ResultCard spec={{"columns":["Rows"],"rows":[[0]],"grid":true,"highlight":{"row":0,"col":0,"tone":"neutral"}}} />
+
+<Say who="leo" pose="thinking">
+
+**Now the copy has 0 rows, and after the COMMIT, a ROLLBACK can't bring its rows back.** At the end, DROP TABLE removes the copy itself.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**And the original table, CourierConfirmations, still has all its 189 rows.**
+
+</Say>
+
+> **The original CourierConfirmations:** 189 rows
+
+<Beat title="In other databases" />
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, we used PostgreSQL and DuckDB.** Do all these statements work in other databases too?
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**INSERT, UPDATE, DELETE, COMMIT and ROLLBACK are standard SQL: every database has them.** BEGIN isn't standard: the standard writes START TRANSACTION. PostgreSQL, DuckDB and MySQL accept both.
+
+</Say>
+
+*Standard SQL (ANSI), in every database:* `INSERT` · `UPDATE` · `DELETE` · `COMMIT` · `ROLLBACK`
+
+- **PostgreSQL, DuckDB, MySQL:** BEGIN and START TRANSACTION, both
+
+<Say who="leo" pose="questioning">
+
+**And how do I start a transaction in SQL Server and in Oracle?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**In SQL Server, you write BEGIN TRANSACTION. In Oracle, you write nothing: a transaction starts by itself with your first change.** And be careful with TRUNCATE in MySQL and Oracle: it is saved at once, so a ROLLBACK can't bring the rows back.
+
+</Say>
+
+- **SQL Server:** BEGIN TRANSACTION
+- **Oracle:** nothing to write: it starts with your first change
+- **MySQL, Oracle:** TRUNCATE is saved at once: no ROLLBACK
+
+{/* reword:which-databases:4 bccdd00e */}
+<Say who="leo" pose="questioning">
+
+**So in MySQL and Oracle, it is better to use DELETE instead of TRUNCATE, because ROLLBACK can bring the rows back after a DELETE, but not after a TRUNCATE.**
+
+</Say>
+{/* /reword */}
+
+> MySQL, Oracle: use DELETE, not TRUNCATE, if you may need the rows back.
+
+<Beat title="What to take away, and what is next" />
+
+{/* reword:the-rule:0 a1cc3e6c */}
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, remember four rules for changing data:**
+
+1. Before an UPDATE or a DELETE, run a SELECT with the same WHERE, and note the number of rows.
+2. Give the UPDATE only one source row for each row it changes.
+3. Add a condition that skips the rows that are already correct.
+4. BEGIN, make the change, check the number of rows, then COMMIT or ROLLBACK.
+
+</Say>
+{/* /reword */}
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**I'll remember the 8 correct ship dates: one missing condition changed them by two days, and the database gave no error.**
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series2 _55
+```
+
+- [x] predict: BEGIN, a DELETE, then ROLLBACK
+- [x] SELECT before the UPDATE: a supplier's price rise
+- [ ] UPDATE: the price rise itself
+- [ ] …and more, ending with one you write yourself
+
+`…/learnsql/series2/_55/InsertUpdateDeleteKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was INSERT, UPDATE and DELETE, inside a transaction, so you can undo a wrong change.** **Next lesson: UPSERT and MERGE.** They add a row if it's new, or change it if it's already there, so you can import the same file twice without creating any duplicates.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Good: an import I can run twice.**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. [CTEs (WITH) — a long query, in named steps](/academy/learn-sql/ctes)
+6. [VIEWs, CREATE TABLE AS & Temp Tables — query or answer](/academy/learn-sql/views)
+7. [EXISTS & Correlated Subqueries — and the NOT IN trap](/academy/learn-sql/exists-and-correlated-subqueries)
+8. [Self-JOINs & Hierarchies — rows in the same table](/academy/learn-sql/self-joins-and-hierarchies)
+9. [Window Functions I: OVER, PARTITION BY & ROW_NUMBER](/academy/learn-sql/window-functions-i)
+10. [String Functions, LIKE & Regex — clean up messy data](/academy/learn-sql/string-functions-and-regex)
+11. [Window Functions II: LAG, LEAD & Month over Month](/academy/learn-sql/window-functions-ii)
+12. [Window Functions III: Running Totals & Frames](/academy/learn-sql/window-functions-iii)
+13. [UNION, INTERSECT, EXCEPT — stack and reconcile lists](/academy/learn-sql/set-operations)
+14. [GROUPING SETS, ROLLUP & CUBE — subtotals in one pass](/academy/learn-sql/grouping-sets-rollup-cube)
+15. <span className="text-brand"><strong>INSERT, UPDATE, DELETE & Transactions — safely</strong> (this lesson)</span>
+16. UPSERT & MERGE — insert or update, safely re-run
+17. Median and Percentiles — WITHIN GROUP, not AVG
+18. Subqueries + CTEs + Window Functions — a real case
+
+{/* dialogue:end */}
