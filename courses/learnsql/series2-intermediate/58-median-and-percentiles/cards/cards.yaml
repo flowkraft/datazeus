@@ -1,0 +1,135 @@
+# Flashcards for Learn SQL · Series 2 · 58 — Median and Percentiles: WITHIN GROUP, and Why AVG Is Not the Answer
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
+# a card needs a number (119 customers and their average; 10,000 orders; ten prices and their middle
+# pair; the days to ship) the FRONT states it, and the card tests the REASONING. No card names a
+# Northwind table as something to remember. Those numbers are the lesson's, asserted by
+# MedianAndPercentilesSpec.
+#
+# FILE ORDER IS THE CURRICULUM, in the lesson's order: the average nobody stands near; WITHIN GROUP or
+# OVER; WITHIN GROUP; not one big order (and the article's order of 2,000,000); the two middle rows;
+# DISC against CONT; a median per group; p95, p99 and MODE; what a percentile counted; NTILE and its
+# neighbours; which databases; the median by hand; STDDEV and its two standard names; the four rules;
+# and last the production card.
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - Series 1 owns AVG and GROUP BY; Series 2 · 35 owns ROW_NUMBER and COUNT(*) OVER (); the cards here
+#     use them as known ground.
+#   - Series 3 owns approximation. Of the other engines, one card asks what the lesson's table says (who
+#     has PERCENTILE_CONT, and how); their own spellings belong to Series 4.
+
+deck: "DataZeus::Learn SQL::Series 2::58 Median & Percentiles"
+guid: "datazeus-learn-sql-series2-58-median-and-percentiles"
+tags: ["datazeus", "learn-sql", "series-2", "sql"]
+
+cards:
+  # ── 1. THE AVERAGE NOBODY STANDS NEAR ──
+  - basic:
+      front: "119 customers. Their average total is 126,193.54 and their median 22,978.10; only 30 are above the average. What is the typical customer worth, and why?"
+      back: "22,978.10, the median. A few large customers pull the average up (the top five hold a quarter of all revenue), and 89 of the 119 sit below it. The closest customers to the average are at 121,607.73 and 175,249.70: the average customer isn't a customer."
+
+  - cloze: "Typical means {{c1::the median}}, not {{c2::the average}}: a few large values pull the average, and they don't move the middle row."
+
+  # ── 2. WITHIN GROUP OR OVER ──
+  - basic:
+      front: "Ten prices. <code>PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY price)</code> and <code>NTILE(4) OVER (ORDER BY price)</code>: how many rows does each return? Is PERCENTILE_CONT a window function?"
+      back: "No, it's an aggregate, like SUM or AVG: the ten rows go in and one value comes out, one per group. The ORDER BY inside only puts the values in order, because the middle exists once they are sorted. NTILE with OVER is a window function: all ten rows stay, each with its own bucket number."
+
+  # ── 3. WITHIN GROUP ──
+  - basic:
+      front: "Write the median of <code>orders.value</code>, as a measure."
+      back: "<code>SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY value)<br>FROM orders;</code><br><br>The median is the middle value, so it needs the values in order: the ORDER BY goes inside the aggregate, after WITHIN GROUP. 0.5 is the middle. With no GROUP BY, all the rows are one group: one row comes back."
+
+  - basic:
+      front: "On PostgreSQL, <code>ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY value), 2)</code> is refused. Why, and what do you write?"
+      back: "PostgreSQL's PERCENTILE_CONT returns a floating-point number, and its ROUND to two places refuses one. Write <code>ROUND(CAST(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY value) AS NUMERIC), 2)</code>. DuckDB takes either."
+
+  # ── 4. NOT ONE BIG ORDER ──
+  - basic:
+      front: "10,000 orders: average 1,501.70, median 1,320.88. Take the largest order out: the average moves 45 cents, the median 2. What pulls the average 14 percent above the median, then?"
+      back: "Not one giant order: if it were, taking it out would move the average far more than 45 cents. Many big orders pull the average up together, and the median, the middle row, doesn't follow them."
+
+  - basic:
+      front: "10,000 orders: average 1,501.70, median 1,320.88. Add one order of 2,000,000. What happens to each?"
+      back: "The average jumps to 1,701.53. The median moves one cent, to 1,320.89: one more order above the middle moves the middle by one row."
+
+  # ── 5. THE TWO MIDDLE ROWS ──
+  - basic:
+      front: "A column has 10,000 rows, an even count. What do PERCENTILE_DISC(0.5) and PERCENTILE_CONT(0.5) return?"
+      back: "There is no single middle row: rows 5,000 and 5,001 are the middle pair. DISC hands back the first of them, a value from the data. CONT takes the point halfway between them, which can be a value no row has."
+
+  - basic:
+      front: "Ten prices; the middle pair is 15.74 and 30.06. What do DISC and CONT return, and what will somebody ask about one of them?"
+      back: "DISC 15.74, CONT 22.90. No product costs 22.90: it's correct, and someone will still ask if the query is broken."
+
+  - cloze: "{{c1::PERCENTILE_DISC}} when the answer must be a value that exists, a real price or a real number of days; {{c2::PERCENTILE_CONT}} for a measure, where a value between two rows means something."
+
+  # ── 6. A MEDIAN PER GROUP ──
+  - basic:
+      front: "<code>products(category, price)</code>. The average and the median price of each category, side by side."
+      back: "<code>SELECT category,<br>&nbsp;&nbsp;AVG(price) AS average,<br>&nbsp;&nbsp;PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY price) AS median<br>FROM products<br>GROUP BY category;</code><br><br>One row per group, like any aggregate with GROUP BY."
+
+  # ── 7. p95, p99 AND MODE ──
+  - basic:
+      front: "Days to ship, per order: average 4.83, median 5, p95 7, p99 20. Which number is the promise to make a customer, and what does the p99 show?"
+      back: "7 days, the p95: at least 95 orders in 100 make it. The p99 is the tail the average hides: 193 orders took 15 days or more."
+
+  - basic:
+      front: "<code>t(days)</code>, a whole number of days per order. The p95 and the p99, and the most common value."
+      back: "<code>SELECT PERCENTILE_DISC(0.95) WITHIN GROUP (ORDER BY days) AS p95,<br>&nbsp;&nbsp;PERCENTILE_DISC(0.99) WITHIN GROUP (ORDER BY days) AS p99,<br>&nbsp;&nbsp;MODE() WITHIN GROUP (ORDER BY days) AS most_common<br>FROM t;</code><br><br>DISC, because the answer is a real number of days. Unlike the two percentiles, MODE isn't standard SQL."
+
+  # ── 8. WHAT A PERCENTILE COUNTED ──
+  - basic:
+      front: "10,000 orders; 468 have no ship date. The p95 of the days to ship is 7. How many orders did it read, and what do you call it?"
+      back: "9,532. An aggregate skips NULLs, without a word, and a percentile is an aggregate. Say what it is: the p95 of the orders that shipped."
+
+  # ── 9. NTILE AND ITS NEIGHBOURS ──
+  - basic:
+      front: "<code>NTILE(4) OVER (ORDER BY price)</code> on 10 products, two of them both at 43.12. How many rows land in each bucket, and where do the two go?"
+      back: "3, 3, 2 and 2: the 4 is how many buckets, quarters called quartiles, and NTILE deals out rows, it doesn't read the values. The two equal prices can land in different buckets (3 and 4). Break the tie in the ORDER BY (<code>ORDER BY price, product_id</code>), or the engines can split them differently."
+
+  - cloze: "To tell which quarter a row is in, use {{c1::NTILE(4)}}; for the price where a quarter ends, use {{c2::a percentile, PERCENTILE_CONT(0.25)}}."
+
+  - basic:
+      front: "PERCENT_RANK and CUME_DIST, on 10 prices. What does each give the cheapest row?"
+      back: "Both are window functions giving each row a fraction. PERCENT_RANK is the share of the other rows before it: 0 for the cheapest, 1 for the dearest. CUME_DIST is the share of all rows at or below it: 0.1 for the cheapest of ten."
+
+  # ── 10. WHICH DATABASES ──
+  - basic:
+      front: "PERCENTILE_CONT and PERCENTILE_DISC are standard SQL. Which databases have them as aggregates, as in this lesson, and can you add OVER on PostgreSQL?"
+      back: "PostgreSQL, Oracle and DuckDB (DuckDB and Oracle also have MEDIAN). SQL Server and MariaDB have them only as window functions, with OVER; SQLite only with an extension, off by default; MySQL has none. PostgreSQL refuses OVER on PERCENTILE_CONT: for a median per group there, GROUP BY."
+
+  # ── 11. THE MEDIAN BY HAND ──
+  - basic:
+      front: "<code>WHERE rn IN ((n + 1) / 2, (n + 2) / 2)</code> with n = 10. What do PostgreSQL and DuckDB keep?"
+      back: "PostgreSQL drops the fraction: 11 / 2 is 5, so rows 5 and 6, the right median. DuckDB keeps it: 5.5 and 6, there is no row 5.5, so only row 6. No error, and the wrong median. Leave whole-number division out: divide by 2.0."
+
+  - basic:
+      front: "No PERCENTILE_CONT (MySQL, SQLite). <code>rn</code> is ROW_NUMBER in value order and <code>n</code> is COUNT(*) OVER (). Which rows do you keep, on any engine, for the median?"
+      back: "<code>WHERE rn BETWEEN n / 2.0 AND n / 2.0 + 1</code>, then AVG what you kept. 10 rows: 5 to 6, two rows. 9 rows: 4.5 to 5.5, just row 5. The same as CONT gives."
+
+  # ── 12. STDDEV ──
+  - basic:
+      front: "10,000 orders: average 1,501.70, median 1,320.88, STDDEV 935.34. What does STDDEV stand for, and what does it add?"
+      back: "Standard deviation. Each order's deviation is how far it sits from the average; STDDEV combines all 10,000 into one typical size: an order typically sits about 935 from the average. Spread is the other half of typical: the middle, and how far around it."
+
+  - basic:
+      front: "STDDEV is a short name, not standard SQL. What are the standard's two names, and which one is STDDEV on PostgreSQL and DuckDB, and on MySQL?"
+      back: "STDDEV_SAMP and STDDEV_POP. PostgreSQL and DuckDB read STDDEV as STDDEV_SAMP, MySQL as STDDEV_POP. SAMP averages over one row fewer, so on many rows the two nearly agree (10,000 orders: 935.34 and 935.30) and on a few they don't (ten prices: 16.40 and 15.56)."
+
+  # ── 13. THE RULES ──
+  - cloze: "Four rules for typical: {{c1::the median, not the average}}; {{c2::DISC for a value that exists, CONT for a measure}}; {{c3::a percentile skips NULLs, so say what it counted}}; and {{c4::NTILE buckets rows, a percentile returns a value}}."
+
+  # ── 14. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+  - basic:
+      front: "Write it, for PostgreSQL. <code>orders</code> has <code>ship_via</code>, <code>order_date</code> and <code>shipped_date</code> (DATEs; shipped_date is NULL until the order ships); <code>shippers</code> has <code>shipper_id</code> and <code>company_name</code>. For each courier, the p95 of the days to ship as a real number of days, and how many orders it read."
+      back: "<code>SELECT s.company_name,<br>&nbsp;&nbsp;PERCENTILE_DISC(0.95) WITHIN GROUP (ORDER BY o.shipped_date - o.order_date) AS p95_days,<br>&nbsp;&nbsp;COUNT(o.shipped_date) AS shipped<br>FROM orders o<br>JOIN shippers s ON s.shipper_id = o.ship_via<br>GROUP BY s.shipper_id, s.company_name<br>ORDER BY s.shipper_id;</code><br><br>DISC, for a real number of days. The orders not yet shipped give NULL, and the percentile skips them: COUNT(o.shipped_date) says what it read."
