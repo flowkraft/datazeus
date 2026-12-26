@@ -39,7 +39,8 @@ bench.sh - our own database benchmark on DataZeus's business data
   bench.sh load   --engine postgres,duckdb --scale S [--with dw,changes,bench] [--fresh] [--heap 2g]
   bench.sh run    --engine postgres,duckdb --usecase <name> --scale S [--study <name>] [--rounds 3]
                   [--set key=v1,v2 ...] [--users 1,8] [--rate 500] [--keys uniform,zipfian,latest]
-                  [--cache cold,warm,os-cold] [--repeat 5 --max-repeat 100 --cv 2] [--duration 60 --warmup 10]
+                  [--cache cold,warm,os-cold] [--repeat 5 --max-repeat 100 --cv 2 --max-seconds 300]
+                  [--duration 60 --warmup 10]
                   [--seed 1] [--heap 2g]
   bench.sh status                             engines, detached jobs, runners, volumes
   bench.sh down   [--engine postgres]         stop and remove the engine containers (volumes stay); without
@@ -57,7 +58,9 @@ bench.sh - our own database benchmark on DataZeus's business data
           --cache); the whole matrix runs --rounds times, interleaved (A B A B, not A A B B). One record per run:
           <results>/<study>/<run id>/run.json and one line in <results>/<study>/runs.jsonl. A setting an engine
           cannot do is skipped for that engine and recorded, never faked. --repeat/--max-repeat/--cv are the warm
-          repeats inside one run (until the coefficient of variation is at or under --cv percent).
+          repeats inside one run: at least --repeat, then until the coefficient of variation of the fastest 80% is
+          at or under --cv percent, at most --max-repeat or --max-seconds of repeats. The first engine of --engine
+          is the reference: every other engine's answers must match its answers.
   settings  indexes (none, pk, full or a named set), index_when (before|after the load), durability
           (strict|relaxed), config (vanilla|tuned), sql (portable|vendor); defaults: indexes=pk index_when=after
           durability=strict config=vanilla sql=portable cache=cold keys=uniform users=1
@@ -70,6 +73,7 @@ engine_conf() {
     if ! name_ok "$1" || [ ! -f "$HERE/engines/$1/engine.conf" ]; then die "no engine '$1' (bench.sh engines lists them)"; fi
     DESCRIPTION= KIND= IMAGE= VENDOR= JDBC_URL= DB_USER= DOCKER_ENV= DOCKER_ARGS= VOLUME= VOLUME_PATH= SERVER_CMD=
     SETTING_ARG_PREFIX= READY_CMD= VERSION_SQL= SETTINGS_SQL= PLAN_PREFIX= COLD= UNSUPPORTED= LOAD=
+    STATS_SQL= RELAXED_SQL= RETRY_SQLSTATES= RETRY_MESSAGE=
     . "$HERE/engines/$1/engine.conf"
 }
 usecase_names() { local f; for f in "$HERE"/usecases/*/usecase.conf; do if [ -f "$f" ]; then basename "$(dirname "$f")"; fi; done; }
@@ -87,15 +91,35 @@ mem_mb() {
     [[ $v =~ ^[0-9]+[gm]$ ]] || die "memory is a number with g or m, like 8g (got '$1')"
     if [[ $v == *g ]]; then echo $(( ${v%g} * 1024 )); else echo "${v%m}"; fi
 }
-pin() {   # pin <numa setting>: ENG_NODE/ENG_CPUSET for the engine, RUN_NODE/RUN_CPUSET for the client ("" = not pinned)
-    local n; n=$(ls -d /sys/devices/system/node/node[0-9]* 2>/dev/null | wc -l)
+cpu_list() {   # "18-23,42-47" -> one CPU number per line
+    local part
+    for part in ${1//,/ }; do if [[ $part == *-* ]]; then seq "${part%-*}" "${part#*-}"; else echo "$part"; fi; done
+}
+# pin <numa setting>: the engine gets --cpus CPUs of its own (ENG_CPUSET, physical cores first as the node lists them)
+# on one NUMA node (ENG_NODE), the client another node (RUN_CPUSET, RUN_NODE). A set of whole CPUs rather than a
+# --cpus quota: a quota spread over a node throttles in bursts and makes short timings bimodal. "" = not pinned
+# (--numa none, or a machine with too few CPUs): then the engine gets a --cpus quota instead.
+pin() {
+    local n all; n=$(ls -d /sys/devices/system/node/node[0-9]* 2>/dev/null | wc -l)
     ENG_NODE= RUN_NODE= ENG_CPUSET= RUN_CPUSET=
-    if [ "$1" = none ] || [ "$n" -lt 2 ]; then return 0; fi
+    if [ "$1" = none ]; then return 0; fi
+    if [ "$n" -lt 2 ]; then
+        mapfile -t all < <(cpu_list "$(cat /sys/devices/system/cpu/online)")
+        if [ "$L_CPUS" -ge "${#all[@]}" ]; then return 0; fi
+        ENG_CPUSET=$(IFS=,; echo "${all[*]:0:$L_CPUS}"); RUN_CPUSET=$(IFS=,; echo "${all[*]:$L_CPUS}")
+        return 0
+    fi
     if [ "$1" = auto ]; then ENG_NODE=$((n - 1)); else ENG_NODE=$1; fi
     if ! [[ $ENG_NODE =~ ^[0-9]+$ ]] || [ "$ENG_NODE" -ge "$n" ]; then die "--numa takes auto, none or a node 0..$((n - 1))"; fi
     RUN_NODE=$(( (ENG_NODE + n - 1) % n ))
-    ENG_CPUSET=$(cat "/sys/devices/system/node/node$ENG_NODE/cpulist")
+    mapfile -t all < <(cpu_list "$(cat "/sys/devices/system/node/node$ENG_NODE/cpulist")")
+    [ "$L_CPUS" -le "${#all[@]}" ] || die "--cpus $L_CPUS is more than NUMA node $ENG_NODE has (${#all[@]}): fewer CPUs, or --numa none"
+    ENG_CPUSET=$(IFS=,; echo "${all[*]:0:$L_CPUS}")
     RUN_CPUSET=$(cat "/sys/devices/system/node/node$RUN_NODE/cpulist")
+}
+eng_cpu_args() {   # CPU_ARGS: the engine's CPUs for docker run
+    if [ -n "$ENG_CPUSET" ]; then CPU_ARGS=(--cpuset-cpus "$ENG_CPUSET"); else CPU_ARGS=(--cpus "$L_CPUS"); fi
+    if [ -n "$ENG_NODE" ]; then CPU_ARGS+=(--cpuset-mems "$ENG_NODE"); fi
 }
 fill() {   # fills {cpus} {cpus_half} {mem_mb} {mem_mb_25} {mem_mb_75} in one settings line
     local m s=$1 half=$(( L_CPUS / 2 > 0 ? L_CPUS / 2 : 1 )); m=$(mem_mb "$L_MEM")
@@ -132,7 +156,7 @@ ensure_up() {   # ensure_up <engine> <config>: runs with this config and its lim
     if [ ! -f "$HERE/engines/$e/settings-$config.conf" ] && [ ! -f "$HERE/engines/$e/settings-$config.sql" ]; then die "$e has no config '$config'"; fi
     docker network inspect $NET >/dev/null 2>&1 || docker network create $NET >/dev/null
     if [ "$KIND" = in-runner ]; then docker volume create "$VOLUME" >/dev/null; return 0; fi
-    local spec="$IMAGE|$config|$L_CPUS|$L_MEM|$L_NUMA" now
+    local spec="$IMAGE|$config|$L_CPUS|$L_MEM|${ENG_CPUSET:-quota}|${ENG_NODE:-any}" now
     now=$(docker inspect -f '{{.State.Running}}|{{index .Config.Labels "bench.spec"}}' "bench-$e" 2>/dev/null || true)
     if [ "$now" = "true|$spec" ]; then return 0; fi
     if [ -n "$now" ]; then say "bench-$e runs with other settings: recreated (volume $VOLUME stays)"; docker rm -f "bench-$e" >/dev/null; fi
@@ -145,9 +169,10 @@ ensure_up() {   # ensure_up <engine> <config>: runs with this config and its lim
     fi
     for kv in $DOCKER_ENV; do envs+=(-e "$kv"); done
     if [ -n "$DB_USER" ]; then mounts+=(-v "$(password_file "$e"):/run/secrets/bench-password:ro"); fi
-    say "starting bench-$e: $IMAGE, config $config, cpus $L_CPUS, mem $L_MEM, NUMA node ${ENG_NODE:-not pinned}"
+    say "starting bench-$e: $IMAGE, config $config, cpus $L_CPUS (${ENG_CPUSET:-a quota}), mem $L_MEM, NUMA node ${ENG_NODE:-not pinned}"
+    eng_cpu_args
     docker run -d --name "bench-$e" --network $NET --label "bench.spec=$spec" --label "bench.config=$config" \
-        ${ENG_CPUSET:+--cpuset-cpus "$ENG_CPUSET" --cpuset-mems "$ENG_NODE"} --cpus "$L_CPUS" --memory "$L_MEM" --memory-swap "$L_MEM" \
+        "${CPU_ARGS[@]}" --memory "$L_MEM" --memory-swap "$L_MEM" \
         $DOCKER_ARGS "${envs[@]}" "${mounts[@]}" "$IMAGE" $SERVER_CMD "${args[@]}" >/dev/null
     wait_ready "$e"
 }
@@ -160,15 +185,16 @@ runner() {
         memmb=$(mem_mb "$L_MEM")
         mounts+=(-v "$VOLUME:$VOLUME_PATH")
         if [ "$how" = measured ]; then
-            lim=(${ENG_CPUSET:+--cpuset-cpus "$ENG_CPUSET" --cpuset-mems "$ENG_NODE"} --cpus "$L_CPUS" --memory "$(( memmb + $(mem_mb "$heap") + 512 ))m")
+            eng_cpu_args; lim=("${CPU_ARGS[@]}" --memory "$(( memmb + $(mem_mb "$heap") + 512 ))m")
         fi
     fi
-    if [ ${#lim[@]} -eq 0 ]; then lim=(${RUN_CPUSET:+--cpuset-cpus "$RUN_CPUSET" --cpuset-mems "$RUN_NODE"}); fi
+    if [ ${#lim[@]} -eq 0 ]; then lim=(${RUN_CPUSET:+--cpuset-cpus "$RUN_CPUSET"} ${RUN_NODE:+--cpuset-mems "$RUN_NODE"}); fi
     if [ -n "$DB_USER" ]; then mounts+=(-v "$(password_file "$e"):/run/secrets/bench-password:ro"); fi
     docker run --rm --name "bench-runner-$$-$RANDOM" --user root --network $NET "${lim[@]}" "${mounts[@]}" \
         -e BENCH_ENGINE="$e" -e BENCH_VENDOR="$VENDOR" -e BENCH_JDBC_URL="${JDBC_URL//\{scale\}/${SCALE,,}}" -e BENCH_DB_USER="$DB_USER" \
         -e BENCH_SCALE="$SCALE" -e BENCH_CONFIG="$CONFIG_NOW" -e BENCH_CPUS="$L_CPUS" -e BENCH_MEM_MB="$memmb" -e BENCH_HEAP="$heap" \
         -e BENCH_VERSION_SQL="$VERSION_SQL" -e BENCH_SETTINGS_SQL="$SETTINGS_SQL" -e BENCH_PLAN_PREFIX="$PLAN_PREFIX" \
+        -e BENCH_STATS_SQL="$STATS_SQL" -e BENCH_RELAXED_SQL="$RELAXED_SQL" -e BENCH_RETRY_SQLSTATES="$RETRY_SQLSTATES" -e BENCH_RETRY_MESSAGE="$RETRY_MESSAGE" \
         --entrypoint java "$BENCH_RUNNER_IMAGE" "-Xmx$heap" -Dlog4j2.configurationFile=/bench/lib/log4j2.xml \
         -cp '/app/lib/burst/*' groovy.ui.GroovyMain "$@"
 }
@@ -199,13 +225,13 @@ cmd_up() {
         [[ $L_CPUS =~ ^[1-9][0-9]*$ ]] || die "--cpus is a whole number"
         mem_mb "$L_MEM" >/dev/null; pin "$L_NUMA"
         if [ "$DRY" = 1 ]; then
-            echo "up $e ($KIND): ${IMAGE:-in the runner}, config ${CONFIG:-vanilla}, cpus $L_CPUS, mem $L_MEM, engine NUMA node ${ENG_NODE:-not pinned}, client node ${RUN_NODE:-not pinned}"
+            echo "up $e ($KIND): ${IMAGE:-in the runner}, config ${CONFIG:-vanilla}, cpus $L_CPUS (${ENG_CPUSET:-a quota}), mem $L_MEM, engine NUMA node ${ENG_NODE:-not pinned}, client ${RUN_CPUSET:-not pinned}"
             continue
         fi
         mkdir -p "$BENCH_STATE/engines"
         printf 'L_CPUS=%s\nL_MEM=%s\nL_NUMA=%s\n' "$L_CPUS" "$L_MEM" "$L_NUMA" > "$BENCH_STATE/engines/$e.env"
         ensure_up "$e" "${CONFIG:-vanilla}"
-        say "$e is up: cpus $L_CPUS, mem $L_MEM, NUMA node ${ENG_NODE:-not pinned} (client: ${RUN_NODE:-not pinned})"
+        say "$e is up: cpus $L_CPUS (${ENG_CPUSET:-a quota}), mem $L_MEM, NUMA node ${ENG_NODE:-not pinned} (client: ${RUN_CPUSET:-not pinned})"
     done
 }
 cmd_down() {
@@ -350,7 +376,8 @@ run_cell() {   # run_cell <round> <cell number> <"key=value;key=value">
     for kv in $UNSUPPORTED; do if [ "${S[${kv%%=*}]:-}" = "${kv#*=}" ]; then skip="$e cannot do $kv (engine.conf UNSUPPORTED): skipped, never faked"; fi; done
     ensure_up "$e" "${S[config]}"
     prop "$pf" run_id "$id"; prop "$pf" study "$STUDY"; prop "$pf" label "$label"; prop "$pf" repeat "$round"; prop "$pf" rounds "$ROUNDS"
-    prop "$pf" seed "$SEED"; prop "$pf" usecase "$USECASE"; prop "$pf" schemas "${UC_SCHEMAS// /,}"
+    prop "$pf" seed "$SEED"; prop "$pf" usecase "$USECASE"; prop "$pf" schemas "${UC_SCHEMAS// /,}"; prop "$pf" scale "$s"
+    prop "$pf" reference_engine "${ENGINES%%,*}"
     prop "$pf" command_line "$COMMAND_LINE"; prop "$pf" harness_git_sha "$HARNESS_SHA"; prop "$pf" harness_dirty "$HARNESS_DIRTY"
     prop "$pf" started_at "$(utc)"
     for k in "${!S[@]}"; do case $k in engine|scale) ;; *) prop "$pf" "setting.$k" "${S[$k]}";; esac; done
@@ -427,7 +454,7 @@ while [ $# -gt 0 ]; do
         --cpus) CPUS=$2;; --mem) MEM=$2;; --numa) NUMA=$2;; --config) CONFIG=$2;;
         --set) SETS+=("$2");;
         --users|--rate|--keys|--cache) SETS+=("${1#--}=$2");;
-        --repeat|--max-repeat|--cv|--duration|--warmup) k=${1#--}; OPTS+=("${k//-/_}=$2");;
+        --repeat|--max-repeat|--cv|--max-seconds|--duration|--warmup) k=${1#--}; OPTS+=("${k//-/_}=$2");;
         --fresh) FRESH=1; shift; continue;;
         --detach) DETACH=1; shift; continue;;
         --dry-run) DRY=1; shift; continue;;
