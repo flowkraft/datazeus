@@ -37,7 +37,7 @@ class Event {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
-// SCALE — 'S', 'M' or 'L', the same as the installed Northwind Company it continues: northwind_co_s gets
+// SCALE — 'S', 'M', 'L' or 'XL', the same as the installed Northwind Company it continues: northwind_co_s gets
 // northwind_co_changes_s, and so on. params.SCALE, when the Seed Data tab passes one, wins over this line.
 // ═════════════════════════════════════════════════════════════════════════════════════════════
 String SCALE = (params?.SCALE ?: 'S').toString().toUpperCase()
@@ -117,7 +117,7 @@ String FIGURES_FILE = (params?.FIGURES_FILE ?: '').toString()
 // NOT HERE: the transform bug of ETL S4 · 05/40, which is the lesson's own code, not the data.
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-if (!(SCALE in ['S', 'M', 'L'])) throw new IllegalArgumentException("SCALE must be S, M or L (got ${SCALE}).")
+if (!(SCALE in ['S', 'M', 'L', 'XL'])) throw new IllegalArgumentException("SCALE must be S, M, L or XL (got ${SCALE}).")
 if (!(vendor in ['POSTGRES', 'DUCKDB', 'CLICKHOUSE'])) throw new IllegalArgumentException("Only PostgreSQL, DuckDB and ClickHouse are supported (connection is ${vendor}).")
 String DATASET = 'northwind_co_changes'
 String SRC = "northwind_co_${SCALE.toLowerCase()}".toString()

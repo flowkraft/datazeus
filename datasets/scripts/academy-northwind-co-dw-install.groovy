@@ -14,7 +14,7 @@ import java.time.LocalDateTime
 import java.time.temporal.IsoFields
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
-// SCALE — 'S', 'M' or 'L', the same as the installed Northwind Company it is built from: northwind_co_s becomes
+// SCALE — 'S', 'M', 'L' or 'XL', the same as the installed Northwind Company it is built from: northwind_co_s becomes
 // northwind_co_dw_s, and so on. params.SCALE, when the Seed Data tab passes one, wins over this line.
 // ═════════════════════════════════════════════════════════════════════════════════════════════
 String SCALE = (params?.SCALE ?: 'S').toString().toUpperCase()
@@ -48,7 +48,7 @@ String LOAD_CUTOFF = (params?.LOAD_CUTOFF ?: '2024-12-31 02:00:00').toString()
 //   dim_product              SCD TYPE 2 on the list price, from PriceChanges: the line price of every order equals
 //                            the price on its row (a check below proves it)
 //   dim_category, dim_employee, dim_shipper, bridge_employee_territory (each rep's five territories, weight 0.2)
-//   fact_order_line_wide     M and L only: the same lines as ONE BIG TABLE, every dimension copied in (Data
+//   fact_order_line_wide     M, L and XL only: the same lines as ONE BIG TABLE, every dimension copied in (Data
 //                            Warehousing S2 · 40, star vs one big table)
 //   _load_audit              the load's cutoff and what it left behind
 //   _dataset_info            row counts and checksums, as in every academy schema (academy-verify.groovy reads it)
@@ -74,7 +74,7 @@ String LOAD_CUTOFF = (params?.LOAD_CUTOFF ?: '2024-12-31 02:00:00').toString()
 // differences are listed where its helpers are, below).
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-if (!(SCALE in ['S', 'M', 'L'])) throw new IllegalArgumentException("SCALE must be S, M or L (got ${SCALE}).")
+if (!(SCALE in ['S', 'M', 'L', 'XL'])) throw new IllegalArgumentException("SCALE must be S, M, L or XL (got ${SCALE}).")
 if (!(vendor in ['POSTGRES', 'DUCKDB', 'CLICKHOUSE'])) throw new IllegalArgumentException("Only PostgreSQL, DuckDB and ClickHouse are supported (connection is ${vendor}).")
 if (!(LOAD_CUTOFF ==~ /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/)) throw new IllegalArgumentException("LOAD_CUTOFF must look like 2024-12-31 02:00:00 (got ${LOAD_CUTOFF}).")
 String DATASET = 'northwind_co_dw'
@@ -355,7 +355,7 @@ dbSql.execute("""INSERT INTO ${T('fact_sales_target')}
     SELECT "CategoryID", ${dk('"TargetMonth"')}, "TargetAmount" FROM ${S('SalesTargets')}""".toString())
 log.info("  fact_sales_target: {} rows", count("SELECT COUNT(*) FROM ${T('fact_sales_target')}"))
 
-// ── 7. one big table (M, L) ──────────────────────────────────────────────────────────────────
+// ── 7. one big table (M, L, XL) ─────────────────────────────────────────────────────────────────
 // The same lines with every dimension attribute copied onto each row, as they were at the order date. Its measures
 // equal fact_order_line's line for line; what it cannot do is follow a dimension that changes later.
 List<String> WIDE = ['fact_order_line_wide']
