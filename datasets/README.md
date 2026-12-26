@@ -54,7 +54,7 @@ Used by: Learn SQL Series 1 and 4 · Data Modeling Series 1 · Python for Data �
 One simulated company, 2020 to 2024, with the same table names as Northwind plus what the
 data-engineering courses need: order updates over time, dated customer and price changes,
 invoices, stock movements, monthly sales targets, cancelled and test orders, and a realistic
-skew and seasonality. It comes at three scales, so a query written on the small one runs on the
+skew and seasonality. It comes at four scales, so a query written on the small one runs on the
 large one:
 
 | scale | schema | orders | order lines | customers |
@@ -62,10 +62,14 @@ large one:
 | S | `northwind_co_s` | 10,000 | ~25,000 | 120 |
 | M | `northwind_co_m` | 100,000 | ~250,000 | 2,000 |
 | L | `northwind_co_l` | 1,000,000 | ~2.5M | 20,000 |
+| XL | `northwind_co_xl` | 10,000,000 | ~25M | 200,000 |
 
-M and L are the defaults at the top of `academy-northwind-co-install.groovy`; its comments say what else is worth
+M, L and XL are the defaults at the top of `academy-northwind-co-install.groovy`; its comments say what else is worth
 trying (for example L at 5,000,000 orders). Measured on DuckDB on a laptop: M ≈ 20 s and 31 MB, L ≈ 2 min and
 250 MB, both under 250 MB of Java heap. Not yet measured on PostgreSQL.
+
+XL, ten times L, is the benchmark's size (`benchmark/`, bench.sh, and Northwind Company Bench below): no lesson
+quotes it and no laptop needs it. It is built on a server; give Java a few GB of heap (`-Xmx8g`). Not yet measured.
 
 Derived from it, also planned: a 90-day change feed, a second source system (a CRM export), file
 exports (CSV feeds, an Excel workbook, Parquet), a star schema **built from** the company's
@@ -94,6 +98,58 @@ prove it).
 - **Lessons use Northwind's plain table names** and tell the learner, once (Learn SQL Series 2 · 00), to run
   `SET search_path TO northwind_co_s;` in the editor. PostgreSQL keeps Northwind in `public` and Northwind Company
   in its own schema, side by side.
+
+### Northwind Company Bench (`northwind_co_bench_*`) — our additions for realistic benchmarks
+
+What a food wholesaler keeps besides its orders, so that one benchmark (`benchmark/`, bench.sh) can measure several
+kinds of work on one company's data. It is **built from an installed Northwind Company of the same scale**, never on
+its own: `northwind_co_s` becomes `northwind_co_bench_s`, and so on, and every row points at real customers, orders and
+products of that scale.
+
+```
+connection run-seed --id <connection> --script-file datasets/scripts/academy-northwind-co-bench-install.groovy -p SCALE=S
+```
+
+**One company story** runs through the tables: a van warms up on the road → a late or damaged delivery → a complaint
+→ a return and a refund. Section by section:
+
+| addition | tables | what a benchmark does with it |
+|---|---|---|
+| E. Product attributes | `Warehouses`, `ProductAttributes` (one JSON document per product, keys differ per category) | documents, missing keys, nested values |
+| C. Payments and ledger | `WarehouseStock`, `Accounts`, `Payments`, `LedgerEntries`, `LedgerLines` (double entry, every entry balances) | transactions, hot rows, invariants |
+| B. Cold chain | `Devices`, `DeliveryTrips`, `TripOrders`, `SensorReadings` (cold rooms and refrigerated vans, a regular reading interval) | time series, gaps, late arrivals |
+| A. Web visits | `WebSessions`, `WebEvents` (the clickstream to the second; each Web order's purchase at its `CreatedAt`) | wide tables, COUNT DISTINCT, funnels |
+| D. Tickets and reviews | `SupportTickets`, `ProductReviews` (text from templates naming the real products, orders and dates) | full-text search (vectors later) |
+
+**Planted for the benchmark to find**, and counted in the install log: van trips above 8.0 °C, device gaps and late
+sensor readings; late web events from phones; "warm delivery" tickets on those trips, plus a few complaints without
+cause. Each install checks its own tables against the Company (every Web order has its purchase, every trip's orders
+shipped that day, every ledger entry balances, …) and fails rather than leave tables that do not agree.
+
+**Volumes.** S as built; M, L and XL estimated from the script's factors, not yet measured:
+
+| table | S | M | L | XL |
+|---|---|---|---|---|
+| Warehouses · ProductAttributes · WarehouseStock | 3 · 80 · 240 | 4 · 200 · 800 | 6 · 400 · 2,400 | 8 · 1,280 · 10,240 |
+| Payments | 11,193 | ~110,000 | ~1.1M | ~11M |
+| LedgerEntries · LedgerLines | 24,947 · 79,080 | ~250,000 · ~790,000 | ~2.5M · ~7.9M | ~25M · ~79M |
+| DeliveryTrips · TripOrders | 914 · 993 | thousands · ~10,000 | tens of thousands · ~100,000 | ~50,000 or more · ~1M |
+| SensorReadings | 227,021 | ~2M | ~9M | ~20M or more |
+| WebSessions · WebEvents | 16,742 · 99,256 | ~170,000 · ~1M | ~1.7M · ~10M | ~17M · ~100M |
+| SupportTickets · ProductReviews | 1,126 · 550 | ~11,000 · ~5,500 | ~110,000 · ~55,000 | ~1.1M · ~550,000 |
+
+The reading intervals grow denser with the scale (cold rooms every 60/30/15/15 minutes, vans every 30/15/10/10 at
+S/M/L/XL), and there are about 6 web sessions per Web order; both are set at the top of the script.
+
+**Free to change.** No lesson of Learn SQL Series 1–3 reads it, so tables may be added, changed or removed whenever a
+benchmark needs it, by design. A table freezes only once a published episode quotes a figure from it. Three of the
+rules below still hold, because they keep the data the same on every engine and every build: **one random stream per
+table** (seeded `northwind_co_bench|1|<SCALE>|<table>`), **no faker libraries**, and **exact decimals** for money and
+for measurements (temperatures, positions). Every install writes its `_dataset_info` checksums, so
+`academy-verify.groovy -p SCHEMA=northwind_co_bench_s` works on it as on the Company.
+
+Engines: PostgreSQL, DuckDB and ClickHouse, the engine the Company was installed on (S checked on DuckDB and
+ClickHouse: the same checksums). Primary keys only, no foreign keys; the benchmark brings its own index sets.
 
 ### How Tier 1 datasets are installed
 
