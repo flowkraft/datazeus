@@ -1,0 +1,1178 @@
+---
+title: "SQL Project: Subqueries, CTEs, Window Functions — A Real Business Case, End to End"
+description: "Answer one real business question end to end with this series' SQL: account for 2024's missing invoices to the cent, check the 164 orders twice, record their invoices, and send them with DataPallas."
+topic: "learn-sql"
+tags: ["sql", "intermediate", "project", "cte", "window-functions", "rollup"]
+level: "intermediate"
+module: "series2-intermediate"
+order: 60
+date: "2026-12-04"
+published: false
+videoId: "learnsql-series2-60-project-a-real-business-question"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:author, cloudbeaver — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series2/_60/ProjectARealBusinessQuestionKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+Five tables carry this lesson. **Orders** has one row per order: its customer, the day it was ordered, its status (Shipped, Open or Cancelled) and the day it shipped, the column the outage left empty. **Order Details** has one row per product on an order: an order's value is the sum of its lines, `"UnitPrice" * "Quantity" * (1 - "Discount")`. **Invoices** has one row per invoiced order, with its amount: an order with no row there was never invoiced. **CourierConfirmations** has one row per delivery the courier confirmed: 189 of them, for 172 orders, so some orders are in it two or three times. **Customers** has one row per customer, with the email each invoice goes to. The query that gets the invoices ready adds **Shippers**, for the courier's name, and the DataPallas script adds **Products**, for each line's product name.
+
+The picture of the five tables is in "The five tables we need", below.
+
+Two statements write. The fix fills the missing ship dates in Orders and records the 164 invoices in Invoices, in one transaction. If you follow along on PostgreSQL, restart the PostgreSQL database in DataPallas to start over: the restart brings the original data back.
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- 2024's ordered sales grew while its invoiced sales fell: is the outage the whole gap, to the cent?
+- The 164 outage orders the courier confirmed: checked a second way, are they really the ones to invoice?
+- The 13 the courier never confirmed: by when must we claim them?
+- How do we record the 164 invoices, so they stop showing up as not invoiced, and send them?
+
+This lesson introduces no new SQL. Every step is a query from this series: NOT EXISTS and EXISTS, CASE for the reasons, UNION ALL and ROLLUP for the closing table, INTERSECT, joins and their grain, CTEs to name the steps, a date plus an INTERVAL, ROW_NUMBER for each order's first confirmation, and the INSERT and UPDATE lesson's fix, committed in one transaction. What is new is putting them together on one question, and saying how sure you are of each answer. Every query, the DataPallas script and the invoice template are on this page, ready to copy.
+
+</Point>
+{/* /keep */}
+
+<Beat title="One question, end to end" />
+
+<Say who="leo" pose="excited">
+
+**Mnemosyne, this is our last episode of Series 2, so let's do a practical project: one real business question that puts together what I've learned, and also brings some money in for my company.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Leo, then take the question your manager asked at the start of this series: ordered sales grew in 2024, while invoiced sales fell.** And the follow-up question we ran into while tracing the lost sales: were those orders delivered, and what do we do?
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**First, what this series has found, for anyone who missed an episode.** From the 4th of March to the 30th of August 2024, Speedy Express's orders were marked Shipped, but no ship date was recorded for them: the outage.
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**And an order is invoiced only once its ship date is recorded. So 178 shipped orders, worth over 257,000, were never invoiced: 177 from the outage, and one from October.**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Then the courier's own file: Speedy Express confirms delivering 164 of the 177 outage orders. The other 13, it never confirmed.**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**And in the INSERT and UPDATE lesson we wrote the fix in one transaction, and rolled it back. Nothing has been invoiced yet.**
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="excited">
+
+**Today, the project, start to end. First: is the outage the whole gap? I'll account for every cent of it.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Then I check the 164 again, a second way, because we're about to ask customers for money. And I work out the deadline to claim the 13 from the courier.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Last, I record the 164 invoices in the Invoices table, and DataPallas turns them into PDFs, and emails each one to its customer.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Yes, and that's the point. You don't learn data and SQL for the sake of learning: you learn them to help your company do business in a better way.** Here, you help it send invoices, and get paid for orders whose money would otherwise have been lost.
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Exactly: our SQL ends as real invoices.** We make and send these invoices with DataPallas, because it's very easy, and it's the tool we know best. **But all of this can be done just as well with other reporting or business software.**
+
+</Say>
+
+{/* reword:the-project:5 8cf29c68 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**And there's no new SQL today: we dig deeper using only what this series has already taught you.** Every query, the DataPallas script and the invoice template are on this page, ready to copy.
+
+</Say>
+{/* /reword */}
+
+<Beat title="The five tables we need" />
+
+{/* keep:the-tables:head */}
+<DataModel tables={[{"name":"Customers","x":10,"y":20,"cols":["CustomerID","CompanyName","Email"],"keys":["CustomerID"]},{"name":"Orders","x":277,"y":20,"cols":["OrderID","CustomerID","OrderDate","Status","ShippedDate"],"keys":["OrderID"]},{"name":"Order Details","x":543,"y":20,"cols":["OrderID","UnitPrice","Quantity","Discount"]},{"name":"Invoices","x":810,"y":20,"cols":["OrderID","InvoiceDate","Amount"]},{"name":"CourierConfirmations","x":810,"y":170,"cols":["OrderID","DeliveredDate"]}]} links={[{"from":["Customers","CustomerID"],"to":["Orders","CustomerID"]},{"from":["Orders","OrderID"],"to":["Order Details","OrderID"]},{"from":["Orders","OrderID"],"to":["Invoices","OrderID"]},{"from":["Orders","OrderID"],"to":["CourierConfirmations","OrderID"]}]} notes={[{"x":277,"y":240,"text":"ShippedDate: empty in the outage."},{"x":277,"y":266,"text":"189 confirmations for 172 orders."}]} label="Tables used in this lesson: Customers, related to Orders by CustomerID; Order Details, Invoices and CourierConfirmations, each related to Orders by OrderID" />
+{/* /keep */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, we haven't done data modelling yet, but this picture is easy to read.** Each box is a table with only the columns we need, and under it, one row per what. Each line says how many rows match on the other side.
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Orders: one row per order. Status says Shipped, and ShippedDate is the column the outage left empty.**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**An order's value comes from its lines in Order Details: price times quantity, less the discount. Not from Invoices: the orders we're after have no invoice row.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**And how do you know an order arrived?**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**From CourierConfirmations: the courier's word that it delivered. Some orders are in it two or three times, so a plain join counts them twice.**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Like counting wedding guests from the photos: a guest in three photos gets counted three times.**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**And Customers: one customer, many orders. It says who gets each invoice, and the email it goes to.**
+
+</Say>
+
+<Beat title="Part one: is the outage the whole gap?" />
+
+<Say who="leo" pose="talking">
+
+**Part one: is the outage the whole gap? First the gap itself, every year: what was ordered, minus what was invoiced.**
+
+</Say>
+
+```sql {10}
+WITH ordered AS (
+  SELECT EXTRACT(YEAR FROM o."OrderDate") AS "Year",
+         SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) AS v
+  FROM "Orders" o JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  GROUP BY EXTRACT(YEAR FROM o."OrderDate")
+), invoiced AS (
+  SELECT EXTRACT(YEAR FROM "InvoiceDate") AS "Year", SUM("Amount") AS a
+  FROM "Invoices" GROUP BY EXTRACT(YEAR FROM "InvoiceDate")
+)
+SELECT o."Year", ROUND(o.v, 2) AS "Ordered", i.a AS "Invoiced", ROUND(o.v - i.a, 2) AS "Gap"
+FROM ordered o JOIN invoiced i ON i."Year" = o."Year"
+ORDER BY o."Year";
+```
+
+<ResultCard spec={{"columns":["Year","Ordered","Invoiced","Gap"],"rows":[[2020,2474139.21,2401273.75,72865.46],[2021,2728699.14,2650941.9,77757.24],[2022,2903360.34,2839363.62,63996.72],[2023,3282259.91,3245430.61,36829.3],[2024,3628572.55,3190372.69,438199.86]],"highlight":{"row":4,"col":3,"tone":"fault"}}} />
+
+<Say who="leo" pose="talking">
+
+**There's always a small gap: almost 37,000 in 2023, a normal year.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**And 2024: about 3.6 million ordered, just under 3.2 million invoiced.** A gap of over 438,000, twelve times the year before.
+
+</Say>
+
+{/* reword:the-gap:3 b8901668 */}
+<Say who="mnemosyne" pose="questioning">
+
+**But the 178 shipped orders that were never invoiced are worth just over 257,000. So what is the rest of the gap?**
+
+</Say>
+{/* /reword */}
+
+<Beat />
+
+<Say who="leo" pose="thinking">
+
+**Every 2024 order that has no invoice: NOT EXISTS keeps an order only when no invoice row matches it.**
+
+</Say>
+
+```sql {11}
+WITH no_invoice AS (
+  SELECT CASE WHEN o."Status" = 'Shipped' AND o."OrderDate" >= DATE '2024-03-04'
+               AND o."OrderDate" < DATE '2024-08-31' THEN 'the outage'
+              WHEN o."Status" = 'Shipped' THEN 'a lapse outside it'
+              WHEN o."Status" = 'Open' AND o."OrderDate" >= DATE '2024-12-01'
+                   THEN 'open: placed in December'
+              WHEN o."Status" = 'Open' THEN 'open: placed before November'
+              ELSE 'cancelled' END AS "Why"
+  FROM "Orders" o
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+    AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")
+)
+SELECT "Why", COUNT(*) AS "Orders" FROM no_invoice GROUP BY "Why" ORDER BY COUNT(*) DESC;
+```
+
+<Say who="leo" pose="thinking">
+
+**And a CASE gives each one its reason: shipped in the outage's dates, shipped outside them, open by the month it was placed, or cancelled.**
+
+</Say>
+
+<ResultCard spec={{"columns":["Why","Orders"],"rows":[["the outage",177],["open: placed in December",62],["open: placed before November",43],["cancelled",40],["a lapse outside it",1]],"highlight":{"row":0,"col":1,"tone":"pick","rows":[0,2]}}} />
+
+<Say who="leo" pose="thinking">
+
+**323 orders. 177 are the outage, and 146 are not.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**62 from December just weren't shipped yet. But 43 placed from January to September, and still open?**
+
+</Say>
+
+{/* reword:why-no-invoice:4 8a22d1ba */}
+<Say who="leo" pose="thinking">
+
+**No ship date, no invoice.** Whether these 43 were cancelled or forgotten, the data can't say: that is a question for sales.
+
+</Say>
+{/* /reword */}
+
+<Beat />
+
+<ResultCard label={"the 2024 gap, accounted for"} spec={{"columns":["Row","Orders","Amount"],"rows":[["the outage",177,256894.67],["open: placed in December",62,91947.73],["cancelled",40,62816.44],["open: placed before November",43,59611.41],["a lapse outside it",1,424.98],["invoices round each line",0,-1.07],["Dec 2023 orders invoiced in 2024",28,-33494.31],["the 2024 gap",351,438199.86]],"highlight":{"row":7,"col":2,"tone":"good","rows":[7,0]}}} />
+
+{/* reword:the-cent:0 160dfe86 */}
+<Say who="leo" pose="proud">
+
+**Now the money behind each reason, and two rows from the invoice side.** The query is long, so the video shows only its result. Here it is in full: the same CASE, UNION ALL for the two rows, and ROLLUP for the total.
+
+</Say>
+{/* /reword */}
+
+{/* keep:the-cent:1 */}
+**The whole query.** The first CTE gives each 2024 order its value, from its lines. The second gives every order with no invoice its reason, with the same CASE as above, and UNION ALL adds the two rows from the invoice side. ROLLUP adds the total row.
+
+```sql
+WITH order_values AS (
+  SELECT o."OrderID", o."OrderDate", o."Status",
+         SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) AS v
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+  GROUP BY o."OrderID", o."OrderDate", o."Status"
+), gap_rows AS (
+  SELECT p."OrderID", p.v,
+         CASE WHEN p."Status" = 'Shipped' AND p."OrderDate" >= DATE '2024-03-04'
+               AND p."OrderDate" < DATE '2024-08-31' THEN 'the outage'
+              WHEN p."Status" = 'Shipped' THEN 'a lapse outside it'
+              WHEN p."Status" = 'Open' AND p."OrderDate" >= DATE '2024-12-01'
+                   THEN 'open: placed in December'
+              WHEN p."Status" = 'Open' THEN 'open: placed before November'
+              ELSE 'cancelled' END AS "Row"
+  FROM order_values p
+  WHERE NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = p."OrderID")
+  UNION ALL
+  SELECT i."OrderID", -i."Amount", 'Dec 2023 orders invoiced in 2024'
+  FROM "Invoices" i JOIN "Orders" o ON o."OrderID" = i."OrderID"
+  WHERE i."InvoiceDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2024-01-01'
+  UNION ALL
+  SELECT NULL, p.v - i."Amount", 'invoices round each line'
+  FROM order_values p JOIN "Invoices" i ON i."OrderID" = p."OrderID"
+)
+SELECT COALESCE("Row", 'the 2024 gap') AS "Row", COUNT("OrderID") AS "Orders",
+       ROUND(SUM(v), 2) AS "Amount"
+FROM gap_rows
+GROUP BY ROLLUP ("Row")
+ORDER BY GROUPING("Row"), SUM(v) DESC;
+```
+{/* /keep */}
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Why are two rows negative?**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**28 orders from December 2023 were invoiced in January 2024: they're in 2024's invoices, but not in 2024's orders.** The minus 1.07 comes from the invoices rounding each line to the cent.
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**The total is exactly the 2024 gap we started from, to the cent.** That is our mystery, accounted for.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**So the outage is 58.6 percent of the gap, not all of it.** Open orders, cancellations and the turn of the year are the rest.
+
+</Say>
+
+{/* keep:the-cent:end */}
+<Point title="Summed first: where the engines differ">
+
+Sum each kind of row first, then put the sums together with UNION ALL, and the total depends on the engine.
+
+</Point>
+
+```sql
+WITH order_values AS (
+  SELECT o."OrderID", o."OrderDate", o."Status",
+         SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) AS v
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  WHERE o."OrderDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2025-01-01'
+  GROUP BY o."OrderID", o."OrderDate", o."Status"
+), not_invoiced AS (
+  SELECT p.v,
+         CASE WHEN p."Status" = 'Shipped' AND p."OrderDate" >= DATE '2024-03-04'
+               AND p."OrderDate" < DATE '2024-08-31' THEN 'the outage'
+              WHEN p."Status" = 'Shipped' THEN 'a lapse outside it'
+              WHEN p."Status" = 'Open' AND p."OrderDate" >= DATE '2024-12-01'
+                   THEN 'open: placed in December'
+              WHEN p."Status" = 'Open' THEN 'open: placed before November'
+              ELSE 'cancelled' END AS "Row"
+  FROM order_values p
+  WHERE NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = p."OrderID")
+), gap_rows AS (
+  SELECT "Row", COUNT(*) AS "Orders", SUM(v) AS v
+  FROM not_invoiced
+  GROUP BY "Row"
+  UNION ALL
+  SELECT 'Dec 2023 orders invoiced in 2024', COUNT(*), -SUM(i."Amount")
+  FROM "Invoices" i JOIN "Orders" o ON o."OrderID" = i."OrderID"
+  WHERE i."InvoiceDate" >= DATE '2024-01-01' AND o."OrderDate" < DATE '2024-01-01'
+  UNION ALL
+  SELECT 'invoices round each line', 0, SUM(p.v) - SUM(i."Amount")
+  FROM order_values p JOIN "Invoices" i ON i."OrderID" = p."OrderID"
+)
+SELECT COALESCE("Row", 'the 2024 gap') AS "Row", SUM("Orders") AS "Orders",
+       ROUND(SUM(v), 2) AS "Amount"
+FROM gap_rows
+GROUP BY ROLLUP ("Row")
+ORDER BY GROUPING("Row"), SUM(v) DESC;
+```
+
+<ResultCard label={"the 2024 gap, summed first"} spec={{"columns":["Engine","The 2024 gap"],"rows":[["DuckDB",438199.85],["PostgreSQL",438199.86]],"highlight":{"row":0,"col":1,"tone":"fault"}}} />
+
+The invoice row's `-SUM(i."Amount")` has two decimals, and DuckDB gives the whole UNION ALL that type: every row is rounded to the cent before ROLLUP adds them, so the total is the sum of the printed rows, 438,199.85. PostgreSQL keeps every digit and says 438,199.86. Write `CAST(i."Amount" AS DECIMAL(38, 8))` in that one branch and both engines say 438,199.86. The closing table above has one row per order and needs no cast.
+{/* /keep */}
+
+<Beat title="Part two: the 164, before we ask for money" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Part two: the 164 delivered orders from the outage that we never invoiced. We found them in the set operations lesson. So why find them again?**
+
+</Say>
+
+```sql {8}#good
+WITH outage AS (
+  SELECT o."OrderID" FROM "Orders" o
+  WHERE o."Status" = 'Shipped'
+    AND o."OrderDate" >= DATE '2024-03-04' AND o."OrderDate" < DATE '2024-08-31'
+    AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")
+), confirmed AS (
+  SELECT "OrderID" FROM outage
+  INTERSECT
+  SELECT "OrderID" FROM "CourierConfirmations"
+)
+SELECT (SELECT COUNT(*) FROM outage) AS "Outage",
+       (SELECT COUNT(*) FROM confirmed) AS "Confirmed";
+```
+
+<Say who="leo" pose="proud">
+
+**Because now we ask customers for money, and a wrong invoice is worse than a late one. So I rebuild the 164 from the raw tables, then check them a second way.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Why Status = 'Shipped', and not the ship date?**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Because the ship date is exactly what the outage lost: ask for a ship date and no invoice, and you get zero.**
+
+</Say>
+
+<ResultCard spec={{"columns":["Outage","Confirmed"],"rows":[[177,164]],"highlight":{"row":0,"col":1,"tone":"good"}}} />
+
+<Say who="leo" pose="proud">
+
+**177 outage orders, and INTERSECT keeps the ones also in the courier's file: 164, the same as before.**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**The second way: no INTERSECT. For each of the 177, EXISTS asks the courier's file one question: is there at least one row for this order?**
+
+</Say>
+
+```sql {7-8}
+WITH outage AS (
+  SELECT o."OrderID" FROM "Orders" o
+  WHERE o."Status" = 'Shipped'
+    AND o."OrderDate" >= DATE '2024-03-04' AND o."OrderDate" < DATE '2024-08-31'
+    AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")
+), checked AS (
+  SELECT x."OrderID", CASE WHEN EXISTS (SELECT 1 FROM "CourierConfirmations" c
+                                        WHERE c."OrderID" = x."OrderID")
+                           THEN 'confirmed' ELSE 'never confirmed' END AS "Courier"
+  FROM outage x
+)
+SELECT k."Courier", COUNT(DISTINCT k."OrderID") AS "Orders",
+       ROUND(SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 2) AS "Value"
+FROM checked k JOIN "Order Details" d ON d."OrderID" = k."OrderID"
+GROUP BY k."Courier" ORDER BY k."Courier";
+```
+
+<ResultCard spec={{"columns":["Courier","Orders","Value"],"rows":[["confirmed",164,242383.04],["never confirmed",13,14511.63]],"highlight":{"row":0,"col":2,"tone":"good","rows":[0,1]}}} />
+
+<Say who="leo" pose="proud">
+
+**164 confirmed, over 242,000. 13 never confirmed, about 14,500. The same 164, both ways.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**And with a plain join to the courier's file?**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**The 164 would come to over 268,000: an order confirmed twice is counted twice. We'd bill almost 26,000 too much.**
+
+</Say>
+
+<Beat />
+
+<Say who="mnemosyne" pose="questioning">
+
+**And the 13 the courier never confirmed?** We handed them to Speedy Express, and its own file shows no delivery. So we claim their value, about 14,500, from Speedy Express, as goods lost in transit. It takes claims for twelve months.
+
+</Say>
+
+```sql {9}#good
+WITH outage AS (
+  SELECT o."OrderID", o."OrderDate" FROM "Orders" o
+  WHERE o."Status" = 'Shipped'
+    AND o."OrderDate" >= DATE '2024-03-04' AND o."OrderDate" < DATE '2024-08-31'
+    AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")
+)
+SELECT COUNT(*) AS "Never confirmed",
+       CAST(MIN(x."OrderDate") AS DATE) AS "Earliest order",
+       CAST(MIN(x."OrderDate") + INTERVAL '12 months' AS DATE) AS "Claim by"
+FROM outage x
+WHERE NOT EXISTS (SELECT 1 FROM "CourierConfirmations" c
+                  WHERE c."OrderID" = x."OrderID");
+```
+
+<ResultCard spec={{"columns":["Never confirmed","Earliest order","Claim by"],"rows":[[13,"2024-03-08","2025-03-08"]],"highlight":{"row":0,"col":2,"tone":"good"}}} />
+
+<Say who="leo" pose="proud">
+
+**The earliest of the 13 was placed on 2024-03-08. Plus INTERVAL '12 months': before 2025-03-08, we claim them all.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Why the 13, and not all 177?**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**We claim only what the courier never confirmed. The 164 it confirmed, we invoice.**
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="proud">
+
+**Last check before a single invoice goes out. The invoices need each customer's name and email, so two more joins.**
+
+</Say>
+
+```sql {15-16}#good
+WITH outage AS (
+  SELECT o."OrderID" FROM "Orders" o
+  WHERE o."Status" = 'Shipped'
+    AND o."OrderDate" >= DATE '2024-03-04' AND o."OrderDate" < DATE '2024-08-31'
+    AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")
+), confirmed AS (
+  SELECT "OrderID" FROM outage
+  INTERSECT
+  SELECT "OrderID" FROM "CourierConfirmations"
+), invoices_to_send AS (
+  SELECT c."OrderID", cu."CustomerID", cu."CompanyName", cu."Email" FROM confirmed c
+  JOIN "Orders" o ON o."OrderID" = c."OrderID"
+  JOIN "Customers" cu ON cu."CustomerID" = o."CustomerID"
+)
+SELECT (SELECT COUNT(*) FROM confirmed) AS "Before the joins",
+       COUNT(*) AS "After the joins", COUNT(DISTINCT "CustomerID") AS "Customers"
+FROM invoices_to_send;
+```
+
+<ResultCard spec={{"columns":["Before the joins","After the joins","Customers"],"rows":[[164,164,49]],"highlight":{"row":0,"col":1,"tone":"good"}}} />
+
+<Say who="leo" pose="proud">
+
+**164 orders before the joins, 164 after, 49 customers.** The key count survives every join.
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**If a join had copied an order, the count after the joins would be more than 164, and a customer would get the same invoice twice.**
+
+</Say>
+
+<Beat title="What the data cannot prove" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**What is in this that you cannot prove?**
+
+</Say>
+
+<Say who="leo" pose="talking">
+
+**Mnemosyne, four things, and they go in the report.** A confirmation is the courier's word. The 13 may have arrived too: a missing confirmation isn't proof they were lost. So the claim puts the question to the courier: show the delivery, and we invoice the customer, or pay for the goods. The 43 aren't proved cancelled. **And who lost the ship dates, and why, isn't in the data.**
+
+</Say>
+
+<Beat title="A recommendation, not a verdict" />
+
+<Say who="leo" pose="proud">
+
+**My recommendation, not a verdict.** Invoice the 164 confirmed orders now: over 242,000 of goods, about 253,000 with freight. Claim the 13 never confirmed, about 14,500, from Speedy Express before 2025-03-08. Check the 43 open orders with sales. **And label every report: ordered, or delivered.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**And the ordered report?**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**It wasn't wrong: it measures demand. It just answered a different question.**
+
+</Say>
+
+{/* keep:recommendation:end */}
+<Point title="What goes wrong: the answers that looked right">
+
+Each of these was a reasonable first answer, and each one is wrong on this data.
+
+- **"Sales are fine, orders are up."** Ordered sales measure demand, and they answered that question right. They do not say what was delivered or billed: in 2024 the ordered total is 438,199.86 above the invoiced one.
+- **"Customers are paying late."** A late payment needs an invoice. 178 orders shipped in 2024 have no invoice at all.
+- **"It's seasonal."** Every year has a gap between ordered and invoiced: 2023's was 36,829.30. 2024's is 11.9 times that.
+- **"The whole gap is the outage."** The outage is 256,894.67 of it, 58.6 percent. Open orders, cancellations and the turn of the year are the rest.
+- **"Speedy Express lost 177 orders."** The courier confirmed 164 of them. The 13 it never confirmed are a claim to file, not a proven loss.
+- **"Switch courier."** The courier delivered, and said so. What went missing was the ship date; who lost it, and why, is not in the data.
+
+</Point>
+{/* /keep */}
+
+<Beat title="The 164 invoices, recorded in one transaction" />
+
+<Say who="leo" pose="talking">
+
+**Before DataPallas sends a single invoice, we must insert the 164 into our Invoices table.** Otherwise, they will keep showing up as not invoiced, next month and every month after.
+
+</Say>
+
+**Part 1 of 2: the ship dates.** One transaction in two parts: run this part, then part 2, in the same SQL editor.
+
+```sql {13}#good
+BEGIN;
+WITH one_per_order AS (
+  SELECT "OrderID", "DeliveredDate",
+         ROW_NUMBER() OVER (PARTITION BY "OrderID"
+                            ORDER BY "ReceivedDate", "ConfirmationID") AS rn
+  FROM "CourierConfirmations"
+)
+UPDATE "Orders" AS o
+SET "ShippedDate" = c."DeliveredDate"
+FROM one_per_order c
+WHERE c."OrderID" = o."OrderID"
+  AND c.rn = 1
+  AND o."ShippedDate" IS NULL;
+```
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**So we run the fix from the INSERT and UPDATE lesson, in one transaction.** BEGIN, then the missing ship dates, from the courier's file.
+
+</Say>
+
+<Say who="leo" pose="talking">
+
+**Here the window function does a real job: ROW_NUMBER keeps each order's first confirmation, so an order confirmed twice gets one ship date.**
+
+</Say>
+
+<ResultCard spec={{"columns":["Updated Rows"],"rows":[[164]],"highlight":{"row":0,"col":0,"tone":"good"}}} />
+
+<Say who="leo" pose="talking">
+
+**And ShippedDate IS NULL skips the dates already there, so a second run changes nothing. 164 rows updated.**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Then one invoice per order: its lines rounded to the cent, plus the freight.** ROW_NUMBER again, to number them: 9533 to 9696, right after the last invoice.
+
+</Say>
+
+**Part 2 of 2: invoices, COMMIT.** The same transaction as part 1: the COMMIT at its end saves both parts.
+
+```sql {16}#good
+WITH new_invoices AS (
+  SELECT o."OrderID", CAST(o."ShippedDate" AS DATE) AS "InvoiceDate",
+         SUM(ROUND(d."UnitPrice" * d."Quantity" * (1 - d."Discount"), 2)) AS "Amount",
+         o."Freight"
+  FROM "Orders" o
+  JOIN "Order Details" d ON d."OrderID" = o."OrderID"
+  LEFT JOIN "Invoices" i ON i."OrderID" = o."OrderID"
+  WHERE o."ShippedDate" IS NOT NULL
+    AND i."InvoiceID" IS NULL
+  GROUP BY o."OrderID", o."ShippedDate", o."Freight"
+)
+INSERT INTO "Invoices" ("InvoiceID", "OrderID", "InvoiceDate", "Amount", "Freight")
+SELECT (SELECT MAX("InvoiceID") FROM "Invoices") + ROW_NUMBER() OVER (ORDER BY "OrderID"),
+       "OrderID", "InvoiceDate", "Amount", "Freight"
+FROM new_invoices;
+COMMIT;
+```
+
+<Say who="leo" pose="proud">
+
+**And the LEFT JOIN skips every order that already has an invoice, so a second run adds none.**
+
+</Say>
+
+<ResultCard spec={{"columns":["Updated Rows"],"rows":[[164]],"highlight":{"row":0,"col":0,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**164 rows. And this time, no ROLLBACK: COMMIT saves the ship dates and the invoices together.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**If you follow along, this changes your copy of the data.** To start over, just restart the PostgreSQL database in DataPallas: the restart brings the original data back.
+
+</Say>
+
+<Beat />
+
+<Say who="leo" pose="proud">
+
+**Now the second check's query again, after the COMMIT. NOT EXISTS looks for outage orders with no invoice.**
+
+</Say>
+
+```sql {5}
+WITH outage AS (
+  SELECT o."OrderID" FROM "Orders" o
+  WHERE o."Status" = 'Shipped'
+    AND o."OrderDate" >= DATE '2024-03-04' AND o."OrderDate" < DATE '2024-08-31'
+    AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")
+), checked AS (
+  SELECT x."OrderID", CASE WHEN EXISTS (SELECT 1 FROM "CourierConfirmations" c
+                                        WHERE c."OrderID" = x."OrderID")
+                           THEN 'confirmed' ELSE 'never confirmed' END AS "Courier"
+  FROM outage x
+)
+SELECT k."Courier", COUNT(DISTINCT k."OrderID") AS "Orders",
+       ROUND(SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 2) AS "Value"
+FROM checked k JOIN "Order Details" d ON d."OrderID" = k."OrderID"
+GROUP BY k."Courier" ORDER BY k."Courier";
+```
+
+<ResultCard spec={{"columns":["Courier","Orders","Value"],"rows":[["never confirmed",13,14511.63]],"highlight":{"row":0,"col":1,"tone":"good"}}} />
+
+<Say who="leo" pose="proud">
+
+**The 164 are gone: they have their invoices now. Only the 13 are left, for the claim.**
+
+</Say>
+
+<Beat title="The 164, ready to send" />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**One last query here, before DataPallas: the one it will run for the invoices.** It starts from the Invoices table, numbers 9533 to 9696: the 164 we just recorded.
+
+</Say>
+
+```sql {8}#good
+SELECT i."InvoiceID", i."OrderID", i."InvoiceDate", i."Amount", i."Freight",
+       s."CompanyName" AS "Shipper", cu."CompanyName", cu."ContactName", cu."Email",
+       cu."Address", cu."PostalCode", cu."City", cu."Country"
+FROM "Invoices" i
+JOIN "Orders" o ON o."OrderID" = i."OrderID"
+JOIN "Customers" cu ON cu."CustomerID" = o."CustomerID"
+JOIN "Shippers" s ON s."ShipperID" = o."ShipVia"
+WHERE i."InvoiceID" BETWEEN 9533 AND 9696
+ORDER BY i."InvoiceID";
+```
+
+<ResultCard label={"the first 3 of 164 rows, 6 of 13 columns"} spec={{"columns":["InvoiceID","Amount","Freight","Shipper","CompanyName","Email"],"rows":[[9533,1196.71,48.23,"Speedy Express","Juniper Trading","buying@junipertrading.example"],[9534,793.98,34.84,"Speedy Express","Alpine Provisions","buying@alpineprovisions.example"],[9535,365.42,8.22,"Speedy Express","Upland Delicatessen","buying@uplanddelicatessen.example"]]}} />
+
+<Say who="leo" pose="proud">
+
+**Then three joins. Each invoice has one order, and each order one customer and one shipper, so no join copies a row: 164 rows, one per invoice.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**And each join brings what the invoice needs: the customer's name and address for the PDF, the email to send it to, and the shipper, for the freight line.**
+
+</Say>
+
+<Beat title="From SQL to sent invoices, with DataPallas" />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Now the point of all this SQL is to generate the invoices that bring the money in.** We make them in DataPallas, our own reporting tool. Any other reporting tool should work in a similar way.
+
+</Say>
+
+1. Connect to the database that has the data.
+2. Create a report: Invoices.
+3. Its data source: the SQL that fetches our 164 invoices.
+4. Its template: how each invoice PDF looks.
+5. Burst: 164 PDFs, each emailed to its customer.
+6. Stuck? Hey AI, Help Me: with the SQL, or the layout.
+
+<Beat />
+
+<Say who="leo" pose="excited">
+
+**First, a connection to the database this series used: Northwind Company, on PostgreSQL.** DataPallas runs on my own machine, so the host is localhost. And Test Connection says it works.
+
+</Say>
+
+<ZoomShot wide src={"/images/academy/learnsql-series2-60/01-connection.svg"} alt={"DataPallas Create Database Connection dialog: connection name Northwind Company, database type PostgreSQL, host localhost, port 5432, database northwind_co, user postgres, Use SSL unticked, and the Test Connection and Test Connection & Fetch Database Schema buttons."} />
+
+<Say who="leo" pose="talking">
+
+**Then a new report, called Invoices.** I tick Report Generation, because the data comes from our query, and keep Report Distribution, because the invoices have to be emailed.
+
+</Say>
+
+<ZoomShot wide src={"/images/academy/learnsql-series2-60/02-report-create.svg"} alt={"DataPallas Create Report dialog over the Reports list: the name Invoices, the Report Generation and Report Distribution capabilities, and the Create & Continue Configuration button."} />
+
+{/* reword:dp-datasource:0-2+5 0517d9df */}
+<Say who="leo" pose="proud">
+
+**The DataSource tab: the Input Type is a script, and it reads from the Northwind Company connection we just made.** Its SQL is the query we just ran in CloudBeaver, for the 164 invoices we recorded, and it also reads each order's lines for the printed invoice. If you want AI help with the SQL or with the script around it, **Hey AI, Help Me** is one click away. The whole script, ready to copy, is in the **Get the Script (Exact)** tab below.
+
+</Say>
+{/* /reword */}
+
+<HowToTabs wide src={"/images/academy/learnsql-series2-60/03-datasource.svg"} alt={"The DataSource tab of the Invoices report: input type Script, the Northwind Company connection, the script editor holding the ready-to-send query, and the Hey AI, Help Me With This Groovy Script and Run / Test Script buttons highlighted."} codeLabel={"Get the Script (Exact)"}>
+
+{/* keep:dp-datasource:tab */}
+**The whole DataPallas script**, as it ran for this lesson. Its first query is the ready-to-send query above, word for word. The second reads each order's lines, each rounded to the cent, as the Invoices table counts them. The rest formats the numbers and the dates for the invoice. Paste it into the DataSource tab, with Input Type set to a script, then press Run / Test Script.
+
+```groovy
+// Invoices: the 164 invoices the fix recorded in "Invoices", numbers 9533 to 9696 (Learn SQL, Series 2 · 60: the
+// Series 2 · 55 fix, committed). Each row is one invoice, with its lines and its totals.
+// The money as the books keep it: the Amount (each line rounded to the cent) plus the Freight.
+import java.math.RoundingMode
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+def money = { BigDecimal amount -> String.format(Locale.US, '%,.2f', amount) }
+def day = { LocalDate date -> date.format(DateTimeFormatter.ofPattern('dd MMM yyyy', Locale.US)) }
+
+def recorded = ctx.dbSql.rows('''
+    SELECT i."InvoiceID", i."OrderID", i."InvoiceDate", i."Amount", i."Freight",
+           s."CompanyName" AS "Shipper", cu."CompanyName", cu."ContactName", cu."Email",
+           cu."Address", cu."PostalCode", cu."City", cu."Country"
+    FROM "Invoices" i
+    JOIN "Orders" o ON o."OrderID" = i."OrderID"
+    JOIN "Customers" cu ON cu."CustomerID" = o."CustomerID"
+    JOIN "Shippers" s ON s."ShipperID" = o."ShipVia"
+    WHERE i."InvoiceID" BETWEEN 9533 AND 9696
+    ORDER BY i."InvoiceID"
+''')
+
+def invoices = recorded.collect { invoice ->
+    def lines = ctx.dbSql.rows('''
+        SELECT p."ProductName", d."Quantity", d."UnitPrice", d."Discount",
+               ROUND(d."UnitPrice" * d."Quantity" * (1 - d."Discount"), 2) AS "Amount"
+        FROM "Order Details" d
+        JOIN "Products" p ON p."ProductID" = d."ProductID"
+        WHERE d."OrderID" = ?
+        ORDER BY p."ProductName"
+    ''', [invoice.OrderID]).collect { line ->
+        def unitPrice = new BigDecimal(line.UnitPrice.toString())
+        def discount = new BigDecimal(line.Discount.toString())
+        [product  : line.ProductName,
+         quantity : line.Quantity,
+         unitPrice: money(unitPrice),
+         discount : discount > 0 ? (discount * 100).stripTrailingZeros().toPlainString() + '%' : '',
+         amount   : money(new BigDecimal(line.Amount.toString()))]
+    }
+    def subtotal = new BigDecimal(invoice.Amount.toString()).setScale(2, RoundingMode.HALF_UP)
+    def freight = new BigDecimal(invoice.Freight.toString()).setScale(2, RoundingMode.HALF_UP)
+    def invoiceDate = LocalDate.parse(invoice.InvoiceDate.toString().take(10))
+
+    [InvoiceNumber: String.format('INV-%05d', invoice.InvoiceID),
+     InvoiceDate  : day(invoiceDate),
+     CustomerName : invoice.CompanyName,
+     ContactName  : invoice.ContactName,
+     CustomerEmail: invoice.Email,
+     Address      : invoice.Address,
+     PostalCity   : "${invoice.PostalCode ?: ''} ${invoice.City}".trim(),
+     Country      : invoice.Country,
+     ShipVia      : invoice.Shipper,
+     Subtotal     : money(subtotal),
+     Freight      : money(freight),
+     Total        : money(subtotal + freight),
+     lines        : lines]
+}
+
+ctx.reportData = invoices
+```
+{/* /keep */}
+
+</HowToTabs>
+
+{/* reword:dp-datasource:3 1711c03f */}
+<Say who="leo" pose="proud">
+
+**Mnemo, wait. All those lessons, you worked me half to death... just for this one query?**
+
+</Say>
+{/* /reword */}
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Leo, no: not for a query. For the 164 invoices you're about to send. With them, you bring your company over 253,000 more, freight included, for orders nobody had billed before. Worth every lesson.**
+
+</Say>
+
+<Say who="leo" pose="proud">
+
+**Run / Test Script, then the Tabulator tab: 164 rows, one per invoice we recorded.**
+
+</Say>
+
+<ZoomShot wide src={"/images/academy/learnsql-series2-60/04-datasource-test.svg"} alt={"The Tabulator tab after Run / Test Script: one row per invoice, with invoice number, invoice date, customer, contact, email, address and country, starting with INV-09533, 11 Mar 2024, Juniper Trading, David Dubois; below the table, Execution Time and Total Rows: 164 highlighted."} />
+
+<Beat />
+
+<Say who="leo" pose="talking">
+
+**Then the Output / Template tab: the output is a PDF, and this XSL-FO template, the one our company uses for all its invoices, says how each one looks.**
+
+</Say>
+
+<HowToTabs wide src={"/images/academy/learnsql-series2-60/05-template.svg"} alt={"The Output / Template tab: output type PDF FOP Docs, the \"Hey AI, Help Me Build This FOP2PDF Template!\" button highlighted, and the XSL-FO invoice template in the code editor."} codeLabel={"Get the PDF Template (Exact)"}>
+
+{/* keep:dp-template:tab */}
+**The invoice template**, XSL-FO, as it ran for this lesson. Each `${...}` is a field the script above returns, and `lines` is the list of each invoice's lines. Paste it into the Output / Template tab, with Output Type set to PDF FOP Docs.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" font-family="Helvetica" font-size="10pt" color="#333333">
+  <fo:layout-master-set>
+    <fo:simple-page-master master-name="A4" page-height="29.7cm" page-width="21cm"
+      margin-top="1.5cm" margin-bottom="1.5cm" margin-left="2cm" margin-right="2cm">
+      <fo:region-body margin-bottom="1.5cm"/>
+      <fo:region-after extent="1cm"/>
+    </fo:simple-page-master>
+  </fo:layout-master-set>
+  <fo:page-sequence master-reference="A4">
+
+    <fo:static-content flow-name="xsl-region-after">
+      <fo:block font-size="8pt" color="#888888" text-align="center" border-top="0.5pt solid #cccccc" padding-top="4pt">
+        Northwind Company · 2 Market Square, Seattle, WA 98101 · billing@northwind.example
+      </fo:block>
+    </fo:static-content>
+
+    <fo:flow flow-name="xsl-region-body">
+
+      <!-- The seller on the left, the invoice's number and dates on the right -->
+      <fo:table table-layout="fixed" width="100%">
+        <fo:table-column column-width="55%"/>
+        <fo:table-column column-width="45%"/>
+        <fo:table-body>
+          <fo:table-row>
+            <fo:table-cell>
+              <fo:block font-size="16pt" font-weight="bold" color="#1f4e79">Northwind Company</fo:block>
+              <fo:block>2 Market Square</fo:block>
+              <fo:block>Seattle, WA 98101</fo:block>
+              <fo:block>billing@northwind.example</fo:block>
+            </fo:table-cell>
+            <fo:table-cell>
+              <fo:block font-size="24pt" font-weight="bold" color="#1f4e79" text-align="right" space-after="6pt">INVOICE</fo:block>
+              <fo:table table-layout="fixed" width="100%">
+                <fo:table-column column-width="50%"/>
+                <fo:table-column column-width="50%"/>
+                <fo:table-body>
+                  <fo:table-row>
+                    <fo:table-cell><fo:block text-align="right" color="#666666">Invoice No.</fo:block></fo:table-cell>
+                    <fo:table-cell><fo:block text-align="right" font-weight="bold">${InvoiceNumber}</fo:block></fo:table-cell>
+                  </fo:table-row>
+                  <fo:table-row>
+                    <fo:table-cell><fo:block text-align="right" color="#666666">Invoice Date</fo:block></fo:table-cell>
+                    <fo:table-cell><fo:block text-align="right">${InvoiceDate}</fo:block></fo:table-cell>
+                  </fo:table-row>
+                </fo:table-body>
+              </fo:table>
+            </fo:table-cell>
+          </fo:table-row>
+        </fo:table-body>
+      </fo:table>
+
+      <!-- Who pays -->
+      <fo:block space-before="24pt" font-size="8pt" font-weight="bold" color="#666666">BILL TO</fo:block>
+      <fo:block font-size="11pt" font-weight="bold" space-before="2pt">${CustomerName?xml}</fo:block>
+      <fo:block>Attn: ${ContactName!?xml}</fo:block>
+      <fo:block>${Address!?xml}</fo:block>
+      <fo:block>${PostalCity?xml}</fo:block>
+      <fo:block>${Country?xml}</fo:block>
+
+      <!-- What is invoiced: one table row per order line -->
+      <fo:table table-layout="fixed" width="100%" space-before="24pt" border-bottom="0.5pt solid #cccccc">
+        <fo:table-column column-width="44%"/>
+        <fo:table-column column-width="12%"/>
+        <fo:table-column column-width="15%"/>
+        <fo:table-column column-width="12%"/>
+        <fo:table-column column-width="17%"/>
+        <fo:table-header color="#1f4e79" font-weight="bold">
+          <fo:table-row>
+            <fo:table-cell padding="6pt" border-bottom="1.5pt solid #1f4e79"><fo:block>Product</fo:block></fo:table-cell>
+            <fo:table-cell padding="6pt" border-bottom="1.5pt solid #1f4e79"><fo:block text-align="right">Quantity</fo:block></fo:table-cell>
+            <fo:table-cell padding="6pt" border-bottom="1.5pt solid #1f4e79"><fo:block text-align="right">Unit Price</fo:block></fo:table-cell>
+            <fo:table-cell padding="6pt" border-bottom="1.5pt solid #1f4e79"><fo:block text-align="right">Discount</fo:block></fo:table-cell>
+            <fo:table-cell padding="6pt" border-bottom="1.5pt solid #1f4e79"><fo:block text-align="right">Amount</fo:block></fo:table-cell>
+          </fo:table-row>
+        </fo:table-header>
+        <fo:table-body>
+          <#list lines as line>
+          <fo:table-row border-top="0.5pt solid #e5e5e5">
+            <fo:table-cell padding="6pt"><fo:block>${line.product?xml}</fo:block></fo:table-cell>
+            <fo:table-cell padding="6pt"><fo:block text-align="right">${line.quantity}</fo:block></fo:table-cell>
+            <fo:table-cell padding="6pt"><fo:block text-align="right">${line.unitPrice}</fo:block></fo:table-cell>
+            <fo:table-cell padding="6pt"><fo:block text-align="right">${line.discount}</fo:block></fo:table-cell>
+            <fo:table-cell padding="6pt"><fo:block text-align="right">${line.amount}</fo:block></fo:table-cell>
+          </fo:table-row>
+          </#list>
+        </fo:table-body>
+      </fo:table>
+
+      <!-- Totals -->
+      <fo:table table-layout="fixed" width="100%" space-before="8pt">
+        <fo:table-column column-width="43%"/>
+        <fo:table-column column-width="40%"/>
+        <fo:table-column column-width="17%"/>
+        <fo:table-body>
+          <fo:table-row>
+            <fo:table-cell><fo:block/></fo:table-cell>
+            <fo:table-cell padding="3pt 6pt"><fo:block text-align="right">Subtotal</fo:block></fo:table-cell>
+            <fo:table-cell padding="3pt 6pt"><fo:block text-align="right">${Subtotal}</fo:block></fo:table-cell>
+          </fo:table-row>
+          <fo:table-row>
+            <fo:table-cell><fo:block/></fo:table-cell>
+            <fo:table-cell padding="3pt 6pt"><fo:block text-align="right">Freight (${ShipVia?xml})</fo:block></fo:table-cell>
+            <fo:table-cell padding="3pt 6pt"><fo:block text-align="right">${Freight}</fo:block></fo:table-cell>
+          </fo:table-row>
+          <fo:table-row font-weight="bold" font-size="12pt" color="#1f4e79">
+            <fo:table-cell><fo:block/></fo:table-cell>
+            <fo:table-cell padding="6pt" border-top="1pt solid #1f4e79"><fo:block text-align="right">Total Due (USD)</fo:block></fo:table-cell>
+            <fo:table-cell padding="6pt" border-top="1pt solid #1f4e79"><fo:block text-align="right">${Total}</fo:block></fo:table-cell>
+          </fo:table-row>
+        </fo:table-body>
+      </fo:table>
+
+      <!-- How to pay -->
+      <fo:block space-before="30pt" font-weight="bold">Payment</fo:block>
+      <fo:block space-before="2pt">Payment is due within 30 days of receiving this invoice. Please quote the invoice number ${InvoiceNumber} with your payment.</fo:block>
+      <fo:block space-before="12pt">Thank you for your business.</fo:block>
+
+    </fo:flow>
+  </fo:page-sequence>
+</fo:root>
+```
+{/* /keep */}
+
+</HowToTabs>
+
+{/* reword:dp-template:1 ac716e64 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**And for the look, AI can help too: Hey AI, Help Me.** It gives the AI a ready prompt with our query's columns, for beautiful invoices that match your company's brand, and you paste the template it writes into this tab.
+
+</Say>
+{/* /reword */}
+
+<Say who="leo" pose="excited">
+
+**Processing, Generate Reports: pick Invoices, and Burst. 164 PDF invoices, each named after its invoice number.**
+
+</Say>
+
+<ZoomShot wide src={"/images/academy/learnsql-series2-60/06-burst.svg"} alt={"Processing, Generate Reports: the report Invoices, the Burst button, and the log of the run: 164 documents extracted, in 33 seconds, into a new output folder for this run."} />
+
+<Say who="mnemosyne" pose="proud">
+
+**Here is one of them: Juniper Trading, four lines, each rounded to the cent, plus the freight: about 1,245 to pay.**
+
+</Say>
+
+<ZoomShot wide src={"/images/academy/learnsql-series2-60/09-invoice.svg"} alt={"Invoice INV-09533: Northwind Company bills Juniper Trading, attention David Dubois, for four products; subtotal 1,196.71, freight (Speedy Express) 48.23, total due 1,244.94 USD, payable within 30 days."} />
+
+{/* reword:dp-files:0 861564d9 */}
+<Say who="leo" pose="proud">
+
+**And all 164 are in a new folder for this run, one PDF per invoice, as Windows Explorer shows.**
+
+</Say>
+{/* /reword */}
+
+<ZoomShot wide src={"/images/academy/learnsql-series2-60/13-explorer-files.svg"} alt={"Windows Explorer on the run's output folder, 2026.12.23_22.31.15.963: one PDF per invoice, INV-09533.pdf, INV-09534.pdf and on, 10 KB each."} />
+
+<Beat />
+
+<Say who="leo" pose="thinking">
+
+**But invoices on my computer bring no money in: they have to reach the customers. So, Send documents by Email.**
+
+</Say>
+
+<ZoomShot wide src={"/images/academy/learnsql-series2-60/07-email-enable.svg"} alt={"The Enable / Disable Delivery tab of the Invoices report, with Send documents by Email."} />
+
+<Say who="leo" pose="proud">
+
+**I write the email once. The To field is each invoice's own customer email, from our query, so each customer gets only their own invoice.**
+
+</Say>
+
+<ZoomShot wide src={"/images/academy/learnsql-series2-60/08-email-message.svg"} alt={"The Email Message tab: To is each invoice's customer email, the subject is Invoice and its number from Northwind Company, and the message greets the contact by name and gives the invoice number and the total due, payable within 30 days."} />
+
+{/* reword:dp-email-message:1 a42142ae */}
+<Say who="mnemosyne" pose="excited">
+
+**164 invoices for 49 customers, sent in one click. The script and the template are on this page, so you can make the same invoices yourself.**
+
+</Say>
+{/* /reword */}
+
+<Beat title="How sure you are, and what is next" />
+
+<Say who="mnemosyne" pose="proud">
+
+**Leo, at the start of this series you copied a number from one query into the next: the only way you knew.** Today you found over 242,000 of goods nobody had invoiced, and you can say how sure you are of every part of it.
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**Sure of the 164. Not of the 13, and not of the 43. And I can show why.**
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series2 _60
+```
+
+- [x] one row per what? the orders and their lines
+- [x] a share, not a count: shipped and never invoiced
+- [ ] the money, per supplier: the five largest
+- [ ] …and more, ending on the habit: the joins kept every customer
+
+`…/learnsql/series2/_60/ProjectARealBusinessQuestionKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was the project, and the end of Series 2.** One question, answered with this series' SQL, and checked at every step. **Series 3 covers recursive CTEs, gaps and islands, cohorts, EXPLAIN, indexes and query tuning.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Good: harder questions, and making a slow query fast.**
+
+</Say>
+
+**That's all, folks!**
+
+1. [Subqueries — one query's result inside another](/academy/learn-sql/subqueries)
+2. [CASE — SQL's if/then for labels & buckets](/academy/learn-sql/case-expressions)
+3. [Dates & Times — ranges and boundaries](/academy/learn-sql/dates-and-times)
+4. [Multi-Table JOINs & Grain — rows dropped or multiplied](/academy/learn-sql/multi-table-joins-duplicate-rows)
+5. [CTEs (WITH) — a long query, in named steps](/academy/learn-sql/ctes)
+6. [VIEWs, CREATE TABLE AS & Temp Tables — query or answer](/academy/learn-sql/views)
+7. [EXISTS & Correlated Subqueries — and the NOT IN trap](/academy/learn-sql/exists-and-correlated-subqueries)
+8. [Self-JOINs & Hierarchies — rows in the same table](/academy/learn-sql/self-joins-and-hierarchies)
+9. [Window Functions I: OVER, PARTITION BY & ROW_NUMBER](/academy/learn-sql/window-functions-i)
+10. [String Functions, LIKE & Regex — clean up messy data](/academy/learn-sql/string-functions-and-regex)
+11. [Window Functions II: LAG, LEAD & Month over Month](/academy/learn-sql/window-functions-ii)
+12. [Window Functions III: Running Totals & Frames](/academy/learn-sql/window-functions-iii)
+13. [UNION, INTERSECT, EXCEPT — stack and reconcile lists](/academy/learn-sql/set-operations)
+14. [GROUPING SETS, ROLLUP & CUBE — subtotals in one pass](/academy/learn-sql/grouping-sets-rollup-cube)
+15. [INSERT, UPDATE, DELETE & Transactions — safely](/academy/learn-sql/insert-update-delete)
+16. [UPSERT & MERGE — insert or update, safely re-run](/academy/learn-sql/upsert-and-merge)
+17. [Median and Percentiles — WITHIN GROUP, not AVG](/academy/learn-sql/median-and-percentiles)
+18. <span className="text-brand"><strong>Subqueries + CTEs + Window Functions — a real case</strong> (this lesson)</span>
+
+{/* dialogue:end */}

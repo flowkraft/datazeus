@@ -1,0 +1,161 @@
+# Flashcards for Learn SQL · Series 2 · 60 — SQL Project: Subqueries, CTEs, Window Functions — A Real Business Case, End to End
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
+# a card needs a number (a gap per year; 189 confirmations for 172 orders; 2024's orders with no invoice,
+# by reason; the earliest order of the 13; the rows of a closing table) the FRONT states it, and the card
+# tests the REASONING. No card names a Northwind table as something to remember. Every number is one the
+# lesson shows or says.
+#
+# FILE ORDER IS THE CURRICULUM, in the lesson's order: the five tables; the gap every year; never invoiced,
+# by reason, and the parts that add up; the open orders; the whole gap with ROLLUP; round once; summed
+# first; the invoices' rounding; the outage's share; the confident zero; delivered, as sets; the deadline;
+# count before you send; what the data cannot prove; the recommendation; the fix in one transaction;
+# ROW_NUMBER for the first confirmation; the invoice numbers; a second run; after the commit; ready to
+# send; the reporting tool; and last the production card.
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - It owns the method: the grain before the first CTE, a check after every step, the parts that add up
+#     to the whole, and saying how sure you are of each part.
+#   - The tools belong to the earlier lessons of Series 2 (subqueries and EXISTS, CASE, dates, joins and
+#     grain, CTEs, window functions, set operations, ROLLUP, INSERT and UPDATE in a transaction); the cards
+#     here use them as known ground.
+#   - The koans' two predictions (the orders' ship dates; the fix, read before it runs) are not answered here.
+#   - Series 3 owns recursive CTEs, gaps and islands, cohorts, EXPLAIN and indexes. No card asks for them.
+
+deck: "DataZeus::Learn SQL::Series 2::60 SQL Project"
+guid: "datazeus-learn-sql-series2-60-project-a-real-business-question"
+tags: ["datazeus", "learn-sql", "series-2", "sql"]
+
+cards:
+  # ── 1. THE FIVE TABLES: ONE ROW PER WHAT ──
+  - basic:
+      front: "Five tables: Orders, Order Details (one row per product on an order), Invoices, Customers, and a courier's file of 189 confirmations for 172 orders. Before the first CTE: which two can bring an order back more than once in a join, and why ask now?"
+      back: "Order Details (an order comes back once per product) and the confirmations (some orders are in the file two or three times). Like counting wedding guests from the photos: a guest in three photos is counted three times. Know one row per what before you join, not after a total looks wrong."
+
+  # ── 2. THE GAP, EVERY YEAR ──
+  - basic:
+      front: "Ordered sales minus invoiced sales, per year: 36,829.30 in 2023, 438,199.86 in 2024. Someone says: it's seasonal. What do you answer?"
+      back: "Every year has a gap, so a gap alone is normal. 2024's is 11.9 times 2023's: that is not the season, it is a question to answer."
+
+  # ── 3. NEVER INVOICED, BY REASON ──
+  - basic:
+      front: "Every 2024 order that has no invoice. How does NOT EXISTS find them, and what does the CASE beside it add?"
+      back: "NOT EXISTS keeps an order only when no invoice row matches it: one row per order, whatever the Invoices table holds. The CASE gives each one its reason: shipped in the outage's dates, shipped outside them, open by the month it was placed, or cancelled."
+
+  - basic:
+      front: "2024's orders with no invoice, by reason: the outage 177, open and placed in December 62, open and placed before November 43, cancelled 40, a lapse outside the outage 1. What do you check, and what does it tell you?"
+      back: "That the parts add up: 177 + 62 + 43 + 40 + 1 = 323 orders, every one with exactly one reason. And 177 are the outage while 146 are not: the outage cannot be the whole gap."
+
+  # ── 4. WHAT NOBODY ASKED ABOUT ──
+  - basic:
+      front: "2024: 62 orders placed in December are still open, and so are 43 placed from January to September. Are the 43 cancelled?"
+      back: "The data can't say: cancelled, or forgotten. No ship date, no invoice. It's a question for sales, and the report says so."
+
+  # ── 5. THE WHOLE GAP, WITH ROLLUP ──
+  - basic:
+      front: "Accounting for 2024's gap row by row: one row is a minus, 28 orders and -33,494.31. Why does the gap go down by them?"
+      back: "They are December 2023 orders invoiced in January 2024: their invoices are in 2024's invoiced total, but the orders are not in 2024's ordered total. The gap is ordered minus invoiced, so they count against it."
+
+  - basic:
+      front: "The closing table: the outage 256,894.67, open in December 91,947.73, cancelled 62,816.44, open before November 59,611.41, a lapse 424.98, invoices rounding each line -1.07, the December 2023 orders -33,494.31. The ROLLUP row says 438,199.86. Add the printed rows by hand: 438,199.85. Which is wrong?"
+      back: "Neither. Each row is rounded for the screen; the ROLLUP adds the unrounded amounts and rounds once. Round once, at the end, and the total is the gap to the cent: 438,199.86."
+
+  - cloze: "When the parts of a total are each rounded, {{c1::round once, at the end}}: the sum of the printed rows can be {{c2::a cent away}} from the true total."
+
+  # ── 6. SUMMED FIRST ──
+  - basic:
+      front: "Sum each kind of row first, then UNION ALL the sums and ROLLUP. One branch is <code>-SUM(i.\"Amount\")</code>, a two-decimal column. DuckDB says 438,199.85, PostgreSQL 438,199.86. Why, and the fix?"
+      back: "DuckDB gives the whole UNION ALL the two-decimal type, so every row is rounded to the cent before ROLLUP adds them. PostgreSQL keeps every digit. <code>CAST(i.\"Amount\" AS DECIMAL(38, 8))</code> in that branch, and both say 438,199.86."
+
+  # ── 7. THE INVOICES' OWN ROUNDING ──
+  - basic:
+      front: "The closing table has a row \"invoices round each line\": 0 orders, -1.07. Where do those 1.07 come from?"
+      back: "An invoice rounds each line to the cent, then adds the lines; the ordered side adds the lines unrounded. On 2024's invoiced orders that makes the invoices 1.07 more, so the gap goes down by 1.07. No order is missing, which is why the row counts 0."
+
+  # ── 8. HOW SURE YOU ARE ──
+  - basic:
+      front: "The outage is 256,894.67 of a 438,199.86 gap. Someone says: the whole gap is the outage. What do you answer?"
+      back: "58.6 percent of it, not all. Open orders, cancellations and the turn of the year are the rest: every row of the closing table is part of the answer."
+
+  # ── 9. A CONFIDENT ZERO ──
+  - basic:
+      front: "Shipped and never invoiced, the obvious way: the order has a ship date and no invoice. The query returns 0. Is all clear?"
+      back: "No, this zero is wrong. The orders we're after lost their ship dates in the outage, so a query that needs a ship date can't find them. Ask the Status column instead: it still says Shipped."
+
+  - cloze: "A query that returns 0 is {{c1::an answer about the definition it used}}: when the column it filters on is {{c2::the thing that went missing}}, the zero proves nothing."
+
+  # ── 10. DELIVERED, AS SETS ──
+  - basic:
+      front: "The 177 outage orders, and a courier's file of 189 confirmations for 172 orders. Join the orders, their lines and the confirmations, and sum the values: over 268,000. Ask with EXISTS instead: 164 orders, 242,383.04. Which do you bill, and why?"
+      back: "242,383.04. An order confirmed twice brings its lines in twice, and the sum counts them again: the join would bill almost 26,000 too much. EXISTS asks the courier's file one question per order: is there at least one row for it?"
+
+  - basic:
+      front: "The courier confirmed 164 of the 177 orders. Do you know those 164 arrived?"
+      back: "You know the courier says so. A confirmation is the courier's own word about its own deliveries, not proof. Say which part of the answer rests on it."
+
+  # ── 11. THE DEADLINE ──
+  - basic:
+      front: "The courier takes claims for twelve months. Of the 177 outage orders, 13 were never confirmed, and the earliest of them was placed on 2024-03-08. By when do you claim, and why the 13, not all 177?"
+      back: "Before 2025-03-08: the earliest order plus <code>INTERVAL '12 months'</code>. You claim, from the courier, only what it never confirmed, as goods lost in transit. The 164 it confirmed, you invoice."
+
+  # ── 12. COUNT BEFORE YOU SEND ──
+  - basic:
+      front: "164 orders to invoice. The invoices need each customer's name and email, so two more joins. What do you count before a single invoice goes out?"
+      back: "The orders before the joins, and the rows after them: 164 and 164, for 49 customers. Each order has one customer, so the joins must keep every order exactly once. Had a join copied an order, the rows after would be more than 164, and a customer would get the same invoice twice."
+
+  # ── 13. WHAT THE DATA CANNOT PROVE ──
+  - cloze: "In the report, say what the data {{c1::cannot prove}}: a confirmation is {{c2::the courier's word}}; the 13 never confirmed {{c3::may have arrived too}}; the 43 open orders are {{c4::not proved cancelled}}; and who lost the ship dates, and why, {{c5::is not in the data}}."
+
+  # ── 14. A RECOMMENDATION, NOT A VERDICT ──
+  - basic:
+      front: "164 orders confirmed (242,383.04), 13 never confirmed (14,511.63), 43 open orders nobody can explain. What is the recommendation?"
+      back: "Invoice the 164 now: over 242,000 of goods, about 253,000 with freight. Claim the 13 from the courier before 2025-03-08. Check the 43 with sales. And label every report: ordered, or delivered. A recommendation, not a verdict: each part says how sure it is."
+
+  - basic:
+      front: "In 2024 the ordered report is 438,199.86 above the invoiced one. Was the ordered report wrong?"
+      back: "No: it measures demand, and it measured it right. It just answered a different question from what was delivered and billed. Label which question a report answers."
+
+  # ── 15. THE FIX, IN ONE TRANSACTION ──
+  - basic:
+      front: "The fix has two parts: an UPDATE fills the missing ship dates, then an INSERT records the 164 invoices. Why both in one transaction, ended by COMMIT?"
+      back: "So they are saved together: COMMIT saves the ship dates and the invoices at once. The INSERT and UPDATE lesson ran the same fix and ended it with ROLLBACK, so nothing was saved; this time it is COMMIT."
+
+  - basic:
+      front: "Part 1 takes each order's ship date from the courier's file, where some orders are in two or three times. What do <code>ROW_NUMBER() OVER (PARTITION BY \"OrderID\" ORDER BY \"ReceivedDate\", \"ConfirmationID\")</code> and <code>rn = 1</code> do here?"
+      back: "They number each order's confirmations, the first received first, and keep row 1: one confirmation per order, so an order confirmed twice gets one ship date. \"ConfirmationID\" breaks a tie between two confirmations received on the same day, so the same row wins every run."
+
+  - basic:
+      front: "The last invoice is number 9532, and 164 invoices are to be added. Part 2 numbers them <code>(SELECT MAX(\"InvoiceID\") FROM \"Invoices\") + ROW_NUMBER() OVER (ORDER BY \"OrderID\")</code>. Which numbers do they get?"
+      back: "9533 to 9696: MAX gives 9532, and ROW_NUMBER counts 1 to 164, in order of the order's number. Each new invoice gets the next number, right after the last one."
+
+  - basic:
+      front: "You run the fix a second time by mistake. Why does it change nothing?"
+      back: "Part 1's <code>\"ShippedDate\" IS NULL</code> skips the ship dates already filled, and part 2's LEFT JOIN with <code>i.\"InvoiceID\" IS NULL</code> skips every order that already has an invoice. The second run updates no rows and inserts none."
+
+  # ── 16. AFTER THE COMMIT ──
+  - basic:
+      front: "After the COMMIT, the second check runs again: the outage orders with no invoice, confirmed or not. What is left, and why?"
+      back: "Only the 13 never confirmed, 14,511.63. The 164 have their invoices now, so NOT EXISTS no longer finds them. The 13 are left for the claim."
+
+  # ── 17. READY TO SEND ──
+  - basic:
+      front: "The query for the invoices starts from Invoices, numbers 9533 to 9696, and joins Orders, Customers and Shippers. Why can it return no more than 164 rows?"
+      back: "Each join goes to exactly one row: each invoice has one order, and each order one customer and one shipper. So no join copies an invoice: 164 rows, one per invoice. A join to the order lines would give one row per line."
+
+  - basic:
+      front: "A reporting tool turns your query into 164 finished-looking invoices. What does it guarantee about the numbers?"
+      back: "Nothing. It formats the numbers; the query decides them. A wrong invoice looks just as finished as a right one, so the checks belong in the query, before the tool."
+
+  # ── 18. PRODUCTION — hardest, and last. The schema it needs is ON THE CARD. ──
+  - basic:
+      front: "Write it, for PostgreSQL. <code>to_invoice</code> has <code>order_id</code> (one row per order to invoice); <code>orders</code> has <code>order_id</code> and <code>customer_id</code>; <code>customers</code> has <code>customer_id</code> and <code>company_name</code>. One row: the orders before the joins, the rows after joining both tables, and the customers."
+      back: "<code>SELECT (SELECT COUNT(*) FROM to_invoice) AS before_joins,<br>COUNT(*) AS after_joins,<br>COUNT(DISTINCT c.customer_id) AS customers<br>FROM to_invoice t<br>JOIN orders o ON o.order_id = t.order_id<br>JOIN customers c ON c.customer_id = o.customer_id;</code><br><br>Equal: every order kept, none copied. After smaller: a join dropped orders. After bigger: a join copied them, and a customer would get an invoice twice."
