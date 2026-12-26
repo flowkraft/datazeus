@@ -1,4 +1,4 @@
-// @description Academy dataset: installs "Northwind Company" (a simulated company, 2020-2024) into its own schema, at scale S, M or L. Set SCALE below. Idempotent — drops and recreates the schema.
+// @description Academy dataset: installs "Northwind Company" (a simulated company, 2020-2024) into its own schema, at scale S, M, L or XL. Set SCALE below. Idempotent — drops and recreates the schema.
 // Bindings provided by GenericSeedExecutor:
 //   dbSql  — groovy.sql.Sql connected to the target database
 //   vendor — String (uppercase): POSTGRES, DUCKDB, CLICKHOUSE
@@ -15,8 +15,8 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
-// SCALE — THE ONE SETTING TO CHANGE. 'S', 'M' or 'L'. Each installs into its own schema (northwind_co_s, _m, _l),
-// so all three can sit side by side. params.SCALE, when the Seed Data tab passes one, wins over this line.
+// SCALE — THE ONE SETTING TO CHANGE. 'S', 'M', 'L' or 'XL'. Each installs into its own schema (northwind_co_s, _m, _l, _xl),
+// so all of them can sit side by side. params.SCALE, when the Seed Data tab passes one, wins over this line.
 // ═════════════════════════════════════════════════════════════════════════════════════════════
 String SCALE = (params?.SCALE ?: 'S').toString().toUpperCase()
 
@@ -61,6 +61,19 @@ Map<String, Map<String, Object>> SIZES = [
         TERRITORIES: 46,
         ORG        : [1, 3, 6, 12, 24, 74],                // 120 people, 6 levels (recursive CTEs have depth to walk)
         REPORTING_LOOP: true,                              // PLANTED: two interim managers who report to each other
+        BULK_LOAD  : true],
+
+    // XL — THE BENCHMARK'S SIZE (bench.sh, benchmark/): ~25 million order lines, ten times L, the same company shape
+    // (50 orders per customer, as at L). Not a lesson size: no lesson quotes it and no laptop needs it. Measured on our
+    // server, not on a laptop (datasets/README.md has the figures); give Java a few GB of heap (-Xmx8g).
+    //   CUSTOMERS stays under ~250,000: a customer id is 4 letters + a number in 8 characters, ~1/30 of the customers per
+    //   4 letters. SUPPLIERS stays at or under 240 (NAME_A × 8 supplier words), PRODUCTS at or under 1,280.
+    XL: [ORDERS    : 10_000_000,
+        CUSTOMERS  : 200_000,      JOINERS    : 40_000,
+        PRODUCTS   : 1_280,        SUPPLIERS  : 200,
+        TERRITORIES: 46,
+        ORG        : [1, 4, 10, 25, 60, 200],              // 300 people, 6 levels; 200 reps, 1,000 customers each
+        REPORTING_LOOP: true,                              // as at L
         BULK_LOAD  : true],
 ]
 // ═════════════════════════════════════════════════════════════════════════════════════════════
@@ -143,7 +156,7 @@ Map<String, Map<String, Object>> SIZES = [
 // order.
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-if (!SIZES.containsKey(SCALE)) throw new IllegalArgumentException("SCALE must be S, M or L (got ${SCALE}).")
+if (!SIZES.containsKey(SCALE)) throw new IllegalArgumentException("SCALE must be S, M, L or XL (got ${SCALE}).")
 if (!(vendor in ['POSTGRES', 'DUCKDB', 'CLICKHOUSE'])) throw new IllegalArgumentException("Only PostgreSQL, DuckDB and ClickHouse are supported (connection is ${vendor}).")
 Map SIZE = SIZES[SCALE]
 
@@ -693,6 +706,7 @@ Map<String, Integer> nextIdSuffix = [:]           // per 4-letter stem, the firs
                   weight: weight, joined: joined, left: left, rep: reps[rC.nextInt(reps.size())]]
 }
 assert customers.count { it.left != null } == (1..CUSTOMERS).count { it % 8 == 3 }   // S: exactly 15
+assert customers.every { (it.id as String).length() <= CUSTOMER_ID_LENGTH } : "a customer id is longer than ${CUSTOMER_ID_LENGTH} characters: too many CUSTOMERS for the 4-letter stems"
 // PLANTED — Learn SQL S2 · 40: the text nobody cleaned. Roughly one customer in six has a city that needs
 // tidying and one in six a contact name that does. FOUR DEFECTS EACH, BUT NOT THE SAME FOUR: City gets a
 // leading space, a trailing space, SHOUTING and whispering; ContactName gets a trailing space, a DOUBLED INNER
@@ -1061,6 +1075,7 @@ salesMovements.intdiv(80).times {
 }
 ((PRODUCTS * 5).intdiv(2)).times { addMovement(3, products[rM.nextInt(PRODUCTS)].id as int, FIRST_DAY.plusDays(rM.nextInt(1826)), rM.nextInt(21) - 10, 0) }   // S: 200
 int movementCount = mvType.n
+assert movementCount < (1 << 28) && PRODUCTS < (1 << 16) : 'the movement sort key holds 28 bits of position and 16 of product'
 long dayBase = FIRST_DAY.toEpochDay()
 long[] order = new long[movementCount]                     // date | product | position: sorting these is the stable sort
 def sortMovements = {
