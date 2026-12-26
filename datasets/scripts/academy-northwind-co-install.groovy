@@ -104,7 +104,8 @@ Map<String, Map<String, Object>> SIZES = [
 //                                    (a few invoices sit for months), so AVG sits well above the typical bill
 //   (natural) Learn SQL S2 · 45      months with no orders for small countries (LAG is the previous ROW)
 //   EXTENSION Learn SQL S3 · 05      "WebOrders"."Payload": raw JSON with defects (missing key, number as text,
-//                                    decimal comma)
+//                                    decimal comma; rarer: ship_to sent as null, an empty items list, a payload
+//                                    cut off in transit, which is not valid JSON)
 //   EXTENSION Learn SQL S3 · 15      customers who join and customers who stop (cohorts)
 //   PLANTED   Learn SQL S3 · 10      "Employees" six levels deep at S (operations and finance beside sales, which is
 //                                    three), and at S and L a reporting loop (a recursive CTE that must stop)
@@ -800,6 +801,7 @@ List<String> NOTES = ['Deliver to the back entrance.', 'Loading bay closes at 15
 // one office address, sometimes from a phone. Only documentation address blocks (RFC 5737, RFC 3849), never a
 // real one.
 Random rIP = rnd('WebOrders.ClientIP')
+Random rWEdge = rnd('WebOrders.Edge')   // the payload's rarer defects (below): their own stream, so no other value moves
 def ipAddress = { Random r ->
     int block = r.nextInt(4), a = r.nextInt(254) + 1, b = r.nextInt(65536), c = r.nextInt(65536)
     block == 0 ? "192.0.2.${a}".toString() : block == 1 ? "198.51.100.${a}".toString() : block == 2 ? "203.0.113.${a}".toString()
@@ -937,6 +939,10 @@ ORDERS_PER_YEAR.eachWithIndex { int count, int yi ->
         // EXTENSION — THE WEB SHOP'S RAW JSON for web orders, as it arrived. Planted defects, ~1 in 25 each: a missing
         // key, a quantity sent as text, a price with a comma. For Learn SQL S3 (JSON in SQL), ETL (a JSON/API
         // source) and dbt (parsing a raw source). The order tables above are the cleaned truth.
+        // Rarer, about 1 web order in 100 / 300 / 1,000 (added 2026-12-26, Learn SQL S3 · 05): ship_to sent as null
+        // beside the missing key (a key present with a JSON null is not a missing key); an empty items list (the order
+        // still has its lines, and an unnest drops it); a payload cut off in transit (not valid JSON, so one such row
+        // stops a query that parses every payload).
         if (channel == 'Web') {
             List items = orderLines.collect { l ->
                 def qty = rW.nextInt(25) == 0 ? "\"${l[3]}\"" : "${l[3]}"
@@ -944,7 +950,10 @@ ORDERS_PER_YEAR.eachWithIndex { int count, int yi ->
                 "{\"sku\": \"P${String.format('%04d', l[1])}\", \"qty\": ${qty}, \"unit_price\": ${price}, \"discount\": ${(l[4] as BigDecimal).stripTrailingZeros().toPlainString()}}"
             }
             String shipTo = rW.nextInt(25) == 0 ? '' : ", \"ship_to\": {\"city\": \"${shipCity.trim()}\", \"country\": \"${cu.country}\"}"
-            String payload = "{\"order_ref\": \"WEB-${orderId}\", \"customer\": \"${cu.id}\", \"placed_at\": \"${created.toString()}\"${shipTo}, \"items\": [${items.join(', ')}]}"
+            int edge = rWEdge.nextInt(1000)
+            if (edge < 10 && shipTo) shipTo = ', "ship_to": null'
+            String payload = "{\"order_ref\": \"WEB-${orderId}\", \"customer\": \"${cu.id}\", \"placed_at\": \"${created.toString()}\"${shipTo}, \"items\": [${edge in 10..12 ? '' : items.join(', ')}]}"
+            if (edge == 13) payload = payload.substring(0, (payload.length() * 2).intdiv(3))
             double ipRoll = rIP.nextDouble()
             String fresh = ipAddress(rIP)
             put(webOut, [++webCount, orderId, Timestamp.valueOf(created), payload, ipRoll < 0.75 ? cu.officeIp : fresh])

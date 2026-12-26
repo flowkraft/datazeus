@@ -549,7 +549,9 @@ log.info("  workbook: {}", sheetInfo.collect { "${it.sheet} ${it.orders} orders"
 // ── 5. web orders, typed (Parquet with nested types) ───────────────────────────────────────
 // The payload typed the way a warehouse stores it: ship_to a STRUCT, items a LIST of STRUCTs. The web shop sent
 // some qty as text ("12") and some unit_price with a decimal comma ("19,96"); here they are numbers (counted in
-// manifest.json). A cast that fails stops the export — nothing is dropped quietly.
+// manifest.json). A cast that fails stops the export — nothing is dropped quietly. A payload that is not JSON at all
+// (cut off in transit) cannot be typed: it stays out of this file, counted in manifest.json as not_valid_json; the
+// API below still carries it, as a string.
 run('''CREATE TABLE web_orders AS
     SELECT WebOrderID, OrderID, ReceivedAt,
            json_extract_string(Payload, '$.order_ref') AS order_ref,
@@ -562,29 +564,32 @@ run('''CREATE TABLE web_orders AS
                qty := CAST(json_extract_string(i, '$.qty') AS INTEGER),
                unit_price := CAST(replace(json_extract_string(i, '$.unit_price'), ',', '.') AS DECIMAL(10,2)),
                discount := CAST(json_extract_string(i, '$.discount') AS DECIMAL(4,2)))) AS items
-    FROM src_web''')
+    FROM src_web WHERE json_valid(Payload)''')
 def webStats = one('''SELECT COUNT(*) AS items,
                              COUNT(*) FILTER (WHERE json_type(i, '$.qty') = 'VARCHAR') AS qty_as_text,
                              COUNT(*) FILTER (WHERE json_type(i, '$.unit_price') = 'VARCHAR') AS unit_price_as_text,
                              COUNT(*) FILTER (WHERE json_extract_string(i, '$.unit_price') LIKE '%,%') AS unit_price_decimal_comma
-                      FROM (SELECT unnest(CAST(json_extract(Payload, '$.items') AS JSON[])) AS i FROM src_web)''')
+                      FROM (SELECT unnest(CAST(json_extract(Payload, '$.items') AS JSON[])) AS i FROM src_web WHERE json_valid(Payload))''')
 long webCount = one('SELECT COUNT(*) AS n FROM web_orders').n
 long typedItems = one('SELECT COALESCE(SUM(len(items)), 0) AS n FROM web_orders').n
 long noShipTo = one('SELECT COUNT(*) AS n FROM web_orders WHERE ship_to IS NULL').n
+long notValidJson = one('SELECT COUNT(*) AS n FROM src_web WHERE NOT json_valid(Payload)').n
+if (notValidJson > 0) log.info("  web_orders.parquet: {} payloads are not valid JSON (cut off in transit): not typed, counted in manifest.json", notValidJson)
 if (typedItems != (webStats.items as long)) throw new IllegalStateException("web_orders: ${webStats.items} items in the payloads, ${typedItems} typed")
 run("COPY (SELECT * FROM web_orders ORDER BY WebOrderID) TO '${at('web_orders.parquet')}' (${PARQUET})")
 long webDiff = one("""SELECT (SELECT COUNT(*) FROM (SELECT * FROM read_parquet('${at('web_orders.parquet')}') EXCEPT ALL SELECT * FROM web_orders))
                            + (SELECT COUNT(*) FROM (SELECT * FROM web_orders EXCEPT ALL SELECT * FROM read_parquet('${at('web_orders.parquet')}'))) AS n""").n
 if (webDiff != 0) throw new IllegalStateException("web_orders.parquet reads back ${webDiff} rows different")
 fileRows['web_orders.parquet'] = webCount as int
-Map webInfo = [rows: webCount, items: typedItems, without_ship_to: noShipTo, qty_as_text: webStats.qty_as_text,
+Map webInfo = [rows: webCount, not_valid_json: notValidJson, items: typedItems, without_ship_to: noShipTo, qty_as_text: webStats.qty_as_text,
                unit_price_as_text: webStats.unit_price_as_text, unit_price_decimal_comma: webStats.unit_price_decimal_comma,
                schema: rowsOf("DESCRIBE SELECT * FROM read_parquet('${at('web_orders.parquet')}')").collect { "${it.column_name} ${it.column_type}".toString() }]
 log.info("  web_orders.parquet: {} orders, {} items ({} qty and {} unit_price sent as text, now typed)", webCount, typedItems, webStats.qty_as_text, webStats.unit_price_as_text)
 
 // ── 6. web orders as an API ─────────────────────────────────────────────────────────────────
 // GET api/web-orders.json, then follow page.next. The cursor names the last WebOrderID of the page before
-// (base64url of "after:<id>"), as cursor APIs do; "order" is the payload exactly as the web shop sent it.
+// (base64url of "after:<id>"), as cursor APIs do; "order" is the payload exactly as the web shop sent it — one that
+// is not valid JSON (cut off in transit) comes as a JSON string, so every page stays valid JSON.
 def cursorOf = { int id -> Base64.urlEncoder.withoutPadding().encodeToString("after:${id}".toString().getBytes('UTF-8')) }
 def STAMP = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
 List<String> page = []
@@ -602,7 +607,9 @@ def flush = { boolean more ->
     pageRel = nextRel
 }
 List<Integer> webIds = []
-mem.query('SELECT WebOrderID, OrderID, ReceivedAt, Payload FROM src_web ORDER BY WebOrderID') { ResultSet rs ->
+mem.query('''SELECT WebOrderID, OrderID, ReceivedAt,
+                    CASE WHEN json_valid(Payload) THEN Payload ELSE CAST(to_json(Payload) AS VARCHAR) END AS Payload
+             FROM src_web ORDER BY WebOrderID''') { ResultSet rs ->
     while (rs.next()) {
         if (page.size() == API_PAGE_SIZE) flush(true)
         lastId = rs.getInt(1)

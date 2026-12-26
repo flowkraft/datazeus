@@ -59,21 +59,30 @@ published: false
       Changing JSON in place (jsonb_set, the 577K question) stays out: the BOUNDARY above says querying.
 
     ── THE DATA, CHECKED 2026-12-26 on the shipped northwind_co.duckdb and PostgreSQL 16.2 ────────────
-    "WebOrders": 2,765 payloads, one per web order, 2020-01-04 to 2025-01-03, all valid JSON, stored as
-    TEXT (VARCHAR) on both engines — every query casts (::jsonb / ::JSON) first. The shape:
+    "WebOrders": 2,765 payloads, one per web order, 2020-01-04 to 2025-01-03, stored as TEXT (VARCHAR) on
+    both engines — every query casts (::jsonb / ::JSON) first, and 2 of them are not valid JSON. The shape:
       {"order_ref", "customer", "placed_at", "ship_to": {"city", "country"},
        "items": [{"sku", "qty", "unit_price", "discount"}]}
-    Planted, and counted:
+    Planted, and counted (the last three planted 2026-12-26 by the owner's call, from their own random
+    stream: every other table of the shipped file still compares row for row with the one before):
       ship_to MISSING .......................... 111 payloads (4%)   for (4)
-      items per payload ........................ 1 to 6, 6,919 in all   for (3)
+      items per payload ........................ 0 to 6, 6,898 in all   for (3)
       qty sent as TEXT ("60") .................. 253 items   (2), the cast that works
-      unit_price TEXT WITH A COMMA ("19,96") ... 294 items   (2), the cast that fails
-      sku "P0054" = ProductID 54 ............... all 6,919   a text-to-key join
-    THE CLOSER THAT PROVES IT: unnested and cleaned, every payload matches "Order Details" for its order —
-    2,765 of 2,765 orders, same lines, same gross amount. The lesson ends where the ETL course begins.
-    NOT IN THE DATA (say it in words, or plant it — the owner's call, it moves a checksum): a key present
-    with a JSON null, an empty array, a malformed payload (the 455K "is this valid JSON" question;
-    PostgreSQL 16 has IS JSON, DuckDB json_valid).
+      unit_price TEXT WITH A COMMA ("19,96") ... 293 items   (2), the cast that fails
+      sku "P0054" = ProductID 54 ............... all 6,898   a text-to-key join
+      ship_to PRESENT AND null ................. 34 payloads   for (4): -> gives a JSON null, not SQL NULL;
+                                                 ->> gives NULL for both; only ? (json_exists) tells them apart
+      items EMPTY ([]) ......................... 6 payloads, for orders that DO have lines (1 to 6)   for (3):
+                                                 an unnest / CROSS JOIN LATERAL drops them (2,763 valid payloads,
+                                                 2,757 after the unnest); LEFT JOIN LATERAL ... ON true keeps them
+      NOT VALID JSON (cut off in transit) ...... 2 payloads, WebOrderID 547 and 2180: ONE such row stops any
+                                                 query that parses every payload, on both engines (DuckDB
+                                                 "Malformed JSON", PostgreSQL "invalid input syntax for type
+                                                 json"). Filter first: PostgreSQL 16 IS JSON / pg_input_is_valid,
+                                                 DuckDB json_valid — the 455K "is this valid JSON" question
+    THE CLOSER THAT PROVES IT: unnested and cleaned, every valid payload with items matches "Order Details" for
+    its order — 2,757 of 2,757 orders, same lines, same gross amount; the other 8 are the 6 empty lists and the
+    2 broken payloads, each one found by name. The lesson ends where the ETL course begins.
     ENGINES: PostgreSQL 16.2 has no JSON_VALUE / JSON_TABLE (SQL standard, PostgreSQL 17+); DuckDB has
     json_value, ->, ->> and json_contains. The operators are the common core; say so.
 
