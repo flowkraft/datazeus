@@ -36,10 +36,49 @@ published: false
     Honest framing: in practice pivoting often happens in the BI tool or in pandas — say that, and
     say when doing it in SQL is right.
 
+    ── WHAT PEOPLE ACTUALLY ASK (Stack Overflow, top questions by votes, checked 2026-12-26) ──────────
+    The pivot is the most-viewed question shape in this whole series:
+      "Efficiently convert rows to columns" 1.56M views · "Convert rows to columns using PIVOT" 1.16M ·
+      "Simple way to transpose columns and rows" 936K · "Return pivot table output in MySQL" 500K ·
+      "Convert columns to rows" (UNPIVOT) 489K · "PostgreSQL crosstab query" 397K · "SQL Server dynamic
+      PIVOT" 375K · "Unpivot with column name" 347K · "Pivot without an aggregate" 283K · "Pivot multiple
+      columns" 269K · "Replace NULL with 0 in PIVOT" 176K · "Include NULL using UNPIVOT" 56K.
+    What those titles say people get wrong — each one a beat or a koan:
+      1. THE COLUMN LIST IS FIXED when the query is written ("dynamic pivot"). A value that turns up next
+         month is silently missing, not an error. Portable answer: list the values with a query first;
+         DuckDB's PIVOT finds them for you; PostgreSQL has no PIVOT keyword at all.
+      2. AN EMPTY CELL: NULL or 0? SUM(CASE ... END) without ELSE gives NULL where no row exists, COUNT
+         gives 0. Decide what the report means and COALESCE on purpose.
+      3. "PIVOT WITHOUT AN AGGREGATE" does not exist: one value per cell is still MAX(...) — and when a
+         cell really holds two values, MAX quietly picks the alphabetically biggest, not the latest.
+      4. UNPIVOT DROPS NULLs (SQL Server's UNPIVOT, and DuckDB's by default); UNION ALL or a VALUES list
+         keeps them. A missing ship date vanishes from the timeline instead of showing "not shipped".
+      5. THE COLUMN NAME AS A VALUE when unpivoting (the 347K question): the name becomes data.
+      6. TWO MEASURES PER PIVOT VALUE (orders AND revenue per channel): one CASE per measure.
+    Rows into ONE cell ("a comma-delimited list", 521K) is STRING_AGG, Series 2's: a one-line pointer.
+
+    ── THE DATA, CHECKED 2026-12-26 on the shipped northwind_co.duckdb and PostgreSQL 16.2 ────────────
+    Every case above has real rows in Company S; nothing else is needed:
+      "Orders"."Channel" x year: 4 x 5, no empty cell. Web grows 159 -> 985 orders a year while Sales rep
+        falls 920 -> 521: the trend IS the report.
+      "Orders"."Status" x year: 'Open' exists only in 2024 (105 orders, none in 2020-2023) — the empty
+        cells for (2), and the value a list written in 2023 would miss for (1).
+      "SalesTargets": 8 categories x 61 months (2020-01 to 2025-01), long format — target vs actual by
+        category is the business cross-tab.
+      "CustomerChanges": Attribute / NewValue rows (Segment 69, ContactName 43, City 42) are the key-value
+        table for (3); 15 customer-attribute pairs changed more than once, and for 7 of them MAX(NewValue)
+        is NOT the latest value.
+      "Orders" OrderDate / RequiredDate / ShippedDate unpivoted: 30,000 values, but 468 ShippedDate are
+        NULL, so DuckDB's UNPIVOT returns 29,532 — the trap in (4), measured.
+    ENGINES: DuckDB has PIVOT / UNPIVOT (dynamic columns, INCLUDE NULLS). PostgreSQL 16 has neither; its
+    crosstab() needs CREATE EXTENSION tablefunc (available, not installed in DataPallas's PostgreSQL), and
+    COUNT(*) FILTER (WHERE ...) is the readable PostgreSQL / DuckDB form of SUM(CASE ...). The portable
+    lesson stays SUM(CASE ...) and UNION ALL.
+
     ── PLACE IN THE SERIES ─────────────────────────────────────────────────
     LEVEL ●● of ●●●● — the gentlest step in Series 3, which is why it opens it.
     BUILDS ON: Series 2 · 05 (the portable pivot is SUM(CASE …)), 2 · 50 (subtotals).
-    SETS UP: Series 3 · 15 (a cohort grid is a pivot). Runs on Northwind; no bulk data needed.
+    SETS UP: Series 3 · 15 (a cohort grid is a pivot). Runs on Northwind Company S; no bulk data needed.
     Was 05 until the 2026-09-14 reorder.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────

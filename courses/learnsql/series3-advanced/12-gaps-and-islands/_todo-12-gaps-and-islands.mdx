@@ -40,7 +40,8 @@ published: false
     'Shipped' orders and no ship date form TWO islands:
       2024-03-04 to 2024-08-26    26 weeks    177 orders    the outage
       2024-10-28                   1 week       1 order     the lapse
-    Then the lesson's own examples: a customer's longest run of ordering months; gaps in "OrderID".
+    Then the lesson's own examples: a customer's longest run of ordering months; the missing numbers in
+    a sequence — NOT in "OrderID", which has no gap (the data block below says where they are).
     THE TRAP: a period with no rows at all is not a zero, it is missing — and it silently joins two runs
     into one. Series 2 · 10's spine first, then the islands.
 
@@ -49,6 +50,41 @@ published: false
     between them; fill missing periods before looking.
 
     DATA: NORTHWIND COMPANY S (schema northwind_co_s). No bulk data needed.
+
+    ── WHAT PEOPLE ACTUALLY ASK (Stack Overflow, top questions by votes, checked 2026-12-26) ──────────
+      "Trouble using ROW_NUMBER() OVER (PARTITION BY ...)" (restart on a value change) 188K views · "Get a
+      list of dates between two dates" 168K · "Missing sequence numbers" 151K · "Find gaps in sequential
+      numbering" 96K · "Find a gap in a running counter" 88K · "Fill missing dates in a range" 74K ·
+      "Detect consecutive date ranges" 66K · "Count consecutive days" 44K · "Smallest unused number" 42K ·
+      "Gaps between multiple date ranges" 42K · "Reset ROW_NUMBER on a data change" 33K · "Minimum
+      sequential days of access" (the streak question, 128 votes).
+    What people get wrong:
+      1. THE MISSING PERIOD (THE TRAP above): no row is not a zero row. Spine first.
+      2. DUPLICATES BREAK THE ROW_NUMBER TRICK: two orders on one day give two numbers for one date, the
+         difference shifts and one run becomes two. Distinct periods first (or DENSE_RANK).
+      3. "RESTART THE NUMBERING WHEN THE VALUE CHANGES" is a streak too: mark the change with LAG, number
+         the runs with a running SUM — way 2 above. Name it; it is the most-viewed form.
+      4. GAPS AND ISLANDS ARE ONE QUERY read two ways: the islands' ends are the gaps' edges (LEAD).
+      5. THE STEP: consecutive DAYS, WEEKS or NUMBERS — the difference trick needs the same unit on both
+         sides (date_diff in the period's unit, not raw dates).
+      Merging overlapping date ranges ("packing") is the related ask with no good example in this data:
+      leave it out, or give it one line.
+
+    ── THE DATA, CHECKED 2026-12-26 on the shipped northwind_co.duckdb ────────────────────────────────
+      THE OPENER, re-measured: exactly as written above (26 weeks / 177 orders, then 1 week / 1 order).
+      STREAKS: per customer, months with an order (cancelled ones left out): 23 customers have ONE island
+        (some all 60 months), the others 2 to 18; the longest runs go from 1 to 60 months. Enough variety
+        for "the longest streak" and "how many comebacks".
+      DUPLICATES, for (2): 819 customer-days with two or more orders.
+      COMPANY-LEVEL GAPS: 9 days in five years without a single order (orders arrive every day, weekends
+        too: 2,828 weekend orders) — a small, real "find the missing dates" answer.
+      MISSING NUMBERS: "OrderID" runs 1 to 10,000 with NO gap, "InvoiceID" 1 to 9,532, every other ID the
+        same — "find the missing numbers" on an ID returns nothing. The real version is the invoiced order
+        numbers: "Invoices"."OrderID" has 368 gaps (417 orders never invoiced, the longest run 4), each
+        one an order somebody should look at.
+      NOT USABLE for runs of the same value: "Channel" changes almost every order (average run 1.4 orders;
+        73 of 120 customers use all four channels), and an order's status history is one or two steps.
+        Use active / inactive months for (3).
 
     ── PLACE IN THE SERIES ─────────────────────────────────────────────────
     LEVEL ●●● of ●●●●. BUILDS ON: Series 2 · 10 (date_trunc, the spine), 2 · 20 (CTEs), 2 · 35 (ROW_NUMBER),

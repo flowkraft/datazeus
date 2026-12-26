@@ -31,10 +31,56 @@ published: false
     BOUNDARY: Data Modeling Series 2 · 42 owns the DECISION to store JSON at all. This owns
     querying it once that decision is made. Same word, two questions.
 
+    ── WHAT PEOPLE ACTUALLY ASK (Stack Overflow, top questions by votes, checked 2026-12-26) ──────────
+      PostgreSQL: "Modify fields inside JSON" 577K views · "Return a result set as a JSON array" 430K ·
+      "Query array elements inside JSON" 405K · "JSON array contains a string" 350K · "Query fields inside
+      JSON" 347K · "Convert a json string to text" 324K · "Explanation of JSONB" 273K · "JSON array into
+      rows" 248K · "Check if a key exists" 190K · "-> vs ->>" 148K · "Index on a JSON field" 134K ·
+      "Nested JSON" 124K · "Convert json to integer" 118K · "All keys of a JSON column" 111K ·
+      "Operator does not exist: json = json" 105K.
+      MySQL: "Test if a string is JSON" 455K · "Search JSON data" 419K · "Result table to a JSON array"
+      223K · "JSON array to rows" 160K · "Value without quotation marks" 76K. SQL Server: "Parse JSON in
+      T-SQL" 252K.
+    What people get wrong, in the order the lesson can fix it:
+      1. -> RETURNS JSON, ->> RETURNS TEXT. ship_to -> 'country' is "Finland" WITH the quotes; comparing it
+         to 'Finland' fails or errors (json = json). The "without quotation marks" questions are this.
+      2. JSON VALUES ARE TEXT UNTIL CAST, and the cast can fail: "60" casts to 60, "19,96" does not.
+         PostgreSQL stops the WHOLE query on one bad value; DuckDB's TRY_CAST returns NULL silently and a
+         SUM gets smaller without a word. Neither is right by default: clean it (REPLACE) or check first
+         (PostgreSQL 16: pg_input_is_valid; DuckDB: TRY_CAST, then count the NULLs).
+      3. AN ARRAY IS NOT ROWS until it is unnested (jsonb_array_elements / unnest). Most "query array
+         elements" and "array contains" questions are this step missing.
+      4. A MISSING KEY IS NOT AN ERROR, it is NULL — so a filter on it silently drops rows. "Does the key
+         exist" (? in PostgreSQL) and "is the value NULL" are different questions.
+      5. NESTED PATHS: one -> per level, or a path ($.ship_to.city, #>> '{ship_to,city}').
+      6. THE REVERSE — building JSON from rows (json_agg / json_object; 430K + 223K views) — is asked as
+         often as reading it. One beat or one koan: one order and its lines as a single document.
+      7. JSON vs JSONB and indexing a JSON field: one line each, PostgreSQL only; the index is 3 · 25's.
+      Changing JSON in place (jsonb_set, the 577K question) stays out: the BOUNDARY above says querying.
+
+    ── THE DATA, CHECKED 2026-12-26 on the shipped northwind_co.duckdb and PostgreSQL 16.2 ────────────
+    "WebOrders": 2,765 payloads, one per web order, 2020-01-04 to 2025-01-03, all valid JSON, stored as
+    TEXT (VARCHAR) on both engines — every query casts (::jsonb / ::JSON) first. The shape:
+      {"order_ref", "customer", "placed_at", "ship_to": {"city", "country"},
+       "items": [{"sku", "qty", "unit_price", "discount"}]}
+    Planted, and counted:
+      ship_to MISSING .......................... 111 payloads (4%)   for (4)
+      items per payload ........................ 1 to 6, 6,919 in all   for (3)
+      qty sent as TEXT ("60") .................. 253 items   (2), the cast that works
+      unit_price TEXT WITH A COMMA ("19,96") ... 294 items   (2), the cast that fails
+      sku "P0054" = ProductID 54 ............... all 6,919   a text-to-key join
+    THE CLOSER THAT PROVES IT: unnested and cleaned, every payload matches "Order Details" for its order —
+    2,765 of 2,765 orders, same lines, same gross amount. The lesson ends where the ETL course begins.
+    NOT IN THE DATA (say it in words, or plant it — the owner's call, it moves a checksum): a key present
+    with a JSON null, an empty array, a malformed payload (the 455K "is this valid JSON" question;
+    PostgreSQL 16 has IS JSON, DuckDB json_valid).
+    ENGINES: PostgreSQL 16.2 has no JSON_VALUE / JSON_TABLE (SQL standard, PostgreSQL 17+); DuckDB has
+    json_value, ->, ->> and json_contains. The operators are the common core; say so.
+
     ── PLACE IN THE SERIES ─────────────────────────────────────────────────
     LEVEL ●● of ●●●●. BUILDS ON: Series 1 · 07 (types — JSON is text until it is parsed),
     1 · 45 (a missing key is a NULL), Series 2 · 40 (text functions).
-    DATA: Northwind has no JSON column — curriculum.yaml's bulk-dataset note says what to decide.
+    DATA: Northwind Company S, "WebOrders"."Payload" (checked 2026-12-26, above).
     Was 15 until the 2026-09-14 reorder.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────

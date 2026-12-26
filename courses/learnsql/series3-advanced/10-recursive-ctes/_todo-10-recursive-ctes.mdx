@@ -27,14 +27,56 @@ published: false
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
     GOAL: walk a hierarchy of unknown depth.
     SQL: WITH RECURSIVE, the anchor and recursive terms, UNION ALL, a depth guard.
-    seed: bulk — needs the larger dataset; Northwind's 3-row Employees cannot demonstrate depth.
+    DATA: Northwind Company S "Employees" — 29 people, six levels, uneven branches and a planted loop
+    (checked 2026-12-26, below); Northwind's 3-row Employees could not demonstrate depth.
     Always show the termination condition. A recursive CTE without one is an outage.
+
+    ── WHAT PEOPLE ACTUALLY ASK (Stack Overflow, top questions by votes, checked 2026-12-26) ──────────
+      "MySQL hierarchical recursive query" 472K views · "Options for storing hierarchical data" 352K ·
+      "The maximum recursion 100 has been exhausted" 316K · "SQL Server CTE and recursion example" 239K ·
+      "UNION operator must have an equal number of expressions" 226K · "Simplest way to do a recursive
+      self-join" 141K · "Types don't match between the anchor and the recursive part" 109K · "CTE
+      recursion to get a tree hierarchy" 107K · "Fill missing dates" (recursive) 74K · "Oracle CONNECT BY
+      in PostgreSQL" 60K · "Getting all parent rows" 27K · "Recursive sum in a tree" 26K · "Counting
+      children" 18K · "How does a recursive CTE run, line by line?" 18K · "Prevent an infinite loop" 17K.
+    What people get wrong:
+      1. HOW IT RUNS: the anchor once, then the recursive part over ONLY the rows the last round added,
+         until a round adds none. Show the rounds as levels — the "line by line" question.
+      2. DOWN vs UP: everyone under a manager, and the chain from one person to the top, are the same CTE
+         with the join turned round. Teach both.
+      3. THE LOOP never stops by itself. Guards, weakest first: a depth limit; UNION instead of UNION ALL
+         (stops only when whole rows repeat — a depth or path column defeats it); a visited path;
+         PostgreSQL 14+'s CYCLE clause. SQL Server stops at 100 by default (MAXRECURSION), MySQL at 1000,
+         PostgreSQL and DuckDB never — "it worked on SQL Server" proves nothing.
+      4. TYPES: anchor and recursive part must agree column by column; a growing path string is the usual
+         victim (measured below).
+      5. WHAT TO DO WITH THE TREE: depth, the breadcrumb path, the output ordered as a tree (by path), a
+         headcount under each manager, and a number rolled up the tree (each manager's team sales).
+      6. ONE LINE EACH: it also generates rows (Series 2 · 10's month spine without generate_series), and
+         how a tree is STORED (adjacency list, closure table, nested sets) is Data Modeling's question.
+
+    ── THE DATA, CHECKED 2026-12-26 on the shipped northwind_co.duckdb and PostgreSQL 16.2 ────────────
+    "Employees" ("EmployeeID", "ReportsTo"): 29 rows, one root (1 Maya Bauer, CEO, ReportsTo NULL), no
+    orphans.
+      sales        1 -> 2, 3 (Sales Managers) -> 4..12 (reps) .................. 3 levels
+      finance      1 -> 14 -> 17 -> 21, 22 ...................................... 4 levels
+      operations   1 -> 13 -> 15 -> 18 -> 23 -> 25, 26  and  15 -> 19 -> 24 -> 27 .. 6 levels
+                   1 -> 13 -> 16 -> 20 (Transport Manager -> Driver) ............ 4 levels
+      the loop     28 <-> 29 (interim sales managers, 2024), outside the tree: a walk down from 1 never
+                   meets them; a walk up from 28 never ends without a guard (on PostgreSQL UNION stops it
+                   after 2 rows, CYCLE after 3).
+    Walk up from 25 (Warehouse Operative): 25 -> 23 -> 18 -> 15 -> 13 -> 1, five steps.
+    ROLL-UP: only reps 4..12 take orders (530 to 1,780 each), so team sales roll up 4..12 -> 2 / 3 -> 1,
+    and finance and operations show nothing — the honest zero of a roll-up.
+    THE TYPE TRAP, REAL ON POSTGRESQL: a path started from "Title" (varchar(30)) and grown with || fails
+    with "column 2 has type character varying(30) in non-recursive term but type character varying
+    overall". The fix is a CAST in the anchor. DuckDB accepts it — say which engine complains.
 
     ── PLACE IN THE SERIES ─────────────────────────────────────────────────
     LEVEL ●●● of ●●●●. BUILDS ON: Series 2 · 20 (WITH), 2 · 30 (the self-join it repeats level
     after level), 2 · 48 (UNION ALL joins the anchor to the recursive term).
     ALSO: it builds Series 2 · 10's date spine on engines without generate_series — say so.
-    DATA: seed: bulk, which is not built yet (see curriculum.yaml). Was 00 until the 2026-09-14 reorder.
+    DATA: Northwind Company S, no bulk data. Was 00 until the 2026-09-14 reorder.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:predict
