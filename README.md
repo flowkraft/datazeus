@@ -22,11 +22,11 @@ green when you get it right.
      The URL is https://datapallas.com/academy/<course>/<slug> and the title is the
      one in that course's curriculum.yaml — a wrong one here is a dead link in the most
      visible part of the page. -->
+- **2026-12-26** — [SQL Project: Subqueries, CTEs, Window Functions — A Real Business Case, End to End](https://datapallas.com/academy/learn-sql/project-a-real-business-question)  ·  *Intermediate SQL*
+- **2026-12-23** — [Median and Percentiles — WITHIN GROUP, and Why AVG Is Not the Answer](https://datapallas.com/academy/learn-sql/median-and-percentiles)  ·  *Intermediate SQL*
 - **2026-12-21** — [UPSERT & MERGE — Insert or Update in One Statement, and Loads You Can Run Twice](https://datapallas.com/academy/learn-sql/upsert-and-merge)  ·  *Intermediate SQL*
 - **2026-12-21** — [INSERT, UPDATE, DELETE & Transactions — Change the Data, Safely](https://datapallas.com/academy/learn-sql/insert-update-delete)  ·  *Intermediate SQL*
 - **2026-12-17** — [GROUPING SETS, ROLLUP & CUBE — Subtotals and Grand Totals in One Pass](https://datapallas.com/academy/learn-sql/grouping-sets-rollup-cube)  ·  *Intermediate SQL*
-- **2026-12-16** — [UNION, INTERSECT, EXCEPT — Stacking and Reconciling Result Sets](https://datapallas.com/academy/learn-sql/set-operations)  ·  *Intermediate SQL*
-- **2026-12-15** — [Window Functions III: Running Totals & Frames — ROWS vs RANGE](https://datapallas.com/academy/learn-sql/window-functions-iii)  ·  *Intermediate SQL*
 
 ⭐ **Star this repo** so you don't miss new lessons.
 
