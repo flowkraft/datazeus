@@ -692,6 +692,7 @@ class DatasetsSpec extends Specification {
         "academy-northwind-co-changes"    : true,
         "academy-northwind-co-raw-install": true,
         "academy-northwind-co-dw-install" : true,
+        "academy-northwind-co-bench-install": true,
         "academy-verify"                  : true,
         "academy-uninstall"               : true,
         "academy-library-install"         : false,
