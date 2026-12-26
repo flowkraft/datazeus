@@ -31,6 +31,9 @@ Map<String, Map<String, Object>> SIZES = [
     L : [WAREHOUSES: 6, COLD_ROOM_MINUTES: 15, VAN_MINUTES: 10],
     XL: [WAREHOUSES: 8, COLD_ROOM_MINUTES: 15, VAN_MINUTES: 10],
 ]
+// WEB VISITS (section 6): web shop sessions per Web order, on average, the one that places the order included. The
+// others buy nothing. The clickstream (WebEvents) is about 6 events per session.
+int WEB_SESSIONS_PER_WEB_ORDER = 6
 // ═════════════════════════════════════════════════════════════════════════════════════════════
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -69,11 +72,17 @@ Map<String, Map<String, Object>> SIZES = [
 //   TripOrders          (B) the orders on each trip, in stop order
 //   SensorReadings      (B) a time series: device, reading time, temperature, door open, a van's position, and when
 //                       the reading arrived (ReceivedAt: late when a van was out of coverage)
+//   WebSessions         (A) visits to the web shop: a signed-in customer or anonymous, device, country, where the
+//                       visitor came from, the landing page
+//   WebEvents           (A) the clickstream, to the second: page and product views, searches, cart adds and removes,
+//                       checkouts and purchases (each Web order's, at its CreatedAt), with each hit's browser, screen,
+//                       language and load time (a wide table); ReceivedAt late when a phone was offline
 //   _dataset_info       row counts and checksums, as in every academy schema
 //
 // KEYS AND INDEXES: primary keys only; the benchmark adds its own index sets (bench.sh --set indexes=…). NO FOREIGN KEYS.
 // LOADING: S takes batched INSERTs; M, L and XL stream their rows to a CSV file and load it with COPY, as the Company does.
-// SensorReadings, big already at S, takes COPY at every scale (ClickHouse: batched INSERTs, as always).
+// SensorReadings, WebSessions and WebEvents, big already at S, take COPY at every scale (ClickHouse: batched INSERTs,
+// as always).
 // ENGINES: PostgreSQL, DuckDB and ClickHouse, the engine the Company was installed on. Any other engine loads the
 // exported files instead (bench.sh export, then bench.sh load --from-files).
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -169,6 +178,8 @@ def moment = { Object v -> v == null ? null : v instanceof Timestamp ? ((Timesta
 def tsLiteral = { String v -> CH ? "toDateTime('${v}')".toString() : "TIMESTAMP '${v}'".toString() }
 // A TIMESTAMP column's day, read back: CAST(… AS DATE), as text on ClickHouse.
 def dayOf = { String expr, String name -> CH ? "toString(toDate(${expr})) AS \"${name}\"".toString() : "CAST(${expr} AS DATE) AS \"${name}\"".toString() }
+// Seconds from one TIMESTAMP to another.
+def secondsBetween = { String from, String to -> CH ? "dateDiff('second', ${from}, ${to})".toString() : vendor == 'DUCKDB' ? "date_diff('second', ${from}, ${to})".toString() : "EXTRACT(EPOCH FROM (${to} - ${from}))".toString() }
 // CREATE TABLE … AS SELECT: ClickHouse needs the table's engine.
 def ctas = { String table -> CH ? "CREATE TABLE ${T(table)} ENGINE = MergeTree ORDER BY tuple() AS".toString() : "CREATE TABLE ${T(table)} AS".toString() }
 
@@ -200,6 +211,8 @@ CREATE TABLE ${T('Devices')} ("DeviceID" INTEGER PRIMARY KEY, "Kind" VARCHAR(8) 
 CREATE TABLE ${T('DeliveryTrips')} ("TripID" INTEGER PRIMARY KEY, "DeviceID" INTEGER NOT NULL, "ShipperID" INTEGER NOT NULL, "WarehouseID" INTEGER NOT NULL, "ShipCountry" VARCHAR(15) NOT NULL, "DepartedAt" TIMESTAMP NOT NULL, "DeliveredAt" TIMESTAMP NOT NULL, "OrderCount" SMALLINT NOT NULL);
 CREATE TABLE ${T('TripOrders')} ("TripID" INTEGER NOT NULL, "OrderID" INTEGER NOT NULL, "StopNo" SMALLINT NOT NULL, PRIMARY KEY ("TripID", "OrderID"));
 CREATE TABLE ${T('SensorReadings')} ("DeviceID" INTEGER NOT NULL, "ReadingTime" TIMESTAMP NOT NULL, "TripID" INTEGER, "TemperatureC" DECIMAL(4,1) NOT NULL, "DoorOpen" BOOLEAN NOT NULL, "Latitude" DECIMAL(9,6), "Longitude" DECIMAL(9,6), "ReceivedAt" TIMESTAMP NOT NULL, PRIMARY KEY ("DeviceID", "ReadingTime"));
+CREATE TABLE ${T('WebSessions')} ("SessionID" INTEGER PRIMARY KEY, "CustomerID" VARCHAR(8), "Device" VARCHAR(8) NOT NULL, "Country" VARCHAR(15) NOT NULL, "Referrer" VARCHAR(10) NOT NULL, "LandingPage" VARCHAR(80) NOT NULL, "StartedAt" TIMESTAMP NOT NULL, "EndedAt" TIMESTAMP NOT NULL);
+CREATE TABLE ${T('WebEvents')} ("EventID" BIGINT PRIMARY KEY, "SessionID" INTEGER NOT NULL, "EventTime" TIMESTAMP NOT NULL, "ReceivedAt" TIMESTAMP NOT NULL, "EventType" VARCHAR(16) NOT NULL, "Page" VARCHAR(80) NOT NULL, "ProductID" INTEGER, "CategoryID" INTEGER, "Quantity" SMALLINT, "SearchTerm" VARCHAR(40), "OrderID" INTEGER, "Browser" VARCHAR(10) NOT NULL, "OS" VARCHAR(10) NOT NULL, "ScreenWidth" SMALLINT NOT NULL, "Language" VARCHAR(5) NOT NULL, "LoadMs" INTEGER, "ScrollPercent" SMALLINT);
 """
 DDL.split(';').collect { it.trim() }.findAll { it }.each { dbSql.execute(CH ? chDdl(it) : it) }
 
@@ -210,7 +223,7 @@ DDL.split(';').collect { it.trim() }.findAll { it }.each { dbSql.execute(CH ? ch
 //   BULK_LOAD true (M, L, XL) — rows go to a temporary CSV file, loaded in one COPY when the sink is closed
 //                               (PostgreSQL: COPY … FROM STDIN through the driver; DuckDB: COPY … FROM the file).
 // ClickHouse always takes batched INSERTs, 20,000 rows at a time (each batch is one INSERT, one part on disk).
-// openSink(table, cols, true) asks for the CSV file and COPY at every scale (SensorReadings, big already at S).
+// openSink(table, cols, true) asks for the CSV file and COPY at every scale (the tables big already at S).
 boolean CSV_SINK = BULK_LOAD && !CH
 int BATCH = CH ? 20_000 : 2000
 DateTimeFormatter TS_CSV = DateTimeFormatter.ofPattern('yyyy-MM-dd HH:mm:ss')
@@ -221,8 +234,21 @@ def csvValue = { v ->
     if (v instanceof Timestamp) return (v as Timestamp).toLocalDateTime().format(TS_CSV)
     return v.toString()                                    // integers, booleans, java.sql.Date (yyyy-MM-dd)
 }
+// ClickHouse: the driver keeps its HTTP connections in a pool, and one that sat there while a long read was open (or
+// the read's own) may already be closed by the server (keep_alive_timeout). A batch that fails that way never reached
+// the server, so it is sent again on a new connection, up to 3 tries; an error from the server itself is not retried.
 def flushBatch = { Map s ->
-    if (s.buf) dbSql.withBatch((s.buf as List).size(), s.sql as String) { ps -> (s.buf as List).each { ps.addBatch(CH ? (it as List).collect(chValue) : it) } }
+    if (s.buf) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                dbSql.withBatch((s.buf as List).size(), s.sql as String) { ps -> (s.buf as List).each { ps.addBatch(CH ? (it as List).collect(chValue) : it) } }
+                break
+            } catch (java.sql.SQLException e) {
+                if (!CH || attempt == 3 || !(e.message ?: '').startsWith('Query request failed')) throw e
+                log.warn("  {}: batch sent again after a dropped connection ({})", s.table, e.message)
+            }
+        }
+    }
     s.buf = []
 }
 def openSink = { String table, List<String> cols, boolean csv = CSV_SINK ->
@@ -768,7 +794,221 @@ trips.each { Trip t ->
 }
 closeSink(readingSink)
 
-// ── 6. checks: the install fails rather than leave tables that do not agree with the Company ───
+// ── 6. web visits (A) ────────────────────────────────────────────────────────────────────────
+// The web shop's clickstream. Every Web order was placed in a session of its customer, which ends with the purchase at
+// the order's CreatedAt. In it the customer looked at each product of the order and put it in the cart with the order's
+// quantity (now and then something else went in and came out again), looked at the cart, checked out and paid.
+// Around each Web order come WEB_SESSIONS_PER_WEB_ORDER - 1 sessions, on average, that buy nothing. A visitor, signed in
+// (a customer registered by then) or anonymous, lands, looks around, searches, sometimes fills a cart and leaves it,
+// now and then even at the checkout. These sessions start between the Web order before and this one, more by day than
+// by night, so the traffic follows the Web orders through the years. Sessions are numbered in the order they start, one
+// Web order's sessions at a time; events in the order they happen, session by session.
+// A session's device, browser, screen and language are the same on all its events. An anonymous visitor's country is
+// that of a random customer. Products are the Company's own, search terms are words of their names, and pages are the
+// shop's paths (/product/<ProductID>, /catalog/<category>, /search?q=<terms>, /cart, /checkout …).
+// PLANTED, counted in the install log: a phone out of coverage sends the rest of its session late (ReceivedAt 2–30
+// minutes after the session's last event), in 3% of phone sessions with 3 events or more. Every other event arrives
+// within 2 seconds.
+Random rV = rnd('WebSessions'), rE = rnd('WebEvents')
+List<List> webProducts = dbSql.rows("SELECT \"ProductID\", \"ProductName\", \"CategoryID\" FROM ${S('Products')} ORDER BY 1".toString())
+                              .collect { [it.ProductID as int, it.ProductName as String, it.CategoryID as int] }
+Map<Integer, List> productById = webProducts.collectEntries { [(it[0] as int): it] }
+Map<Integer, List<List>> productsIn = webProducts.groupBy { it[2] as int }
+Map<Integer, String> categoryPage = dbSql.rows("SELECT \"CategoryID\", \"CategoryName\" FROM ${S('Categories')} ORDER BY 1".toString())
+                                         .collectEntries { [(it.CategoryID as int): '/catalog/' + (it.CategoryName as String).toLowerCase().replaceAll('[^a-z]+', '-')] }
+List<Integer> categoryIds = categoryPage.keySet().toList()
+// The customers in the order they registered: a signed-in visitor is one registered by the session's start.
+List<List> customersByAge = dbSql.rows("""SELECT "CustomerID" AS "CustomerID", "Country" AS "Country", ${CH ? 'toString("CreatedAt")' : '"CreatedAt"'} AS "CreatedAt"
+                                          FROM ${S('Customers')} ORDER BY "CreatedAt", "CustomerID" """.toString())
+                                 .collect { [it.CustomerID as String, it.Country as String, moment(it.CreatedAt)] }
+Map<String, String> customerCountry = customersByAge.collectEntries { [(it[0]): it[1]] }
+def registeredBy = { LocalDateTime at ->                    // how many customers had registered by then
+    int lo = 0, hi = customersByAge.size()
+    while (lo < hi) {
+        int mid = (lo + hi) >>> 1
+        if ((customersByAge[mid][2] as LocalDateTime).isAfter(at)) { hi = mid } else { lo = mid + 1 }
+    }
+    lo
+}
+Map<String, String> LANGUAGE = ['United Kingdom': 'en-GB', 'Ireland': 'en-IE', 'USA': 'en-US', 'Canada': 'en-CA', 'Germany': 'de-DE', 'Austria': 'de-AT',
+    'Switzerland': 'de-CH', 'France': 'fr-FR', 'Belgium': 'fr-BE', 'Spain': 'es-ES', 'Mexico': 'es-MX', 'Argentina': 'es-AR', 'Venezuela': 'es-VE',
+    'Brazil': 'pt-BR', 'Portugal': 'pt-PT', 'Italy': 'it-IT', 'Netherlands': 'nl-NL', 'Denmark': 'da-DK', 'Sweden': 'sv-SE', 'Norway': 'nb-NO',
+    'Finland': 'fi-FI', 'Poland': 'pl-PL']
+Map<String, List<List<String>>> CLIENTS = [                // browser, OS
+    Desktop: [['Chrome', 'Windows'], ['Edge', 'Windows'], ['Firefox', 'Windows'], ['Chrome', 'macOS'], ['Safari', 'macOS'], ['Firefox', 'Linux']],
+    Mobile : [['Chrome', 'Android'], ['Samsung', 'Android'], ['Safari', 'iOS'], ['Safari', 'iOS']],
+    Tablet : [['Safari', 'iPadOS'], ['Chrome', 'Android']]]
+Map<String, List<Integer>> WIDTHS = [Desktop: [1280, 1366, 1440, 1536, 1920, 2560], Mobile: [360, 375, 390, 393, 412, 430], Tablet: [768, 810, 820, 1024]]
+Map<String, List<Integer>> LOAD_MS = [Desktop: [180, 1200], Mobile: [350, 3500], Tablet: [250, 2000]]   // a page's load time; 1 in 50 four times slower
+Map<String, Integer> BUYER_DEVICES = [Desktop: 75, Mobile: 18, Tablet: 7], VISITOR_DEVICES = [Desktop: 55, Mobile: 35, Tablet: 10]
+Map<String, Integer> BUYER_REFERRERS = [Direct: 50, Email: 25, Search: 15, Partner: 10], VISITOR_REFERRERS = [Search: 35, Direct: 25, Social: 15, Email: 15, Partner: 10]
+List<String> OTHER_PAGES = ['/delivery', '/offers', '/about', '/contact', '/account']
+int[] HOUR_WEIGHT = [2, 1, 1, 1, 1, 2, 4, 7, 9, 10, 10, 10, 9, 10, 10, 10, 9, 8, 7, 7, 6, 5, 4, 3] as int[]   // visits by hour of day, of 10
+Map<String, List<Integer>> DWELL = [page_view: [8, 120], product_view: [5, 90], search: [3, 25], add_to_cart: [4, 40], remove_from_cart: [4, 30],
+                                    checkout: [40, 400], purchase: [0, 0]]      // seconds until the next event
+Set<String> PAGES_LOADED = ['page_view', 'product_view', 'search', 'checkout', 'purchase'] as Set
+def weighted = { Random r, Map<String, Integer> mix ->
+    int x = r.nextInt(mix.values().sum() as int)
+    mix.find { String k, Integer v -> (x -= v) < 0 }.key
+}
+// An event: [type, page, ProductID, CategoryID, Quantity, SearchTerm, OrderID].
+def pageView = { String page, Integer category -> ['page_view', page, null, category, null, null, null] }
+def productView = { List p -> ['product_view', "/product/${p[0]}".toString(), p[0], p[2], null, null, null] }
+def cartEvent = { List p, int qty, boolean add -> [add ? 'add_to_cart' : 'remove_from_cart', "/product/${p[0]}".toString(), p[0], p[2], qty, null, null] }
+def searchEvent = { Random r, List p ->
+    List<String> words = (p[1] as String).toLowerCase().split(' ').toList()
+    String term = r.nextInt(10) < 7 ? words[-1] : words.join(' ')
+    ['search', "/search?q=${term.replace(' ', '+')}".toString(), null, null, null, term, null]
+}
+def checkoutEvent = { -> ['checkout', '/checkout', null, null, null, null, null] }
+def landingEvent = { Random r, String referrer ->
+    if (referrer == 'Email') return pageView('/offers', null)
+    if (referrer == 'Partner') return pageView('/catalog', null)
+    if (referrer == 'Direct') return pageView('/', null)
+    if (referrer == 'Social' || r.nextBoolean()) return productView(pick(r, webProducts) as List)
+    int category = pick(r, categoryIds) as int
+    pageView(categoryPage[category], category)
+}
+def dwell = { Random r, List e -> List<Integer> d = DWELL[e[0] as String]; between(r, d[0], d[1]) }
+def newSession = { String customer, String country, Map<String, Integer> deviceMix, Map<String, Integer> referrerMix ->
+    String device = weighted(rV, deviceMix)
+    List<String> client = pick(rV, CLIENTS[device]) as List<String>
+    [customer: customer, country: country, device: device, referrer: weighted(rV, referrerMix), browser: client[0], os: client[1],
+     width: pick(rV, WIDTHS[device]), language: rV.nextInt(10) < 8 ? (LANGUAGE[country] ?: 'en-GB') : 'en-GB']
+}
+// The session that places a Web order: its events end with the purchase at the order's CreatedAt.
+def buyingSession = { String customer, int orderId, LocalDateTime placed, List<List> lines ->
+    Map ws = newSession(customer, customerCountry[customer], BUYER_DEVICES, BUYER_REFERRERS)
+    List<List> steps = [landingEvent(rE, ws.referrer as String)]
+    List<List> bought = lines.collect { [productById[it[0] as int], it[1] as int] }
+    Collections.shuffle(bought, rE)
+    if (rE.nextInt(100) < 30) steps << searchEvent(rE, bought[0][0] as List)
+    List extra = null                                       // something else put in the cart and taken out again
+    if (rE.nextInt(100) < 15) {
+        List<List> others = productsIn[(bought[0][0] as List)[2] as int].findAll { List p -> !bought.any { it[0][0] == p[0] } }
+        if (others) extra = pick(rE, others) as List
+    }
+    int extraAt = extra ? rE.nextInt(bought.size()) : -1
+    int extraQty = extra ? between(rE, 1, 12) : 0
+    bought.eachWithIndex { List b, int i ->
+        List p = b[0] as List
+        if (rE.nextInt(100) < 25) steps << pageView(categoryPage[p[2] as int], p[2] as Integer)
+        steps << productView(p) << cartEvent(p, b[1] as int, true)
+        if (i == extraAt) steps << productView(extra) << cartEvent(extra, extraQty, true)
+    }
+    steps << pageView('/cart', null)
+    if (extra) steps << cartEvent(extra, extraQty, false)
+    steps << checkoutEvent() << ['purchase', '/checkout/done', null, null, null, null, orderId]
+    List<Integer> gaps = steps.collect { dwell(rE, it) }
+    LocalDateTime at = placed.minusSeconds((gaps.take(gaps.size() - 1).sum() as Integer).longValue())
+    ws.events = []
+    steps.eachWithIndex { List e, int i -> (ws.events as List) << [at, e]; at = at.plusSeconds(gaps[i]) }
+    ws
+}
+// A session that buys nothing.
+def browsingSession = { LocalDateTime start ->
+    int known = registeredBy(start)
+    List c = known > 0 && rV.nextInt(100) < 30 ? customersByAge[rV.nextInt(known)] : null
+    String country = c ? c[1] as String : (pick(rV, customersByAge) as List)[1] as String
+    Map ws = newSession(c ? c[0] as String : null, country, VISITOR_DEVICES, VISITOR_REFERRERS)
+    List<List> steps = [landingEvent(rE, ws.referrer as String)]
+    if (rE.nextInt(100) >= 40) {                            // 40% leave after the first page
+        List<List> cart = []
+        List last = steps[0][0] == 'product_view' ? productById[steps[0][2] as int] : null
+        int more = between(rE, 1, 12)
+        for (int k = 0; k < more; k++) {
+            int a = rE.nextInt(100)
+            if (a < 25) { int category = pick(rE, categoryIds) as int; steps << pageView(categoryPage[category], category); last = null }
+            else if (a < 60) { last = pick(rE, webProducts) as List; steps << productView(last) }
+            else if (a < 75) { steps << searchEvent(rE, pick(rE, webProducts) as List); last = null }
+            else if (a < 90 && last != null) { int qty = between(rE, 1, 24); steps << cartEvent(last, qty, true); cart << [last, qty]; last = null }
+            else { steps << pageView(pick(rE, OTHER_PAGES) as String, null); last = null }
+        }
+        if (cart && rE.nextInt(100) < 30) { List gone = cart[rE.nextInt(cart.size())]; steps << cartEvent(gone[0] as List, gone[1] as int, false) }
+        if (cart && rE.nextInt(100) < 40) { steps << pageView('/cart', null); if (rE.nextInt(100) < 35) steps << checkoutEvent() }
+    }
+    LocalDateTime at = start
+    ws.events = []
+    steps.each { List e -> (ws.events as List) << [at, e]; at = at.plusSeconds(dwell(rE, e)) }
+    ws
+}
+def visitTime = { LocalDateTime from, LocalDateTime to ->   // between two Web orders, more by day than by night
+    long span = ChronoUnit.SECONDS.between(from, to)
+    LocalDateTime at = to
+    for (int k = 0; k < 20; k++) {
+        at = from.plusSeconds((long) (rV.nextDouble() * span))
+        if (rV.nextInt(10) < HOUR_WEIGHT[at.hour]) break
+    }
+    at
+}
+Map sessionSink = openSink('WebSessions', ['SessionID', 'CustomerID', 'Device', 'Country', 'Referrer', 'LandingPage', 'StartedAt', 'EndedAt'], !CH)
+Map eventSink = openSink('WebEvents', ['EventID', 'SessionID', 'EventTime', 'ReceivedAt', 'EventType', 'Page', 'ProductID', 'CategoryID', 'Quantity',
+                                       'SearchTerm', 'OrderID', 'Browser', 'OS', 'ScreenWidth', 'Language', 'LoadMs', 'ScrollPercent'], !CH)
+long webSessions = 0, webEvents = 0, plantedLateEvents = 0
+Map<String, Long> funnel = [product: 0L, cart: 0L, checkout: 0L, purchase: 0L]     // sessions that got that far
+def emitSession = { Map ws ->
+    List<List> events = ws.events as List<List>
+    int n = events.size()
+    webSessions++
+    LocalDateTime first = events[0][0] as LocalDateTime, end = events[-1][0] as LocalDateTime
+    put(sessionSink, [webSessions as int, ws.customer, ws.device, ws.country, ws.referrer, (events[0][1] as List)[1], Timestamp.valueOf(first), Timestamp.valueOf(end)])
+    int lateFrom = ws.device == 'Mobile' && n >= 3 && rE.nextInt(100) < 3 ? between(rE, 1, n - 1) : n
+    LocalDateTime lateAt = end.plusMinutes(between(rE, 2, 30)).plusSeconds(rE.nextInt(60))
+    plantedLateEvents += n - lateFrom
+    Set<String> types = new HashSet<>()
+    events.eachWithIndex { List te, int i ->
+        LocalDateTime at = te[0] as LocalDateTime
+        List e = te[1] as List
+        String type = e[0] as String
+        types << type
+        List<Integer> ms = LOAD_MS[ws.device as String]
+        Integer load = type in PAGES_LOADED ? between(rE, ms[0], ms[1]) * (rE.nextInt(50) == 0 ? 4 : 1) : null
+        Integer scroll = type == 'page_view' || type == 'product_view' ? between(rE, 0, 10) * 10 : null
+        webEvents++
+        put(eventSink, [webEvents, webSessions as int, Timestamp.valueOf(at), Timestamp.valueOf(i >= lateFrom ? lateAt : at.plusSeconds(rE.nextInt(3))),
+                        type, e[1], e[2], e[3], e[4], e[5], e[6], ws.browser, ws.os, ws.width, ws.language, load, scroll])
+    }
+    if ('product_view' in types) funnel.product++
+    if ('add_to_cart' in types) funnel.cart++
+    if ('checkout' in types) funnel.checkout++
+    if ('purchase' in types) funnel.purchase++
+}
+// The Web orders as they stream in, by CreatedAt, with their lines; each order's sessions are made and written when the
+// next order begins.
+LocalDateTime prevPlaced = null, webPlaced = null
+Integer webOrder = null
+String webCustomer = null
+List<List> webLines = []
+def endWebOrder = {
+    if (webOrder == null) return
+    LocalDateTime from = prevPlaced ?: webPlaced.minusDays(2)
+    List<Map> group = []
+    int others = between(rV, 0, 2 * (WEB_SESSIONS_PER_WEB_ORDER - 1))
+    for (int k = 0; k < others; k++) group << browsingSession(visitTime(from, webPlaced))
+    group << buyingSession(webCustomer, webOrder, webPlaced, webLines)
+    group.sort { (it.events as List<List>)[0][0] as LocalDateTime }
+    group.each { emitSession(it) }
+    prevPlaced = webPlaced
+    webLines = []
+}
+eachRowStreamed("""SELECT o."OrderID" AS "OrderID", o."CustomerID" AS "CustomerID", ${CH ? 'toString(o."CreatedAt")' : 'o."CreatedAt"'} AS "CreatedAt",
+                          d."ProductID" AS "ProductID", d."Quantity" AS "Quantity"
+                   FROM ${S('Orders')} o JOIN ${S('Order Details')} d ON d."OrderID" = o."OrderID"
+                   WHERE o."Channel" = 'Web'
+                   ORDER BY o."CreatedAt", o."OrderID", d."ProductID" """.toString()) { r ->
+    int orderId = r.OrderID as int
+    if (webOrder != orderId) { endWebOrder(); webOrder = orderId; webCustomer = r.CustomerID as String; webPlaced = moment(r.CreatedAt) }
+    webLines << [r.ProductID as int, r.Quantity as int]
+}
+endWebOrder()
+closeSink(sessionSink)
+closeSink(eventSink)
+// For the checks: each session's cart, product by product, and the session of each purchase.
+String WEB_CART = """SELECT "SessionID", "ProductID", SUM(CASE WHEN "EventType" = 'add_to_cart' THEN "Quantity" ELSE -"Quantity" END) AS net
+                     FROM ${T('WebEvents')} WHERE "EventType" IN ('add_to_cart', 'remove_from_cart') GROUP BY "SessionID", "ProductID" """.toString()
+String WEB_BUYS = """SELECT "SessionID", "OrderID" FROM ${T('WebEvents')} WHERE "EventType" = 'purchase'""".toString()
+
+// ── 7. checks: the install fails rather than leave tables that do not agree with the Company ───
 Map<String, String> GATES = [
     'every product has exactly one attributes document, in its own category':
         """SELECT (SELECT COUNT(*) FROM ${S('Products')}) - (SELECT COUNT(*) FROM ${T('ProductAttributes')} a JOIN ${S('Products')} p ON p."ProductID" = a."ProductID" AND p."CategoryID" = a."CategoryID")
@@ -822,6 +1062,33 @@ Map<String, String> GATES = [
                           COUNT(*) OVER (PARTITION BY "DeviceID" ORDER BY "DepartedAt", "TripID" ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS earlier,
                           MAX("DeliveredAt") OVER (PARTITION BY "DeviceID" ORDER BY "DepartedAt", "TripID" ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS busy_until
                    FROM ${T('DeliveryTrips')}) x WHERE x.earlier > 0 AND x.busy_until >= x.departed)""",
+    'every Web order has exactly one purchase event, in a session of its own customer, at its CreatedAt; there are no other purchases, and only purchases name an order':
+        """SELECT ABS((SELECT COUNT(*) FROM ${S('Orders')} WHERE "Channel" = 'Web') - (SELECT COUNT(*) FROM ${T('WebEvents')} WHERE "EventType" = 'purchase'))
+                + (SELECT COUNT(*) FROM ${S('Orders')} WHERE "Channel" = 'Web')
+                - (SELECT COUNT(DISTINCT e."OrderID") FROM ${T('WebEvents')} e JOIN ${T('WebSessions')} s ON s."SessionID" = e."SessionID" JOIN ${S('Orders')} o ON o."OrderID" = e."OrderID"
+                   WHERE e."EventType" = 'purchase' AND o."Channel" = 'Web' AND s."CustomerID" = o."CustomerID" AND e."EventTime" = o."CreatedAt")
+                + (SELECT COUNT(*) FROM ${T('WebEvents')} WHERE "EventType" = 'purchase') - (SELECT COUNT(DISTINCT "OrderID") FROM ${T('WebEvents')} WHERE "EventType" = 'purchase')
+                + (SELECT COUNT(*) FROM (SELECT "SessionID" FROM ${T('WebEvents')} WHERE "EventType" = 'purchase' GROUP BY "SessionID" HAVING COUNT(*) > 1) x)
+                + (SELECT COUNT(*) FROM ${T('WebEvents')} WHERE ("OrderID" IS NOT NULL) <> ("EventType" = 'purchase'))""",
+    'in the session of each purchase the cart (added minus removed) holds exactly the order lines':
+        """SELECT (SELECT COUNT(*) FROM ${S('Order Details')} d JOIN ${S('Orders')} o ON o."OrderID" = d."OrderID" WHERE o."Channel" = 'Web')
+                + (SELECT COUNT(*) FROM (${WEB_CART}) c JOIN (${WEB_BUYS}) b ON b."SessionID" = c."SessionID" WHERE c.net <> 0)
+                - 2 * (SELECT COUNT(*) FROM (${WEB_CART}) c JOIN (${WEB_BUYS}) b ON b."SessionID" = c."SessionID"
+                       JOIN ${S('Order Details')} d ON d."OrderID" = b."OrderID" AND d."ProductID" = c."ProductID" WHERE c.net = d."Quantity")""",
+    'every session starts at its first event and ends at its last; product events name a real product of its category; most sessions buy nothing':
+        """SELECT (SELECT COUNT(*) FROM ${T('WebSessions')})
+                - (SELECT COUNT(*) FROM ${T('WebSessions')} s JOIN (SELECT "SessionID", MIN("EventTime") AS first_at, MAX("EventTime") AS last_at FROM ${T('WebEvents')} GROUP BY "SessionID") e
+                   ON e."SessionID" = s."SessionID" WHERE e.first_at = s."StartedAt" AND e.last_at = s."EndedAt")
+                + (SELECT COUNT(*) FROM ${T('WebEvents')}) - (SELECT COUNT(*) FROM ${T('WebEvents')} e JOIN ${T('WebSessions')} s ON s."SessionID" = e."SessionID")
+                + (SELECT COUNT(*) FROM ${T('WebEvents')} WHERE "ProductID" IS NOT NULL)
+                - (SELECT COUNT(*) FROM ${T('WebEvents')} e JOIN ${S('Products')} p ON p."ProductID" = e."ProductID" AND p."CategoryID" = e."CategoryID")
+                + (SELECT COUNT(*) FROM ${T('WebEvents')} WHERE ("ProductID" IS NOT NULL) <> ("EventType" IN ('product_view', 'add_to_cart', 'remove_from_cart'))
+                                                            OR ("Quantity" IS NOT NULL) <> ("EventType" IN ('add_to_cart', 'remove_from_cart')))
+                + CASE WHEN 2 * (SELECT COUNT(*) FROM ${T('WebEvents')} WHERE "EventType" = 'purchase') < (SELECT COUNT(*) FROM ${T('WebSessions')}) THEN 0 ELSE 1 END""",
+    'events arrive within 2 seconds, except the planted late ones':
+        """SELECT ABS((SELECT COUNT(*) FROM ${T('WebEvents')} WHERE ${secondsBetween('"EventTime"', '"ReceivedAt"')} > 60) - ${plantedLateEvents})
+                + (SELECT COUNT(*) FROM ${T('WebEvents')} WHERE "ReceivedAt" < "EventTime"
+                   OR (${secondsBetween('"EventTime"', '"ReceivedAt"')} > 2 AND ${secondsBetween('"EventTime"', '"ReceivedAt"')} <= 60))""",
 ]
 GATES.each { String what, String sql ->
     long off = count(sql)
@@ -866,7 +1133,7 @@ eachRowStreamed("""SELECT "DeviceID" AS "DeviceID", ${CH ? 'toString("ReadingTim
     log.info("  ok: {} ({})", g[0], g[1])
 }
 
-// ── 7. _dataset_info: counts and checksums (the same canonical form and checksums as the Company's) ──
+// ── 8. _dataset_info: counts and checksums (the same canonical form and checksums as the Company's) ──
 // The M, L and XL checksum. The same class sits in academy-northwind-co-install.groovy and academy-verify.groovy.
 @CompileStatic
 class RowSum {
@@ -895,7 +1162,7 @@ class RowSum {
     static String time(String iso) { iso.replace('T', ' ').padRight(19, ':00').substring(0, 19) }
 }
 List<String> TABLES = ['Warehouses', 'ProductAttributes', 'WarehouseStock', 'Accounts', 'Payments', 'LedgerEntries', 'LedgerLines',
-                       'Devices', 'DeliveryTrips', 'TripOrders', 'SensorReadings']
+                       'Devices', 'DeliveryTrips', 'TripOrders', 'SensorReadings', 'WebSessions', 'WebEvents']
 if (vendor == 'POSTGRES' && SCALE != 'S') TABLES.each { dbSql.execute("ANALYZE ${T(it)}".toString()) }
 String infoDdl = "CREATE TABLE ${T('_dataset_info')} (\"Dataset\" VARCHAR(40), \"Scale\" VARCHAR(2), \"TableName\" VARCHAR(40), \"RowCount\" INTEGER, \"Checksum\" VARCHAR(64))".toString()
 dbSql.execute(CH ? chDdl(infoDdl) : infoDdl)
@@ -934,3 +1201,5 @@ log.info("=== {} built from {}: {} warehouses, {} product documents, {} payments
          SCHEMA, SRC, warehouses.size(), products, paymentId, paidInParts, openWithPart, refunds)
 log.info("=== cold chain: {} devices ({} cold rooms, {} vans), {} trips, {} readings; planted {} breaches, {} gaps, {} late readings ===",
          devices.size(), rooms.size(), devices.size() - rooms.size(), trips.size(), readings, plantedBreaches, plantedGaps, plantedLate)
+log.info("=== web: {} sessions, {} events; funnel: {} with a product view, {} with a cart, {} with a checkout, {} purchases; planted {} late events ===",
+         webSessions, webEvents, funnel.product, funnel.cart, funnel.checkout, funnel.purchase, plantedLateEvents)
