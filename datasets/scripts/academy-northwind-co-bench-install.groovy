@@ -24,10 +24,12 @@ String SCALE = (params?.SCALE ?: 'S').toString().toUpperCase()
 // THE SIZES OF EACH SCALE. Only what is not a rate is listed here; every other volume follows the Company's own rows
 // (orders, customers, products) of the same scale, so the tables grow with the scale they are built from.
 Map<String, Map<String, Object>> SIZES = [
-    S : [WAREHOUSES: 3],
-    M : [WAREHOUSES: 4],
-    L : [WAREHOUSES: 6],
-    XL: [WAREHOUSES: 8],
+    // WAREHOUSES: how many of the warehouse sites (section 2) this scale has. COLD_ROOM_MINUTES, VAN_MINUTES: how often
+    // a cold room and a van send a reading (section 5); denser at the bigger scales, so S stays small.
+    S : [WAREHOUSES: 3, COLD_ROOM_MINUTES: 60, VAN_MINUTES: 30],
+    M : [WAREHOUSES: 4, COLD_ROOM_MINUTES: 30, VAN_MINUTES: 15],
+    L : [WAREHOUSES: 6, COLD_ROOM_MINUTES: 15, VAN_MINUTES: 10],
+    XL: [WAREHOUSES: 8, COLD_ROOM_MINUTES: 15, VAN_MINUTES: 10],
 ]
 // ═════════════════════════════════════════════════════════════════════════════════════════════
 
@@ -61,10 +63,17 @@ Map<String, Map<String, Object>> SIZES = [
 //   LedgerEntries       (C) double-entry bookkeeping: one entry per invoice, payment, refund and stock receipt,
 //   LedgerLines             numbered by date; each entry's lines balance (debits = credits), to the 1/100 of a cent
 //                           (costs are UnitCost × quantity, exact)
+//   Devices             (B) the cold chain's sensors: each warehouse's cold rooms (room 1 a freezer, the others
+//                       chillers) and the shippers' refrigerated vans
+//   DeliveryTrips       (B) a van's trip with chilled orders: shipper, warehouse, country, departed, delivered
+//   TripOrders          (B) the orders on each trip, in stop order
+//   SensorReadings      (B) a time series: device, reading time, temperature, door open, a van's position, and when
+//                       the reading arrived (ReceivedAt: late when a van was out of coverage)
 //   _dataset_info       row counts and checksums, as in every academy schema
 //
 // KEYS AND INDEXES: primary keys only; the benchmark adds its own index sets (bench.sh --set indexes=…). NO FOREIGN KEYS.
 // LOADING: S takes batched INSERTs; M, L and XL stream their rows to a CSV file and load it with COPY, as the Company does.
+// SensorReadings, big already at S, takes COPY at every scale (ClickHouse: batched INSERTs, as always).
 // ENGINES: PostgreSQL, DuckDB and ClickHouse, the engine the Company was installed on. Any other engine loads the
 // exported files instead (bench.sh export, then bench.sh load --from-files).
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -76,6 +85,7 @@ String DATASET = 'northwind_co_bench'
 String SRC = "northwind_co_${SCALE.toLowerCase()}".toString()
 String SCHEMA = "${DATASET}_${SCALE.toLowerCase()}".toString()
 int WAREHOUSES = SIZE.WAREHOUSES as int
+int COLD_ROOM_MINUTES = SIZE.COLD_ROOM_MINUTES as int, VAN_MINUTES = SIZE.VAN_MINUTES as int
 boolean BULK_LOAD = SCALE != 'S'
 
 // ── deterministic helpers ────────────────────────────────────────────────────────────────────
@@ -154,6 +164,11 @@ def chValue = { v ->
 // LocalDate from DuckDB; day() makes each a LocalDate.
 def dateCol = { String alias, String col -> CH ? "toString(${alias}.\"${col}\") AS \"${col}\"".toString() : "${alias}.\"${col}\"".toString() }
 def day = { Object v -> v == null ? null : v instanceof java.sql.Date ? ((java.sql.Date) v).toLocalDate() : v instanceof CharSequence ? LocalDate.parse(v.toString()) : v as LocalDate }
+// The same for a TIMESTAMP column (java.sql.Timestamp or LocalDateTime; text on ClickHouse), and a TIMESTAMP literal.
+def moment = { Object v -> v == null ? null : v instanceof Timestamp ? ((Timestamp) v).toLocalDateTime() : v instanceof CharSequence ? LocalDateTime.parse(v.toString().replace(' ', 'T')) : v as LocalDateTime }
+def tsLiteral = { String v -> CH ? "toDateTime('${v}')".toString() : "TIMESTAMP '${v}'".toString() }
+// A TIMESTAMP column's day, read back: CAST(… AS DATE), as text on ClickHouse.
+def dayOf = { String expr, String name -> CH ? "toString(toDate(${expr})) AS \"${name}\"".toString() : "CAST(${expr} AS DATE) AS \"${name}\"".toString() }
 // CREATE TABLE … AS SELECT: ClickHouse needs the table's engine.
 def ctas = { String table -> CH ? "CREATE TABLE ${T(table)} ENGINE = MergeTree ORDER BY tuple() AS".toString() : "CREATE TABLE ${T(table)} AS".toString() }
 
@@ -181,6 +196,10 @@ CREATE TABLE ${T('Accounts')} ("AccountID" INTEGER PRIMARY KEY, "AccountName" VA
 CREATE TABLE ${T('Payments')} ("PaymentID" INTEGER PRIMARY KEY, "InvoiceID" INTEGER NOT NULL, "OrderID" INTEGER NOT NULL, "CustomerID" VARCHAR(8) NOT NULL, "Kind" VARCHAR(8) NOT NULL, "Method" VARCHAR(15) NOT NULL, "PaymentDate" DATE NOT NULL, "Amount" DECIMAL(19,2) NOT NULL, "ReturnMovementID" INTEGER);
 CREATE TABLE ${T('LedgerEntries')} ("EntryID" INTEGER PRIMARY KEY, "EntryDate" DATE NOT NULL, "SourceType" VARCHAR(8) NOT NULL, "SourceID" INTEGER NOT NULL);
 CREATE TABLE ${T('LedgerLines')} ("EntryID" INTEGER NOT NULL, "LineNo" SMALLINT NOT NULL, "AccountID" INTEGER NOT NULL, "Debit" DECIMAL(19,4) NOT NULL, "Credit" DECIMAL(19,4) NOT NULL, PRIMARY KEY ("EntryID", "LineNo"));
+CREATE TABLE ${T('Devices')} ("DeviceID" INTEGER PRIMARY KEY, "Kind" VARCHAR(8) NOT NULL, "WarehouseID" INTEGER, "ShipperID" INTEGER, "Label" VARCHAR(50) NOT NULL, "Serial" VARCHAR(10) NOT NULL, "InstalledDate" DATE NOT NULL, "TargetMinC" DECIMAL(4,1) NOT NULL, "TargetMaxC" DECIMAL(4,1) NOT NULL, "ReadingMinutes" SMALLINT NOT NULL);
+CREATE TABLE ${T('DeliveryTrips')} ("TripID" INTEGER PRIMARY KEY, "DeviceID" INTEGER NOT NULL, "ShipperID" INTEGER NOT NULL, "WarehouseID" INTEGER NOT NULL, "ShipCountry" VARCHAR(15) NOT NULL, "DepartedAt" TIMESTAMP NOT NULL, "DeliveredAt" TIMESTAMP NOT NULL, "OrderCount" SMALLINT NOT NULL);
+CREATE TABLE ${T('TripOrders')} ("TripID" INTEGER NOT NULL, "OrderID" INTEGER NOT NULL, "StopNo" SMALLINT NOT NULL, PRIMARY KEY ("TripID", "OrderID"));
+CREATE TABLE ${T('SensorReadings')} ("DeviceID" INTEGER NOT NULL, "ReadingTime" TIMESTAMP NOT NULL, "TripID" INTEGER, "TemperatureC" DECIMAL(4,1) NOT NULL, "DoorOpen" BOOLEAN NOT NULL, "Latitude" DECIMAL(9,6), "Longitude" DECIMAL(9,6), "ReceivedAt" TIMESTAMP NOT NULL, PRIMARY KEY ("DeviceID", "ReadingTime"));
 """
 DDL.split(';').collect { it.trim() }.findAll { it }.each { dbSql.execute(CH ? chDdl(it) : it) }
 
@@ -191,6 +210,7 @@ DDL.split(';').collect { it.trim() }.findAll { it }.each { dbSql.execute(CH ? ch
 //   BULK_LOAD true (M, L, XL) — rows go to a temporary CSV file, loaded in one COPY when the sink is closed
 //                               (PostgreSQL: COPY … FROM STDIN through the driver; DuckDB: COPY … FROM the file).
 // ClickHouse always takes batched INSERTs, 20,000 rows at a time (each batch is one INSERT, one part on disk).
+// openSink(table, cols, true) asks for the CSV file and COPY at every scale (SensorReadings, big already at S).
 boolean CSV_SINK = BULK_LOAD && !CH
 int BATCH = CH ? 20_000 : 2000
 DateTimeFormatter TS_CSV = DateTimeFormatter.ofPattern('yyyy-MM-dd HH:mm:ss')
@@ -205,9 +225,9 @@ def flushBatch = { Map s ->
     if (s.buf) dbSql.withBatch((s.buf as List).size(), s.sql as String) { ps -> (s.buf as List).each { ps.addBatch(CH ? (it as List).collect(chValue) : it) } }
     s.buf = []
 }
-def openSink = { String table, List<String> cols ->
-    Map s = [table: table, cols: cols, n: 0L]
-    if (CSV_SINK) {
+def openSink = { String table, List<String> cols, boolean csv = CSV_SINK ->
+    Map s = [table: table, cols: cols, n: 0L, csv: csv]
+    if (csv) {
         s.file = File.createTempFile("${SCHEMA}-", '.csv')
         s.out = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(s.file as File), 'UTF-8'), 1 << 20)
     } else {
@@ -218,11 +238,11 @@ def openSink = { String table, List<String> cols ->
 }
 def put = { Map s, List row ->
     s.n = (s.n as long) + 1
-    if (CSV_SINK) { Writer w = s.out as Writer; w.write(row.collect(csvValue).join(',')); w.write('\n') }
+    if (s.csv) { Writer w = s.out as Writer; w.write(row.collect(csvValue).join(',')); w.write('\n') }
     else { (s.buf as List) << row; if ((s.buf as List).size() == BATCH) flushBatch(s) }
 }
 def closeSink = { Map s ->
-    if (CSV_SINK) {
+    if (s.csv) {
         (s.out as Writer).close()
         File f = s.file as File
         String target = "${T(s.table as String)} (${(s.cols as List<String>).collect { q(it) }.join(', ')})"
@@ -252,9 +272,9 @@ def putWhileReading = { Map s, List row -> if (CSV_SINK || CH) put(s, row) else 
 def readingDone = { Map s -> held.each { put(s, it) }; held.clear() }
 
 // ── 2. Warehouses ────────────────────────────────────────────────────────────────────────────
-// Bristol first: the central warehouse every scale has. Then the regional ones, in the order a growing wholesaler
-// would open them (its biggest customer countries first); a scale takes the first WAREHOUSES of them. Positions are
-// the cities' own, to six decimals; the delivery vans of the cold chain start from them.
+// Bristol first: the central warehouse every scale has. Then the regional ones, in the order they opened; a scale
+// takes the first WAREHOUSES of them. Positions are the cities' own, to six decimals; the delivery vans of the cold
+// chain start from them.
 List<List> WAREHOUSE_SITES = [
     // city, country, latitude, longitude (in millionths of a degree)
     ['Bristol', 'United Kingdom', 51_454_500, -2_587_900],
@@ -541,7 +561,214 @@ post('Receipt', """JOIN ${S('StockMovements')} m ON m."MovementID" = e."SourceID
 dbSql.execute("DROP TABLE ${T('_stage_invoice_cost')}".toString())
 log.info("  LedgerLines: {} rows", count("SELECT COUNT(*) FROM ${T('LedgerLines')}"))
 
-// ── 5. checks: the install fails rather than leave tables that do not agree with the Company ───
+// ── 5. the cold chain (B) ────────────────────────────────────────────────────────────────────
+// The cold-chain monitoring went live on 2024-01-01: the devices read from then to the Company's last day.
+//   COLD ROOMS  each warehouse has ColdRooms of them, room 1 a freezer (-25..-18 °C), the others chillers (0..5 °C);
+//               each reads every COLD_ROOM_MINUTES, a door opened now and then in working hours.
+//   VAN TRIPS   every order with a chilled line (Dairy Products, Meat/Poultry, Seafood) shipped in 2024 to a European
+//               country leaves on its ShippedDate in a refrigerated van of its shipper: one trip per shipper, day,
+//               country and delivery day, at most VAN_CAPACITY orders, from the warehouse in that country if this
+//               scale has one, otherwise from Bristol. A trip is delivered on the courier's DeliveredDate where a
+//               confirmation within 10 days of shipping exists, otherwise after the country's road transit days. The
+//               van reads every VAN_MINUTES from departure to delivery, with its position on the way (a straight line
+//               to the country's first city), and is back for another trip after the same transit days. Orders to the
+//               Americas go by air or sea, so they have no van trip; nor have orders whose ship date was never
+//               recorded (the Speedy Express outage).
+// PLANTED, counted in the install log; the checks below find exactly them and nothing else:
+//   breaches  a van climbing above 8.0 °C for a while (a door left open, a unit failing): 2% of trips, 6% in
+//             June–August. Nothing else ever goes above 8.0 °C (a freezer above -15.0 °C).
+//   gaps      a device sending nothing for a while: 0–2 outages per cold room (3–24 hours), 1% of trips (6–24
+//             readings, never on a breach trip, so every breach can be seen)
+//   late      a van out of coverage sending a block of 3–12 readings late (ReceivedAt 5–15 minutes after the block's
+//             last reading): 3% of trips. Every other reading arrives 2–40 seconds after it was taken.
+int VAN_CAPACITY = 20
+LocalDateTime MONITORING_FROM = LocalDateTime.of(2024, 1, 1, 0, 0)
+Map<String, List<Integer>> ROAD = [   // country: its first city's latitude and longitude (millionths of a degree), road transit days from Bristol
+    'United Kingdom': [51_507_351, -127_758, 1], 'Ireland': [53_349_804, -6_260_310, 2], 'France': [48_856_613, 2_352_222, 2],
+    'Belgium': [50_850_346, 4_351_721, 2], 'Netherlands': [52_367_573, 4_904_139, 2], 'Germany': [52_520_008, 13_404_954, 2],
+    'Switzerland': [47_376_888, 8_541_694, 2], 'Denmark': [55_676_098, 12_568_337, 2], 'Austria': [48_208_176, 16_373_819, 3],
+    'Italy': [45_464_203, 9_189_982, 3], 'Spain': [40_416_775, -3_703_790, 3], 'Poland': [52_229_675, 21_012_230, 3],
+    'Sweden': [59_329_323, 18_068_581, 3], 'Norway': [59_913_868, 10_752_245, 3], 'Portugal': [38_722_252, -9_139_337, 4],
+    'Finland': [60_169_857, 24_938_379, 4]]
+Map<String, List> warehouseIn = warehouses.collectEntries { [(it[4]): it] }
+def clamp = { int v, int lo, int hi -> Math.max(lo, Math.min(hi, v)) }
+
+// The trips, from the orders as they stream in, a block of one day, shipper and country at a time.
+class Trip { int id, shipper, transit, device; List warehouse; String country; LocalDateTime departed, delivered; List<Integer> orders }
+Random rT = rnd('DeliveryTrips')
+List<Trip> trips = []
+List<List> block = []
+LocalDate blockDay = null
+int blockShipper = 0
+String blockCountry = null
+def endBlock = {
+    if (!block) return
+    List wh = warehouseIn[blockCountry] ?: warehouses[0]
+    int transit = warehouseIn[blockCountry] ? 1 : (ROAD[blockCountry][2] as int)
+    Map<LocalDate, List<Integer>> byDelivery = new TreeMap<>()
+    block.each { List b ->
+        LocalDate confirmed = b[1] as LocalDate
+        LocalDate d = confirmed != null && !confirmed.isBefore(blockDay) && !confirmed.isAfter(blockDay.plusDays(10)) ? confirmed : blockDay.plusDays(transit)
+        byDelivery.computeIfAbsent(d) { [] } << (b[0] as Integer)
+    }
+    byDelivery.each { LocalDate d, List<Integer> ids ->
+        ids.collate(VAN_CAPACITY).each { List<Integer> chunk ->
+            LocalDateTime departed = blockDay.atTime(6 + rT.nextInt(4), rT.nextInt(60))
+            LocalDateTime delivered = d.atTime(9 + rT.nextInt(8), rT.nextInt(60))
+            if (delivered.isBefore(departed.plusHours(3))) delivered = departed.plusHours(3)
+            trips << new Trip(id: trips.size() + 1, shipper: blockShipper, transit: transit, warehouse: wh, country: blockCountry,
+                              departed: departed, delivered: delivered, orders: chunk)
+        }
+    }
+    block.clear()
+}
+// The orders that go by van (Orders o): a chilled line, shipped in 2024, to a country on the road map.
+String VAN_ORDERS = """o."ShippedDate" >= ${tsLiteral('2024-01-01 00:00:00')} AND o."ShippedDate" < ${tsLiteral('2025-01-01 00:00:00')}
+                     AND o."ShipCountry" IN (${ROAD.keySet().collect { "'${it}'" }.join(', ')})
+                     AND o."OrderID" IN (SELECT d."OrderID" FROM ${S('Order Details')} d JOIN ${S('Products')} p ON p."ProductID" = d."ProductID" WHERE p."CategoryID" IN (4, 6, 8))""".toString()
+eachRowStreamed("""SELECT o."OrderID" AS "OrderID", o."ShipVia" AS "ShipVia", ${dayOf('o."ShippedDate"', 'ShippedDay')}, o."ShipCountry" AS "ShipCountry",
+                          ${CH ? 'toString(c.delivered)' : 'c.delivered'} AS "Confirmed"
+                   FROM ${S('Orders')} o LEFT JOIN (SELECT "OrderID", MIN("DeliveredDate") AS delivered FROM ${S('CourierConfirmations')} GROUP BY "OrderID") c ON c."OrderID" = o."OrderID"
+                   WHERE ${VAN_ORDERS}
+                   ORDER BY o."ShippedDate", o."ShipVia", o."ShipCountry", o."OrderID"${CH ? ' SETTINGS join_use_nulls = 1' : ''}""".toString()) { r ->
+    LocalDate d = day(r.ShippedDay)
+    int shipper = r.ShipVia as int
+    String country = r.ShipCountry as String
+    if (block && (d != blockDay || shipper != blockShipper || country != blockCountry)) endBlock()
+    blockDay = d; blockShipper = shipper; blockCountry = country
+    block << [r.OrderID as Integer, day(r.Confirmed)]
+}
+endBlock()
+
+// The vans: each trip, in order of departure, takes its shipper's first van that is back, or a new one.
+Map<Integer, List<LocalDateTime>> backAt = new TreeMap<>()
+Map<Trip, Integer> vanOf = [:]
+trips.sort(false) { Trip a, Trip b -> a.departed <=> b.departed ?: a.id <=> b.id }.each { Trip t ->
+    List<LocalDateTime> vans = backAt.computeIfAbsent(t.shipper) { [] }
+    int v = vans.findIndexOf { !it.isAfter(t.departed) }
+    if (v < 0) { vans << null; v = vans.size() - 1 }
+    vans[v] = t.delivered.plusDays(t.transit)
+    vanOf[t] = v
+}
+
+// Devices: the cold rooms, warehouse by warehouse, then the vans, shipper by shipper.
+Random rD = rnd('Devices')
+Map<Integer, String> shipperName = dbSql.rows("SELECT \"ShipperID\", \"CompanyName\" FROM ${S('Shippers')} ORDER BY 1".toString()).collectEntries { [(it.ShipperID as int): it.CompanyName as String] }
+List<List> devices = []
+List<List> rooms = []                                      // [device id, freezer?]
+warehouses.each { List w ->
+    (1..(w[8] as int)).each { int room ->
+        boolean freezer = room == 1
+        int id = devices.size() + 1
+        devices << [id, freezer ? 'Freezer' : 'Chiller', w[0], null, "${w[3]} ${freezer ? 'freezer' : 'chiller'} ${room}".toString(), String.format('CR-%05d', id),
+                    java.sql.Date.valueOf(LocalDate.of(2023, 11, 1).plusDays(rD.nextInt(61))), freezer ? dec(-250, 1) : dec(0, 1), freezer ? dec(-180, 1) : dec(50, 1), COLD_ROOM_MINUTES]
+        rooms << [id, freezer]
+    }
+}
+Map<String, Integer> vanDevice = [:]
+backAt.each { int shipper, List vans ->
+    (0..<vans.size()).each { int v ->
+        int id = devices.size() + 1
+        devices << [id, 'Van', null, shipper, "${shipperName[shipper]} van ${v + 1}".toString(), String.format('VN-%05d', id),
+                    java.sql.Date.valueOf(LocalDate.of(2023, 12, 1).plusDays(rD.nextInt(31))), dec(0, 1), dec(50, 1), VAN_MINUTES]
+        vanDevice["${shipper}/${v}".toString()] = id
+    }
+}
+trips.each { Trip t -> t.device = vanDevice["${t.shipper}/${vanOf[t]}".toString()] }
+insert('Devices', ['DeviceID', 'Kind', 'WarehouseID', 'ShipperID', 'Label', 'Serial', 'InstalledDate', 'TargetMinC', 'TargetMaxC', 'ReadingMinutes'], devices)
+Map tripSink = openSink('DeliveryTrips', ['TripID', 'DeviceID', 'ShipperID', 'WarehouseID', 'ShipCountry', 'DepartedAt', 'DeliveredAt', 'OrderCount'])
+Map stopSink = openSink('TripOrders', ['TripID', 'OrderID', 'StopNo'])
+trips.each { Trip t ->
+    put(tripSink, [t.id, t.device, t.shipper, t.warehouse[0], t.country, Timestamp.valueOf(t.departed), Timestamp.valueOf(t.delivered), t.orders.size()])
+    t.orders.eachWithIndex { Integer o, int i -> put(stopSink, [t.id, o, i + 1]) }
+}
+closeSink(tripSink)
+closeSink(stopSink)
+
+// The readings. Temperatures are drawn in tenths of a degree and stored as exact DECIMALs.
+Random rR = rnd('SensorReadings')
+// The one big table already at S (a year of readings): COPY at every scale, except on ClickHouse.
+Map readingSink = openSink('SensorReadings', ['DeviceID', 'ReadingTime', 'TripID', 'TemperatureC', 'DoorOpen', 'Latitude', 'Longitude', 'ReceivedAt'], !CH)
+long readings = 0, plantedGaps = 0, plantedLate = 0, plantedBreaches = 0
+def onTime = { LocalDateTime t -> Timestamp.valueOf(t.plusSeconds(2 + rR.nextInt(39))) }
+int roomReadings = (int) (ChronoUnit.MINUTES.between(MONITORING_FROM, LAST_DAY.plusDays(1).atStartOfDay()).intdiv(COLD_ROOM_MINUTES))
+rooms.each { List room ->
+    int id = room[0] as int
+    boolean freezer = room[1] as boolean
+    List<List<Integer>> outages = []
+    int planned = rR.nextInt(3)
+    for (int k = 0; k < planned; k++) {
+        int len = (between(rR, 3, 24) * 60).intdiv(COLD_ROOM_MINUTES) as int
+        int from = between(rR, 10, roomReadings - len - 10)
+        outages << [from, from + len]
+    }
+    List<List<Integer>> kept = []
+    outages.sort { it[0] }.each { o -> if (!kept || o[0] > kept[-1][1] + 1) kept << o }
+    plantedGaps += kept.size()
+    int tenths = freezer ? between(rR, -230, -190) : between(rR, 15, 40)
+    for (int i = 0; i < roomReadings; i++) {
+        tenths = freezer ? clamp(tenths + between(rR, -2, 2), -240, -185) : clamp(tenths + between(rR, -1, 1), 10, 45)
+        LocalDateTime t = MONITORING_FROM.plusMinutes((long) i * COLD_ROOM_MINUTES)
+        boolean door = t.hour >= 7 && t.hour < 19 && rR.nextInt(100) < (freezer ? 2 : 3)
+        int shown = door ? tenths + (freezer ? between(rR, 5, 20) : between(rR, 3, 10)) : tenths
+        if (kept.any { i >= it[0] && i < it[1] }) continue
+        put(readingSink, [id, Timestamp.valueOf(t), null, dec(shown, 1), door, null, null, onTime(t)])
+        readings++
+    }
+}
+trips.each { Trip t ->
+    List<LocalDateTime> times = []
+    for (LocalDateTime x = t.departed; !x.isAfter(t.delivered); x = x.plusMinutes(VAN_MINUTES)) times << x
+    int n = times.size()
+    boolean breach = rR.nextInt(100) < (t.departed.monthValue in 6..8 ? 6 : 2) && n >= 16
+    int breachAt = breach ? between(rR, n.intdiv(4), Math.min((3 * n).intdiv(4), n - 10)) : -1   // room to climb above 8.0 °C
+    int peak = breach ? between(rR, 85, 120) : 0
+    int hold = breach ? between(rR, 1, 3) : 0
+    int gapFrom = -1, gapTo = -1
+    if (!breach && n >= 40 && rR.nextInt(100) < 1) {
+        int len = between(rR, 6, Math.min(24, n.intdiv(3)))
+        gapFrom = between(rR, 3, n - len - 3)
+        gapTo = gapFrom + len
+    }
+    long wLat = t.warehouse[5].movePointRight(6).longValueExact(), wLon = t.warehouse[6].movePointRight(6).longValueExact()
+    long dLat = ROAD[t.country][0] as long, dLon = ROAD[t.country][1] as long
+    List<List> rows = []
+    int tenths = 0
+    for (int i = 0; i < n; i++) {
+        if (i == 0) tenths = between(rR, 55, 65)                                        // loading: doors open, still warm
+        else if (breach && i >= breachAt && hold > 0) {
+            if (tenths < peak) { tenths = Math.min(tenths + between(rR, 10, 20), peak) } else { hold-- }
+        }
+        else if (tenths > 45) tenths -= between(rR, 6, 10)                                // cooling down
+        else tenths = clamp(tenths + between(rR, -2, 2), 20, 45)
+        boolean door = i == 0 || i == n - 1
+        int shown = i == n - 1 && i > 0 ? tenths + between(rR, 3, 10) : tenths           // unloading
+        long lat = wLat + Math.floorDiv((dLat - wLat) * i, (long) (n - 1)) + between(rR, -1500, 1500)
+        long lon = wLon + Math.floorDiv((dLon - wLon) * i, (long) (n - 1)) + between(rR, -1500, 1500)
+        if (i >= gapFrom && i < gapTo) continue
+        rows << [t.device, times[i], t.id, dec(shown, 1), door, dec(lat, 6), dec(lon, 6), null]
+    }
+    if (gapFrom >= 0) plantedGaps++
+    if (breach) plantedBreaches++
+    int lateFrom = -1, lateTo = -1
+    if (rows.size() >= 20 && rR.nextInt(100) < 3) {
+        int len = between(rR, 3, 12)
+        lateFrom = between(rR, 1, rows.size() - len - 1)
+        lateTo = lateFrom + len
+        plantedLate += len
+    }
+    LocalDateTime lateArrival = lateFrom >= 0 ? (rows[lateTo - 1][1] as LocalDateTime).plusMinutes(between(rR, 5, 15)).plusSeconds(rR.nextInt(60)) : null
+    rows.eachWithIndex { List row, int i ->
+        LocalDateTime at = row[1] as LocalDateTime
+        row[7] = i >= lateFrom && i < lateTo ? Timestamp.valueOf(lateArrival) : onTime(at)
+        row[1] = Timestamp.valueOf(at)
+        put(readingSink, row)
+    }
+    readings += rows.size()
+}
+closeSink(readingSink)
+
+// ── 6. checks: the install fails rather than leave tables that do not agree with the Company ───
 Map<String, String> GATES = [
     'every product has exactly one attributes document, in its own category':
         """SELECT (SELECT COUNT(*) FROM ${S('Products')}) - (SELECT COUNT(*) FROM ${T('ProductAttributes')} a JOIN ${S('Products')} p ON p."ProductID" = a."ProductID" AND p."CategoryID" = a."CategoryID")
@@ -575,14 +802,71 @@ Map<String, String> GATES = [
     'receivables in the ledger = invoiced (Amount + Freight) - paid, to the cent':
         """SELECT ABS((SELECT SUM("Debit" - "Credit") FROM ${T('LedgerLines')} WHERE "AccountID" = ${RECEIVABLES})
                    - (SELECT SUM("Amount" + "Freight") FROM ${S('Invoices')}) + (SELECT SUM("Amount") FROM ${T('Payments')} WHERE "Kind" = 'Payment')) * 100""",
+    'every chilled order shipped in 2024 to a country on the road map is on exactly one van trip, which left that day with its shipper for its country; OrderCount counts them':
+        """SELECT ABS((SELECT COUNT(*) FROM ${S('Orders')} o WHERE ${VAN_ORDERS}) - (SELECT COUNT(*) FROM ${T('TripOrders')}))
+                + (SELECT COUNT(*) FROM ${T('TripOrders')}) - (SELECT COUNT(DISTINCT "OrderID") FROM ${T('TripOrders')})
+                + (SELECT COUNT(*) FROM ${T('TripOrders')})
+                - (SELECT COUNT(*) FROM ${T('TripOrders')} x JOIN ${T('DeliveryTrips')} t ON t."TripID" = x."TripID" JOIN ${S('Orders')} o ON o."OrderID" = x."OrderID"
+                   WHERE ${VAN_ORDERS} AND CAST(o."ShippedDate" AS DATE) = CAST(t."DepartedAt" AS DATE) AND o."ShipVia" = t."ShipperID" AND o."ShipCountry" = t."ShipCountry")
+                + (SELECT COUNT(*) FROM ${T('DeliveryTrips')} t LEFT JOIN (SELECT "TripID", COUNT(*) AS n FROM ${T('TripOrders')} GROUP BY "TripID") x ON x."TripID" = t."TripID"
+                   WHERE x.n IS NULL OR x.n <> t."OrderCount" OR t."OrderCount" > ${VAN_CAPACITY})""",
+    'every trip is delivered after it left, on the day the courier confirmed where a confirmation came within 10 days':
+        """SELECT (SELECT COUNT(*) FROM ${T('DeliveryTrips')} WHERE "DeliveredAt" <= "DepartedAt")
+                + (SELECT COUNT(*) FROM ${T('TripOrders')} x JOIN ${T('DeliveryTrips')} t ON t."TripID" = x."TripID"
+                   JOIN (SELECT "OrderID", MIN("DeliveredDate") AS delivered FROM ${S('CourierConfirmations')} GROUP BY "OrderID") c ON c."OrderID" = x."OrderID"
+                   WHERE c.delivered >= CAST(t."DepartedAt" AS DATE) AND c.delivered <= CAST(t."DepartedAt" AS DATE) + 10 AND c.delivered <> CAST(t."DeliveredAt" AS DATE))""",
+    'every trip is in a van of its own shipper, and no van is on two trips at once':
+        """SELECT (SELECT COUNT(*) FROM ${T('DeliveryTrips')})
+                - (SELECT COUNT(*) FROM ${T('DeliveryTrips')} t JOIN ${T('Devices')} d ON d."DeviceID" = t."DeviceID" WHERE d."Kind" = 'Van' AND d."ShipperID" = t."ShipperID")
+                + (SELECT COUNT(*) FROM (SELECT "DepartedAt" AS departed,
+                          COUNT(*) OVER (PARTITION BY "DeviceID" ORDER BY "DepartedAt", "TripID" ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS earlier,
+                          MAX("DeliveredAt") OVER (PARTITION BY "DeviceID" ORDER BY "DepartedAt", "TripID" ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS busy_until
+                   FROM ${T('DeliveryTrips')}) x WHERE x.earlier > 0 AND x.busy_until >= x.departed)""",
 ]
 GATES.each { String what, String sql ->
     long off = count(sql)
     if (off != 0) throw new IllegalStateException("Bench check failed — ${what} (off by ${off}). The Company is fine; this script has a bug.")
     log.info("  ok: {}", what)
 }
+// The readings, read back in one pass: regular except the planted gaps, late only where planted, above 8.0 °C only on
+// the planted breach trips (a freezer never above -15.0 °C), every van reading inside its own trip.
+Map<Integer, List> deviceById = devices.collectEntries { [(it[0] as Integer): it] }
+Map<Integer, Trip> tripById = trips.collectEntries { [(it.id): it] }
+long irregular = 0, late = 0, outOfTrip = 0, roomTooWarm = 0, unordered = 0
+Set<Integer> warmTrips = new HashSet<>()
+Integer lastDevice = null, lastTrip = null
+LocalDateTime lastTime = null
+BigDecimal WARM = dec(80, 1), FREEZER_WARM = dec(-150, 1)
+eachRowStreamed("""SELECT "DeviceID" AS "DeviceID", ${CH ? 'toString("ReadingTime")' : '"ReadingTime"'} AS "ReadingTime", "TripID" AS "TripID",
+                          "TemperatureC" AS "TemperatureC", ${CH ? 'toString("ReceivedAt")' : '"ReceivedAt"'} AS "ReceivedAt"
+                   FROM ${T('SensorReadings')} ORDER BY "DeviceID", "ReadingTime" """.toString()) { r ->
+    Integer device = r.DeviceID as Integer, tripId = r.TripID as Integer
+    LocalDateTime at = moment(r.ReadingTime), received = moment(r.ReceivedAt)
+    BigDecimal c = r.TemperatureC as BigDecimal
+    List d = deviceById[device]
+    if (device == lastDevice && !at.isAfter(lastTime)) unordered++
+    if (device == lastDevice && tripId == lastTrip && ChronoUnit.MINUTES.between(lastTime, at) != (d[9] as long)) irregular++
+    if (ChronoUnit.SECONDS.between(at, received) > 240) late++
+    if (d[1] == 'Van') {
+        Trip t = tripById[tripId]
+        if (t == null || t.device != device || at.isBefore(t.departed) || at.isAfter(t.delivered)) outOfTrip++
+        if (c > WARM) warmTrips << tripId
+    } else {
+        if (tripId != null) outOfTrip++
+        if (c > (d[1] == 'Freezer' ? FREEZER_WARM : WARM)) roomTooWarm++
+    }
+    lastDevice = device; lastTrip = tripId; lastTime = at
+}
+[['readings come every ReadingMinutes, except in the planted gaps', irregular, plantedGaps],
+ ['readings arrive within 4 minutes, except the planted late ones', late, plantedLate],
+ ['van readings go above 8.0 °C only on the planted breach trips', (long) warmTrips.size(), plantedBreaches],
+ ['every van reading is inside its own trip, no cold room reading names a trip, and no device sends two readings at once', outOfTrip + unordered, 0L],
+ ['no cold room goes above its limit (a freezer -15.0 °C, a chiller 8.0 °C)', roomTooWarm, 0L]].each { List g ->
+    if (g[1] != g[2]) throw new IllegalStateException("Bench check failed — ${g[0]} (found ${g[1]}, planted ${g[2]}). The Company is fine; this script has a bug.")
+    log.info("  ok: {} ({})", g[0], g[1])
+}
 
-// ── 6. _dataset_info: counts and checksums (the same canonical form and checksums as the Company's) ──
+// ── 7. _dataset_info: counts and checksums (the same canonical form and checksums as the Company's) ──
 // The M, L and XL checksum. The same class sits in academy-northwind-co-install.groovy and academy-verify.groovy.
 @CompileStatic
 class RowSum {
@@ -610,7 +894,8 @@ class RowSum {
     }
     static String time(String iso) { iso.replace('T', ' ').padRight(19, ':00').substring(0, 19) }
 }
-List<String> TABLES = ['Warehouses', 'ProductAttributes', 'WarehouseStock', 'Accounts', 'Payments', 'LedgerEntries', 'LedgerLines']
+List<String> TABLES = ['Warehouses', 'ProductAttributes', 'WarehouseStock', 'Accounts', 'Payments', 'LedgerEntries', 'LedgerLines',
+                       'Devices', 'DeliveryTrips', 'TripOrders', 'SensorReadings']
 if (vendor == 'POSTGRES' && SCALE != 'S') TABLES.each { dbSql.execute("ANALYZE ${T(it)}".toString()) }
 String infoDdl = "CREATE TABLE ${T('_dataset_info')} (\"Dataset\" VARCHAR(40), \"Scale\" VARCHAR(2), \"TableName\" VARCHAR(40), \"RowCount\" INTEGER, \"Checksum\" VARCHAR(64))".toString()
 dbSql.execute(CH ? chDdl(infoDdl) : infoDdl)
@@ -647,3 +932,5 @@ insert('_dataset_info', ['Dataset', 'Scale', 'TableName', 'RowCount', 'Checksum'
 
 log.info("=== {} built from {}: {} warehouses, {} product documents, {} payments ({} invoices paid in parts, {} unpaid with a part payment, {} refunds) ===",
          SCHEMA, SRC, warehouses.size(), products, paymentId, paidInParts, openWithPart, refunds)
+log.info("=== cold chain: {} devices ({} cold rooms, {} vans), {} trips, {} readings; planted {} breaches, {} gaps, {} late readings ===",
+         devices.size(), rooms.size(), devices.size() - rooms.size(), trips.size(), readings, plantedBreaches, plantedGaps, plantedLate)
