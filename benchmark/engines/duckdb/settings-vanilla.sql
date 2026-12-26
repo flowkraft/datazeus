@@ -1,0 +1,2 @@
+-- vanilla: DuckDB's defaults. Only its memory_limit is set, to the engine's --mem, by every bench connection:
+-- that is the container's limit, as PostgreSQL's container has one, not tuning.
