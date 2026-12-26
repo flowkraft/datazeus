@@ -7,11 +7,13 @@
 
 import groovy.transform.CompileStatic
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.security.MessageDigest
 import java.sql.Timestamp
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
 // SCALE — 'S', 'M', 'L' or 'XL', the same as the installed Northwind Company it is built from: northwind_co_s becomes
@@ -49,6 +51,16 @@ Map<String, Map<String, Object>> SIZES = [
 //                       regional ones, WAREHOUSES per scale, with their cold rooms and their position
 //   ProductAttributes   (E) one JSON document per product whose keys differ per category and per product: allergens,
 //                       storage temperature, shelf life, alcohol %, fat %, catch method … (a document store's data)
+//   WarehouseStock      (C) each product's stock per warehouse, adding up to Products.UnitsInStock: the rows an
+//                       order-entry workload updates all the time (hot rows)
+//   Accounts            (C) a small chart of accounts: cash, receivables, inventory, revenue, freight income, refunds,
+//                       cost of goods sold
+//   Payments            (C) the money: an invoice paid in one go or in parts (the last part on Invoices.PaidDate), part
+//                       payments on unpaid invoices, refunds of returned items (Kind 'Refund', pointing at the Return
+//                       movement); the method follows the order's channel
+//   LedgerEntries       (C) double-entry bookkeeping: one entry per invoice, payment, refund and stock receipt,
+//   LedgerLines             numbered by date; each entry's lines balance (debits = credits), to the 1/100 of a cent
+//                           (costs are UnitCost × quantity, exact)
 //   _dataset_info       row counts and checksums, as in every academy schema
 //
 // KEYS AND INDEXES: primary keys only; the benchmark adds its own index sets (bench.sh --set indexes=…). NO FOREIGN KEYS.
@@ -75,6 +87,16 @@ def q = { String name -> "\"${name}\"".toString() }
 def T = { String table -> "${SCHEMA}.\"${table}\"".toString() }
 def S = { String table -> "${SRC}.\"${table}\"".toString() }
 def count = { String sql -> (dbSql.firstRow(sql.toString()).values().first() as Number).longValue() }
+LocalDate LAST_DAY = LocalDate.of(2024, 12, 31)                                  // "today" in the Company
+// Reads a big table in pieces: PostgreSQL otherwise fetches every row into memory before the first one is seen.
+def eachRowStreamed = { String sql, Closure c ->
+    if (vendor != 'POSTGRES') { dbSql.eachRow(sql, c); return }
+    def conn = dbSql.connection
+    boolean autoCommit = conn.autoCommit
+    conn.autoCommit = false
+    try { dbSql.withStatement { it.fetchSize = 10_000 }; dbSql.eachRow(sql, c) }
+    finally { dbSql.withStatement { it.fetchSize = 0 }; conn.commit(); conn.autoCommit = autoCommit }
+}
 
 // ── ClickHouse ──────────────────────────────────────────────────────────────────────────────
 // The tables are written once, in the DDL PostgreSQL and DuckDB share, and translated for ClickHouse, as in
@@ -128,6 +150,12 @@ def chValue = { v ->
     if (v instanceof GString) return v.toString()
     return v
 }
+// A DATE column read back: as text on ClickHouse (for the same reason), as java.sql.Date from PostgreSQL and as
+// LocalDate from DuckDB; day() makes each a LocalDate.
+def dateCol = { String alias, String col -> CH ? "toString(${alias}.\"${col}\") AS \"${col}\"".toString() : "${alias}.\"${col}\"".toString() }
+def day = { Object v -> v == null ? null : v instanceof java.sql.Date ? ((java.sql.Date) v).toLocalDate() : v instanceof CharSequence ? LocalDate.parse(v.toString()) : v as LocalDate }
+// CREATE TABLE … AS SELECT: ClickHouse needs the table's engine.
+def ctas = { String table -> CH ? "CREATE TABLE ${T(table)} ENGINE = MergeTree ORDER BY tuple() AS".toString() : "CREATE TABLE ${T(table)} AS".toString() }
 
 // ── 0. the source must be there, and be what it says it is ─────────────────────────────────────
 List srcInfo
@@ -148,6 +176,11 @@ if (CH) {
 String DDL = """
 CREATE TABLE ${T('Warehouses')} ("WarehouseID" INTEGER PRIMARY KEY, "WarehouseName" VARCHAR(40) NOT NULL, "Kind" VARCHAR(10) NOT NULL, "City" VARCHAR(15) NOT NULL, "Country" VARCHAR(15) NOT NULL, "Latitude" DECIMAL(9,6) NOT NULL, "Longitude" DECIMAL(9,6) NOT NULL, "FloorAreaM2" INTEGER NOT NULL, "ColdRooms" SMALLINT NOT NULL);
 CREATE TABLE ${T('ProductAttributes')} ("ProductID" INTEGER PRIMARY KEY, "CategoryID" INTEGER NOT NULL, "Attributes" VARCHAR(1000) NOT NULL);
+CREATE TABLE ${T('WarehouseStock')} ("ProductID" INTEGER NOT NULL, "WarehouseID" INTEGER NOT NULL, "UnitsInStock" INTEGER NOT NULL, "Bin" VARCHAR(8) NOT NULL, PRIMARY KEY ("ProductID", "WarehouseID"));
+CREATE TABLE ${T('Accounts')} ("AccountID" INTEGER PRIMARY KEY, "AccountName" VARCHAR(30) NOT NULL, "AccountType" VARCHAR(10) NOT NULL, "NormalSide" VARCHAR(6) NOT NULL);
+CREATE TABLE ${T('Payments')} ("PaymentID" INTEGER PRIMARY KEY, "InvoiceID" INTEGER NOT NULL, "OrderID" INTEGER NOT NULL, "CustomerID" VARCHAR(8) NOT NULL, "Kind" VARCHAR(8) NOT NULL, "Method" VARCHAR(15) NOT NULL, "PaymentDate" DATE NOT NULL, "Amount" DECIMAL(19,2) NOT NULL, "ReturnMovementID" INTEGER);
+CREATE TABLE ${T('LedgerEntries')} ("EntryID" INTEGER PRIMARY KEY, "EntryDate" DATE NOT NULL, "SourceType" VARCHAR(8) NOT NULL, "SourceID" INTEGER NOT NULL);
+CREATE TABLE ${T('LedgerLines')} ("EntryID" INTEGER NOT NULL, "LineNo" SMALLINT NOT NULL, "AccountID" INTEGER NOT NULL, "Debit" DECIMAL(19,4) NOT NULL, "Credit" DECIMAL(19,4) NOT NULL, PRIMARY KEY ("EntryID", "LineNo"));
 """
 DDL.split(';').collect { it.trim() }.findAll { it }.each { dbSql.execute(CH ? chDdl(it) : it) }
 
@@ -211,6 +244,12 @@ def insert = { String table, List<String> cols, List<List> rows ->
     rows.each { put(s, it) }
     closeSink(s)
 }
+// Rows made while another query's rows are being read go straight to the CSV file (M, L, XL) or to ClickHouse. At S
+// on PostgreSQL and DuckDB they are held until that read ends (S is small), so that no INSERT runs on the connection
+// while the read is still open.
+List<List> held = []
+def putWhileReading = { Map s, List row -> if (CSV_SINK || CH) put(s, row) else held << row }
+def readingDone = { Map s -> held.each { put(s, it) }; held.clear() }
 
 // ── 2. Warehouses ────────────────────────────────────────────────────────────────────────────
 // Bristol first: the central warehouse every scale has. Then the regional ones, in the order a growing wholesaler
@@ -373,13 +412,169 @@ dbSql.eachRow("SELECT \"ProductID\", \"ProductName\", \"CategoryID\" FROM ${S('P
 }
 closeSink(s)
 
-// ── 4. checks: the install fails rather than leave tables that do not agree with the Company ───
+// ── 4. payments and ledger (C) ───────────────────────────────────────────────────────────────
+// WarehouseStock: each product's Products.UnitsInStock split over the warehouses, about half in Bristol, each with a
+// bin (aisle-bay-level). The split is in whole units, so the parts add up exactly.
+Random rS = rnd('WarehouseStock')
+List<List> stock = []
+dbSql.rows("SELECT \"ProductID\", \"UnitsInStock\" FROM ${S('Products')} ORDER BY \"ProductID\"".toString()).each { r ->
+    int units = r.UnitsInStock as int
+    List<Integer> weights = (1..<WAREHOUSES).collect { between(rS, 10, 30) }
+    weights.add(0, between(rS, 20, 40) * (WAREHOUSES - 1))
+    int total = weights.sum() as int
+    List<Integer> parts = weights.collect { (((long) units) * it).intdiv(total) as int }
+    parts[0] += units - (parts.sum() as int)
+    parts.eachWithIndex { int u, int i ->
+        stock << [r.ProductID, i + 1, u, "${(char) (65 + rS.nextInt(12))}-${String.format('%02d', 1 + rS.nextInt(40))}-${1 + rS.nextInt(5)}".toString()]
+    }
+}
+insert('WarehouseStock', ['ProductID', 'WarehouseID', 'UnitsInStock', 'Bin'], stock)
+
+// Accounts: the chart the ledger posts to. NormalSide is the side that increases the account.
+int CASH = 1000, RECEIVABLES = 1100, INVENTORY = 1200, REVENUE = 4000, FREIGHT = 4100, REFUNDS = 4900, COGS = 5000
+insert('Accounts', ['AccountID', 'AccountName', 'AccountType', 'NormalSide'], [
+    [CASH, 'Cash', 'Asset', 'Debit'], [RECEIVABLES, 'Receivables', 'Asset', 'Debit'], [INVENTORY, 'Inventory', 'Asset', 'Debit'],
+    [REVENUE, 'Revenue', 'Revenue', 'Credit'], [FREIGHT, 'Freight income', 'Revenue', 'Credit'], [REFUNDS, 'Refunds', 'Revenue', 'Debit'],
+    [COGS, 'Cost of goods sold', 'Expense', 'Debit']])
+
+// Payments. An invoice's total due is its Amount + Freight (the customer pays the delivery too). A paid invoice is paid
+// in one go (85%), in two parts (12%) or three (3%); the earlier parts fall between the invoice and its PaidDate, the
+// last on PaidDate. An unpaid invoice has one part payment in 15% of cases, within 60 days and by the Company's last
+// day. One invoice is paid one way, the method drawn by the order's channel. Then the refunds: each Return movement on
+// a paid invoice gives back the returned quantity at the line's net price, 1–10 days after the later of the return and
+// the payment (by the last day). Returns on unpaid or not yet invoiced orders get no refund: nothing was paid.
+Map<String, List<List>> METHODS = [
+    'Web'      : [['Card', 90], ['Bank transfer', 10]],
+    'Phone'    : [['Card', 50], ['Bank transfer', 50]],
+    'EDI'      : [['Bank transfer', 70], ['Direct debit', 30]],
+    'Sales rep': [['Bank transfer', 60], ['Direct debit', 25], ['Cheque', 15]],
+]
+Random rP = rnd('Payments')
+def method = { String channel ->
+    List<List> ms = METHODS[channel] ?: [['Bank transfer', 1]]
+    int x = rP.nextInt(ms.sum { it[1] as int } as int)
+    for (List m : ms) { x -= m[1] as int; if (x < 0) return m[0] }
+}
+def daysBetween = { LocalDate a, LocalDate b -> (int) ChronoUnit.DAYS.between(a, b) }
+Map pay = openSink('Payments', ['PaymentID', 'InvoiceID', 'OrderID', 'CustomerID', 'Kind', 'Method', 'PaymentDate', 'Amount', 'ReturnMovementID'])
+int paymentId = 0
+long paidInParts = 0, openWithPart = 0, refunds = 0
+// Every column named with AS, so that ClickHouse names it as PostgreSQL and DuckDB do (it prefixes a column whose
+// name two joined tables share).
+eachRowStreamed("""SELECT i."InvoiceID" AS "InvoiceID", i."OrderID" AS "OrderID", ${dateCol('i', 'InvoiceDate')}, i."Amount" AS "Amount", i."Freight" AS "Freight",
+                          ${dateCol('i', 'PaidDate')}, o."CustomerID" AS "CustomerID", o."Channel" AS "Channel"
+                   FROM ${S('Invoices')} i JOIN ${S('Orders')} o ON o."OrderID" = i."OrderID" ORDER BY i."InvoiceID\"""".toString()) { r ->
+    LocalDate invoiced = day(r.InvoiceDate), paid = day(r.PaidDate)
+    BigDecimal due = (r.Amount as BigDecimal) + (r.Freight as BigDecimal)
+    String m = method(r.Channel as String)
+    List<List> parts = []
+    if (paid != null) {
+        int n = rP.nextInt(100) < 3 ? 3 : rP.nextInt(100) < 12 ? 2 : 1
+        List<LocalDate> earlier = (1..<n).collect { invoiced.plusDays(rP.nextInt(daysBetween(invoiced, paid) + 1)) }.sort()
+        BigDecimal left = due
+        earlier.each { LocalDate d ->
+            BigDecimal part = (left * dec(between(rP, 20, 60), 2)).setScale(2, RoundingMode.HALF_UP)
+            if (part.signum() > 0 && part < left) { parts << [d, part]; left -= part }
+        }
+        parts << [paid, left]
+        if (parts.size() > 1) paidInParts++
+    } else if (rP.nextInt(100) < 15) {
+        LocalDate until = [invoiced.plusDays(60), LAST_DAY].min()
+        parts << [invoiced.plusDays(rP.nextInt(daysBetween(invoiced, until) + 1)), (due * dec(between(rP, 20, 70), 2)).setScale(2, RoundingMode.HALF_UP)]
+        openWithPart++
+    }
+    parts.each { p -> putWhileReading(pay, [++paymentId, r.InvoiceID, r.OrderID, r.CustomerID, 'Payment', m, java.sql.Date.valueOf(p[0] as LocalDate), p[1], null]) }
+}
+readingDone(pay)
+eachRowStreamed("""SELECT m."MovementID" AS "MovementID", m."OrderID" AS "OrderID", ${dateCol('m', 'MovementDate')}, m."Quantity" AS "Quantity", d."UnitPrice" AS "UnitPrice",
+                          d."Discount" AS "Discount", i."InvoiceID" AS "InvoiceID", ${dateCol('i', 'PaidDate')}, o."CustomerID" AS "CustomerID", o."Channel" AS "Channel"
+                   FROM ${S('StockMovements')} m JOIN ${S('Order Details')} d ON d."OrderID" = m."OrderID" AND d."ProductID" = m."ProductID"
+                   JOIN ${S('Invoices')} i ON i."OrderID" = m."OrderID" JOIN ${S('Orders')} o ON o."OrderID" = m."OrderID"
+                   WHERE m."MovementType" = 'Return' AND i."PaidDate" IS NOT NULL ORDER BY m."MovementID\"""".toString()) { r ->
+    BigDecimal amount = ((r.UnitPrice as BigDecimal) * (r.Quantity as int) * (BigDecimal.ONE - (r.Discount as BigDecimal))).setScale(2, RoundingMode.HALF_UP)
+    LocalDate from = [day(r.MovementDate), day(r.PaidDate)].max()
+    LocalDate on = [from.plusDays(between(rP, 1, 10)), [from, LAST_DAY].max()].min()
+    putWhileReading(pay, [++paymentId, r.InvoiceID, r.OrderID, r.CustomerID, 'Refund', r.Channel == 'Web' ? 'Card' : 'Bank transfer', java.sql.Date.valueOf(on), amount, r.MovementID])
+    refunds++
+}
+readingDone(pay)
+closeSink(pay)
+
+// The ledger, built in SQL from the Company's invoices and stock receipts and the payments above. One entry per
+// invoice, payment, refund and stock receipt, numbered by date (then invoice, payment, refund, receipt, then the
+// source's own number), as a ledger is read. Costs are UnitCost × quantity, exact to 4 decimals, so no rounding can
+// unbalance an entry.
+//   invoice   Dr Receivables (Amount + Freight); Cr Revenue (Amount), Cr Freight income (Freight); Dr Cost of goods
+//             sold, Cr Inventory (the order's cost)
+//   payment   Dr Cash, Cr Receivables
+//   refund    Dr Refunds, Cr Cash (the refund); Dr Inventory, Cr Cost of goods sold (the returned items' cost)
+//   receipt   Dr Inventory, Cr Cash (suppliers are paid on delivery)
+dbSql.execute("""INSERT INTO ${T('LedgerEntries')} ("EntryID", "EntryDate", "SourceType", "SourceID")
+    SELECT ROW_NUMBER() OVER (ORDER BY e.d, e.k, e.src), e.d, e.t, e.src FROM (
+        SELECT "InvoiceDate" AS d, 1 AS k, 'Invoice' AS t, "InvoiceID" AS src FROM ${S('Invoices')}
+        UNION ALL SELECT "PaymentDate" AS d, 2 AS k, 'Payment' AS t, "PaymentID" AS src FROM ${T('Payments')} WHERE "Kind" = 'Payment'
+        UNION ALL SELECT "PaymentDate" AS d, 3 AS k, 'Refund' AS t, "PaymentID" AS src FROM ${T('Payments')} WHERE "Kind" = 'Refund'
+        UNION ALL SELECT "MovementDate" AS d, 4 AS k, 'Receipt' AS t, "MovementID" AS src FROM ${S('StockMovements')} WHERE "MovementType" = 'Receipt') e""".toString())
+log.info("  LedgerEntries: {} rows", count("SELECT COUNT(*) FROM ${T('LedgerEntries')}"))
+dbSql.execute("""${ctas('_stage_invoice_cost')}
+    SELECT i."InvoiceID" AS invoice_id, SUM(d."Quantity" * p."UnitCost") AS cost
+    FROM ${S('Invoices')} i JOIN ${S('Order Details')} d ON d."OrderID" = i."OrderID" JOIN ${S('Products')} p ON p."ProductID" = d."ProductID"
+    GROUP BY i."InvoiceID\"""".toString())
+String ZERO = 'CAST(0 AS DECIMAL(19,4))'
+// One INSERT per line of an entry kind: [line number, account, debit, credit, an extra condition or null].
+def post = { String type, String from, List<List> lines ->
+    lines.each { List l ->
+        dbSql.execute("""INSERT INTO ${T('LedgerLines')} ("EntryID", "LineNo", "AccountID", "Debit", "Credit")
+            SELECT e."EntryID", ${l[0]}, ${l[1]}, ${l[2]}, ${l[3]} FROM ${T('LedgerEntries')} e ${from}
+            WHERE e."SourceType" = '${type}'${l[4] ? " AND ${l[4]}" : ''}""".toString())
+    }
+}
+post('Invoice', """JOIN ${S('Invoices')} i ON i."InvoiceID" = e."SourceID" JOIN ${T('_stage_invoice_cost')} c ON c.invoice_id = i."InvoiceID\"""", [
+    [1, RECEIVABLES, 'i."Amount" + i."Freight"', ZERO], [2, REVENUE, ZERO, 'i."Amount"'], [3, FREIGHT, ZERO, 'i."Freight"', 'i."Freight" <> 0'],
+    [4, COGS, 'c.cost', ZERO], [5, INVENTORY, ZERO, 'c.cost']])
+post('Payment', """JOIN ${T('Payments')} p ON p."PaymentID" = e."SourceID\"""", [[1, CASH, 'p."Amount"', ZERO], [2, RECEIVABLES, ZERO, 'p."Amount"']])
+post('Refund', """JOIN ${T('Payments')} p ON p."PaymentID" = e."SourceID" JOIN ${S('StockMovements')} m ON m."MovementID" = p."ReturnMovementID"
+                  JOIN ${S('Products')} pr ON pr."ProductID" = m."ProductID\"""", [
+    [1, REFUNDS, 'p."Amount"', ZERO], [2, CASH, ZERO, 'p."Amount"'], [3, INVENTORY, 'm."Quantity" * pr."UnitCost"', ZERO], [4, COGS, ZERO, 'm."Quantity" * pr."UnitCost"']])
+post('Receipt', """JOIN ${S('StockMovements')} m ON m."MovementID" = e."SourceID" JOIN ${S('Products')} pr ON pr."ProductID" = m."ProductID\"""", [
+    [1, INVENTORY, 'm."Quantity" * pr."UnitCost"', ZERO], [2, CASH, ZERO, 'm."Quantity" * pr."UnitCost"']])
+dbSql.execute("DROP TABLE ${T('_stage_invoice_cost')}".toString())
+log.info("  LedgerLines: {} rows", count("SELECT COUNT(*) FROM ${T('LedgerLines')}"))
+
+// ── 5. checks: the install fails rather than leave tables that do not agree with the Company ───
 Map<String, String> GATES = [
     'every product has exactly one attributes document, in its own category':
         """SELECT (SELECT COUNT(*) FROM ${S('Products')}) - (SELECT COUNT(*) FROM ${T('ProductAttributes')} a JOIN ${S('Products')} p ON p."ProductID" = a."ProductID" AND p."CategoryID" = a."CategoryID")
                 + (SELECT COUNT(*) FROM ${T('ProductAttributes')}) - (SELECT COUNT(*) FROM ${S('Products')})""",
     'one central warehouse, the first':
         """SELECT COUNT(*) FROM ${T('Warehouses')} WHERE ("Kind" = 'Central') <> ("WarehouseID" = 1)""",
+    'warehouse stock adds up to Products.UnitsInStock in every warehouse, and is never negative':
+        """SELECT (SELECT COUNT(*) FROM ${S('Products')})
+                - (SELECT COUNT(*) FROM ${S('Products')} p JOIN (SELECT "ProductID", SUM("UnitsInStock") AS units, COUNT(*) AS n FROM ${T('WarehouseStock')} GROUP BY "ProductID") w
+                   ON w."ProductID" = p."ProductID" WHERE w.units = p."UnitsInStock" AND w.n = ${WAREHOUSES})
+                + (SELECT COUNT(*) FROM ${T('WarehouseStock')} WHERE "UnitsInStock" < 0)""",
+    'every ledger entry balances (debits = credits) and has lines':
+        """SELECT (SELECT COUNT(*) FROM (SELECT "EntryID" FROM ${T('LedgerLines')} GROUP BY "EntryID" HAVING SUM("Debit") <> SUM("Credit")) x)
+                + (SELECT COUNT(*) FROM ${T('LedgerEntries')}) - (SELECT COUNT(DISTINCT "EntryID") FROM ${T('LedgerLines')})""",
+    'the payments of every paid invoice add up to Amount + Freight, the last one on PaidDate':
+        """SELECT (SELECT COUNT(*) FROM ${S('Invoices')} WHERE "PaidDate" IS NOT NULL)
+                - (SELECT COUNT(*) FROM ${S('Invoices')} i JOIN (SELECT "InvoiceID", SUM("Amount") AS paid, MAX("PaymentDate") AS last_day FROM ${T('Payments')} WHERE "Kind" = 'Payment' GROUP BY "InvoiceID") p
+                   ON p."InvoiceID" = i."InvoiceID" WHERE i."PaidDate" IS NOT NULL AND p.paid = i."Amount" + i."Freight" AND p.last_day = i."PaidDate")""",
+    'an unpaid invoice is never paid in full, and no payment comes before its invoice or names another order':
+        """SELECT (SELECT COUNT(*) FROM ${S('Invoices')} i JOIN (SELECT "InvoiceID", SUM("Amount") AS paid FROM ${T('Payments')} WHERE "Kind" = 'Payment' GROUP BY "InvoiceID") p
+                   ON p."InvoiceID" = i."InvoiceID" WHERE i."PaidDate" IS NULL AND p.paid >= i."Amount" + i."Freight")
+                + (SELECT COUNT(*) FROM ${T('Payments')} p JOIN ${S('Invoices')} i ON i."InvoiceID" = p."InvoiceID" WHERE p."PaymentDate" < i."InvoiceDate" OR p."OrderID" <> i."OrderID")""",
+    'every refund is for a Return movement of its own paid order, on or after the return and the payment; no invoice is refunded more than its Amount':
+        """SELECT (SELECT COUNT(*) FROM ${T('Payments')} WHERE "Kind" = 'Refund')
+                - (SELECT COUNT(*) FROM ${T('Payments')} p JOIN ${S('StockMovements')} m ON m."MovementID" = p."ReturnMovementID" JOIN ${S('Invoices')} i ON i."InvoiceID" = p."InvoiceID"
+                   WHERE p."Kind" = 'Refund' AND m."MovementType" = 'Return' AND m."OrderID" = p."OrderID" AND i."PaidDate" IS NOT NULL
+                     AND p."PaymentDate" >= m."MovementDate" AND p."PaymentDate" >= i."PaidDate")
+                + (SELECT COUNT(*) FROM (SELECT p."InvoiceID" FROM ${T('Payments')} p JOIN ${S('Invoices')} i ON i."InvoiceID" = p."InvoiceID" WHERE p."Kind" = 'Refund'
+                   GROUP BY p."InvoiceID", i."Amount" HAVING SUM(p."Amount") > i."Amount") x)
+                + (SELECT COUNT(*) FROM ${T('Payments')} WHERE "Kind" = 'Payment' AND "ReturnMovementID" IS NOT NULL)""",
+    'receivables in the ledger = invoiced (Amount + Freight) - paid, to the cent':
+        """SELECT ABS((SELECT SUM("Debit" - "Credit") FROM ${T('LedgerLines')} WHERE "AccountID" = ${RECEIVABLES})
+                   - (SELECT SUM("Amount" + "Freight") FROM ${S('Invoices')}) + (SELECT SUM("Amount") FROM ${T('Payments')} WHERE "Kind" = 'Payment')) * 100""",
 ]
 GATES.each { String what, String sql ->
     long off = count(sql)
@@ -387,7 +582,7 @@ GATES.each { String what, String sql ->
     log.info("  ok: {}", what)
 }
 
-// ── 5. _dataset_info: counts and checksums (the same canonical form and checksums as the Company's) ──
+// ── 6. _dataset_info: counts and checksums (the same canonical form and checksums as the Company's) ──
 // The M, L and XL checksum. The same class sits in academy-northwind-co-install.groovy and academy-verify.groovy.
 @CompileStatic
 class RowSum {
@@ -415,16 +610,7 @@ class RowSum {
     }
     static String time(String iso) { iso.replace('T', ' ').padRight(19, ':00').substring(0, 19) }
 }
-// Reads a big table in pieces: PostgreSQL otherwise fetches every row into memory before the first one is seen.
-def eachRowStreamed = { String sql, Closure c ->
-    if (vendor != 'POSTGRES') { dbSql.eachRow(sql, c); return }
-    def conn = dbSql.connection
-    boolean autoCommit = conn.autoCommit
-    conn.autoCommit = false
-    try { dbSql.withStatement { it.fetchSize = 10_000 }; dbSql.eachRow(sql, c) }
-    finally { dbSql.withStatement { it.fetchSize = 0 }; conn.commit(); conn.autoCommit = autoCommit }
-}
-List<String> TABLES = ['Warehouses', 'ProductAttributes']
+List<String> TABLES = ['Warehouses', 'ProductAttributes', 'WarehouseStock', 'Accounts', 'Payments', 'LedgerEntries', 'LedgerLines']
 if (vendor == 'POSTGRES' && SCALE != 'S') TABLES.each { dbSql.execute("ANALYZE ${T(it)}".toString()) }
 String infoDdl = "CREATE TABLE ${T('_dataset_info')} (\"Dataset\" VARCHAR(40), \"Scale\" VARCHAR(2), \"TableName\" VARCHAR(40), \"RowCount\" INTEGER, \"Checksum\" VARCHAR(64))".toString()
 dbSql.execute(CH ? chDdl(infoDdl) : infoDdl)
@@ -459,4 +645,5 @@ TABLES.each { table ->
 }
 insert('_dataset_info', ['Dataset', 'Scale', 'TableName', 'RowCount', 'Checksum'], info)
 
-log.info("=== {} built from {}: {} warehouses, {} product documents ===", SCHEMA, SRC, warehouses.size(), products)
+log.info("=== {} built from {}: {} warehouses, {} product documents, {} payments ({} invoices paid in parts, {} unpaid with a part payment, {} refunds) ===",
+         SCHEMA, SRC, warehouses.size(), products, paymentId, paidInParts, openWithPart, refunds)
