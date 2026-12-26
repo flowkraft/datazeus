@@ -137,7 +137,7 @@ Map<String, Map<String, Object>> SIZES = [
 // which pair: _datazeus/tests DatasetsSpec, the engine-pair checks). On ClickHouse the schema is a database and every
 // table a MergeTree ordered by its primary key; the rows and the checksums are meant to be the same as on the other two.
 // KEYS AND INDEXES: a primary key on every table at every scale; at S, an index on each column the lessons join on
-// (JOIN INDEXES, below); at M and L, primary keys only, on purpose: the performance lessons (Learn SQL S3 · 18–30) start
+// (JOIN INDEXES, below; none on DuckDB); at M and L, primary keys only, on purpose: the performance lessons (Learn SQL S3 · 18–30) start
 // from sequential scans and add every index themselves, on L or on M where L is too large for a laptop, and the same
 // indexes sit there commented, each with what it would change. NO FOREIGN KEYS: they would fix a load order and a drop
 // order.
@@ -1176,10 +1176,12 @@ List<String> TABLES = ['Region', 'Territories', 'Categories', 'Suppliers', 'Prod
 // tables (Products, Employees, Territories and the rest are read in a page or two), and ShipVia and ShipperID (a
 // handful of shippers, so an index would never be chosen). No foreign keys: they would fix a load order and a drop
 // order. Built after the rows are in, which is quicker than keeping them up to date row by row. ClickHouse has no
-// secondary indexes (its tables are ordered by their primary keys), so there joinIndex does nothing.
+// secondary indexes (its tables are ordered by their primary keys), so there joinIndex does nothing. Nor on DuckDB
+// (owner 2026-12-26): no lesson, koan or spec relies on them there, and each one costs the shipped
+// northwind_co.duckdb about 0.4 MB (the 20 of the two scripts added about 8 MB to it).
 int joinIndexes = 0
 def joinIndex = { String table, List<String> cols ->
-    if (CH) return
+    if (CH || vendor == 'DUCKDB') return
     String name = "ix_${table.toLowerCase().replace(' ', '_')}_${cols.collect { it.toLowerCase() }.join('_')}".toString()
     dbSql.execute("CREATE INDEX ${name} ON ${T(table)} (${cols.collect { q(it) }.join(', ')})".toString())
     joinIndexes++

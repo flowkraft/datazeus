@@ -56,7 +56,7 @@ String LOAD_CUTOFF = (params?.LOAD_CUTOFF ?: '2024-12-31 02:00:00').toString()
 // KEYS AND INDEXES: a primary key on every dimension and on every fact whose grain gives it one. fact_order_line has
 // none, on purpose: Data Warehousing S2 · 35 and S3 · 05 load D2's days into it, nine orders delivered twice among
 // them, and a key would reject the second copy those lessons count. At S, an index on each key the lessons join the
-// facts on (JOIN INDEXES, below); at M and L, primary keys only, on purpose (M stands in for L where L is too large for
+// facts on (JOIN INDEXES, below; none on DuckDB); at M and L, primary keys only, on purpose (M stands in for L where L is too large for
 // a laptop), with the same indexes there commented, each with what it would change. NO FOREIGN KEYS: they would fix a
 // load order and a drop order.
 //
@@ -466,10 +466,12 @@ List<String> TABLES = ['dim_date', 'dim_customer', 'dim_category', 'dim_product'
 // and the small dimensions (a few hundred pages at most, scanned faster than an index is read); and
 // fact_order_line_wide (the one big table exists to be scanned). No foreign keys: they would fix a load order and a
 // drop order. Built after the rows are in, which is quicker than keeping them up to date row by row. ClickHouse has no
-// secondary indexes (its tables are ordered by their primary keys), so there joinIndex does nothing.
+// secondary indexes (its tables are ordered by their primary keys), so there joinIndex does nothing. Nor on DuckDB
+// (owner 2026-12-26): no lesson, koan or spec relies on them there, and each one costs the shipped
+// northwind_co.duckdb about 0.4 MB (the 20 of the two scripts added about 8 MB to it).
 int joinIndexes = 0
 def joinIndex = { String table, List<String> cols ->
-    if (CH) return
+    if (CH || vendor == 'DUCKDB') return
     dbSql.execute("CREATE INDEX ix_${table}_${cols.join('_')} ON ${T(table)} (${cols.join(', ')})".toString())
     joinIndexes++
 }
