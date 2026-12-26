@@ -77,6 +77,9 @@ int WEB_SESSIONS_PER_WEB_ORDER = 6
 //   WebEvents           (A) the clickstream, to the second: page and product views, searches, cart adds and removes,
 //                       checkouts and purchases (each Web order's, at its CreatedAt), with each hit's browser, screen,
 //                       language and load time (a wide table); ReceivedAt late when a phone was offline
+//   SupportTickets      (D) customer service: tickets about warm deliveries (the cold chain's breaches), late
+//                       deliveries, returns, refunds, invoices and products, with a subject and a body in plain text
+//   ProductReviews      (D) a customer's rating and words on a product they bought and received
 //   _dataset_info       row counts and checksums, as in every academy schema
 //
 // KEYS AND INDEXES: primary keys only; the benchmark adds its own index sets (bench.sh --set indexes=…). NO FOREIGN KEYS.
@@ -212,6 +215,8 @@ CREATE TABLE ${T('DeliveryTrips')} ("TripID" INTEGER PRIMARY KEY, "DeviceID" INT
 CREATE TABLE ${T('TripOrders')} ("TripID" INTEGER NOT NULL, "OrderID" INTEGER NOT NULL, "StopNo" SMALLINT NOT NULL, PRIMARY KEY ("TripID", "OrderID"));
 CREATE TABLE ${T('SensorReadings')} ("DeviceID" INTEGER NOT NULL, "ReadingTime" TIMESTAMP NOT NULL, "TripID" INTEGER, "TemperatureC" DECIMAL(4,1) NOT NULL, "DoorOpen" BOOLEAN NOT NULL, "Latitude" DECIMAL(9,6), "Longitude" DECIMAL(9,6), "ReceivedAt" TIMESTAMP NOT NULL, PRIMARY KEY ("DeviceID", "ReadingTime"));
 CREATE TABLE ${T('WebSessions')} ("SessionID" INTEGER PRIMARY KEY, "CustomerID" VARCHAR(8), "Device" VARCHAR(8) NOT NULL, "Country" VARCHAR(15) NOT NULL, "Referrer" VARCHAR(10) NOT NULL, "LandingPage" VARCHAR(80) NOT NULL, "StartedAt" TIMESTAMP NOT NULL, "EndedAt" TIMESTAMP NOT NULL);
+CREATE TABLE ${T('SupportTickets')} ("TicketID" INTEGER PRIMARY KEY, "CustomerID" VARCHAR(8) NOT NULL, "OrderID" INTEGER, "ProductID" INTEGER, "OpenedAt" TIMESTAMP NOT NULL, "ClosedAt" TIMESTAMP, "Channel" VARCHAR(8) NOT NULL, "Topic" VARCHAR(20) NOT NULL, "Priority" VARCHAR(8) NOT NULL, "Status" VARCHAR(8) NOT NULL, "Subject" VARCHAR(120) NOT NULL, "Body" VARCHAR(1000) NOT NULL);
+CREATE TABLE ${T('ProductReviews')} ("ReviewID" INTEGER PRIMARY KEY, "ProductID" INTEGER NOT NULL, "CustomerID" VARCHAR(8) NOT NULL, "OrderID" INTEGER NOT NULL, "ReviewDate" DATE NOT NULL, "Rating" SMALLINT NOT NULL, "Title" VARCHAR(80) NOT NULL, "Body" VARCHAR(500) NOT NULL);
 CREATE TABLE ${T('WebEvents')} ("EventID" BIGINT PRIMARY KEY, "SessionID" INTEGER NOT NULL, "EventTime" TIMESTAMP NOT NULL, "ReceivedAt" TIMESTAMP NOT NULL, "EventType" VARCHAR(16) NOT NULL, "Page" VARCHAR(80) NOT NULL, "ProductID" INTEGER, "CategoryID" INTEGER, "Quantity" SMALLINT, "SearchTerm" VARCHAR(40), "OrderID" INTEGER, "Browser" VARCHAR(10) NOT NULL, "OS" VARCHAR(10) NOT NULL, "ScreenWidth" SMALLINT NOT NULL, "Language" VARCHAR(5) NOT NULL, "LoadMs" INTEGER, "ScrollPercent" SMALLINT);
 """
 DDL.split(';').collect { it.trim() }.findAll { it }.each { dbSql.execute(CH ? chDdl(it) : it) }
@@ -1008,7 +1013,203 @@ String WEB_CART = """SELECT "SessionID", "ProductID", SUM(CASE WHEN "EventType" 
                      FROM ${T('WebEvents')} WHERE "EventType" IN ('add_to_cart', 'remove_from_cart') GROUP BY "SessionID", "ProductID" """.toString()
 String WEB_BUYS = """SELECT "SessionID", "OrderID" FROM ${T('WebEvents')} WHERE "EventType" = 'purchase'""".toString()
 
-// ── 7. checks: the install fails rather than leave tables that do not agree with the Company ───
+// ── 7. support tickets and product reviews (D) ───────────────────────────────────────────────
+// Customer service follows what happened to the orders:
+//   Warm delivery     70% of the orders on a van trip whose readings went above 8.0 °C (section 5), within 36 hours of
+//                     the delivery, about a chilled product of the order. Some customers complain without cause: 0.5%
+//                     of the orders on the other trips. The install log gives the share that match a breach.
+//   Late delivery     30% of the orders shipped after their RequiredDate, between the day after it and the ship day;
+//                     50% of the orders whose ship date was never recorded (the Speedy Express outage).
+//   Return            90% of the Return movements, 1–4 days before the movement, about its product; closed that day.
+//   Refund            40% of the refunds paid 7 days or more after their return ("where is our refund?"), closed on the
+//                     day the refund was paid (section 4).
+//   Invoice           4% of the invoices (10% of the unpaid ones), 2–30 days after the invoice.
+//   Product question  2% of the orders, 1–14 days before the order, about its first product, with no order.
+// Nothing is opened after the Company's last day; a ticket still open then has no ClosedAt (Status Open, or Pending
+// when older than 3 days). Tickets are numbered in the order they were opened. Subject and body come from the templates
+// below and name the real product, order, invoice and dates.
+// Reviews: 3% of the shipped order lines, the first time a customer buys that product (one review per customer and
+// product), 2–45 days after the goods arrived: the van's delivery where there was one, else the courier's confirmed day,
+// else 3 days after shipping. Nothing is reviewed after the Company's last day. A chilled product that came on a warm
+// van gets 1–2 stars, a returned one 1–3, the others mostly 4–5. Reviews are numbered by date.
+Random rK = rnd('SupportTickets'), rQ = rnd('ProductReviews')
+LocalDateTime COMPANY_END = LAST_DAY.plusDays(1).atStartOfDay()
+String AFTER_LAST_DAY = tsLiteral("${LAST_DAY.plusDays(1)} 00:00:00".toString())   // for the checks
+DateTimeFormatter TEXT_DAY = DateTimeFormatter.ofPattern('d MMMM yyyy', Locale.ENGLISH)
+Map<String, Map<String, Integer>> PRIORITY = ['Warm delivery': [High: 60, Urgent: 40], 'Late delivery': [Normal: 50, High: 50], 'Return': [Normal: 80, High: 20],
+                                              'Refund': [Normal: 60, High: 40], 'Invoice': [Low: 50, Normal: 50], 'Product question': [Low: 80, Normal: 20]]
+Map<String, Integer> CHANNELS = [Email: 45, Phone: 30, Web: 20, Chat: 5]
+List<String> RETURN_REASONS = ['The packaging was damaged.', 'The best-before date was too short.', 'We received the wrong item.',
+                               'The quality was not what we expected.', 'We ordered too many by mistake.']
+Map<String, List<String>> SUBJECTS = [
+    'Warm delivery'   : ['Warm delivery: {product} on order {order}', 'Chilled goods arrived warm (order {order})', 'Temperature problem with the delivery of {date}'],
+    'Late delivery'   : ['Order {order} has not arrived', 'Late delivery: order {order}', 'Where is order {order}?'],
+    'Return'          : ['Return request: {product} (order {order})', 'We would like to return {qty} x {product}', 'Problem with order {order}'],
+    'Refund'          : ['Refund for order {order} not received', 'Where is our refund? (order {order})'],
+    'Invoice'         : ['Question about invoice {invoice}', 'Invoice {invoice}: amount', 'Copy of invoice {invoice}, please'],
+    'Product question': ['Question about {product}', '{product}: pack sizes', '{product}: allergens and shelf life']]
+Map<String, List<String>> BODIES = [
+    'Warm delivery'   : ['Our delivery of {date} (order {order}) arrived warm. We cannot sell the {product} like this. Please tell us how you will replace it.',
+                         'Hello, the {product} from order {order} came in above temperature on {date}. The boxes were wet and the cold packs had melted. We have kept the goods aside for inspection.',
+                         'We received order {order} on {date} and the chilled items, the {product} among them, felt warm. Can you check the temperature log of the van?'],
+    'Late delivery'   : ['Order {order} was due on {date} and we still have not received it. Please give us a delivery date.',
+                         'We needed order {order} by {date} for our customers. Can you tell us where it is?',
+                         'The tracking of order {order} shows nothing new since it was confirmed. It was due on {date}.'],
+    'Return'          : ['We would like to return {qty} x {product} from order {order}. {reason} Please send us a return label.',
+                         'Hello, {qty} units of {product} in order {order} cannot be sold. {reason} Can we send them back for a credit?'],
+    'Refund'          : ['We returned {product} from order {order} on {date} but have not seen the refund yet. Can you confirm when it will be paid?',
+                         'Our return of {date} for order {order} was accepted, but the credit is still missing from our account.'],
+    'Invoice'         : ['Could you send us a copy of invoice {invoice} for order {order}? We cannot find it.',
+                         'Invoice {invoice} of {date} shows {amount} in total; we expected a lower delivery charge. Can you check it?',
+                         'Please confirm the payment terms of invoice {invoice} (order {order}, {date}).'],
+    'Product question': ['Before we order, can you tell us the shelf life of {product}?', 'Do you have {product} in larger packs for catering?',
+                         'Which of the common allergens are in {product}? Our customers ask us.']]
+Map<Integer, List<String>> REVIEW_TITLES = [5: ['Excellent', 'Our customers love it', 'Always reliable', 'Top quality'], 4: ['Very good', 'Good value', 'Would order again'],
+                                            3: ['Fine', 'Average', 'Does the job'], 2: ['Disappointing', 'Not as described', 'Quality has dropped'], 1: ['Poor', 'Not again']]
+Map<Integer, List<String>> REVIEW_BODIES = [
+    5: ['Excellent {product}; it sells well in our shop.', 'Consistent quality with every delivery. {product}: a regular on our shelves.'],
+    4: ['Good {noun} at a fair price, delivered on time.', 'We like the {product}; the packaging could be better.'],
+    3: ['{product}: fine, nothing special.', 'An average {noun}. Our customers are neither excited nor unhappy.'],
+    2: ['Below what we expected from {product}.', 'The last batch of {product} was not as good as before.'],
+    1: ['Poor quality {product}; we will not order it again.', 'Very disappointed with the {product}.']]
+List<String> WARM_TITLES = ['Arrived warm', 'Cold chain problem'], RETURN_TITLES = ['Had to return part of it', 'Not what we ordered']
+List<String> WARM_BODIES = ['Our delivery of {date} arrived warm and the {product} had to be thrown away.', 'The {product} arrived warm ({date}). We cannot take that risk.']
+List<String> RETURN_BODIES = ['We sent part of the {product} back; the rest was acceptable.', 'Some of the {product} went back to the supplier. Mixed experience.']
+Map<String, Integer> RATINGS = ['5': 42, '4': 31, '3': 14, '2': 8, '1': 5]
+def fill = { String template, Map v -> template.replaceAll(/\{(\w+)\}/) { String all, String key -> String.valueOf(v[key]) } }
+def timeOn = { LocalDate d, int fromHour, int toHour -> d.atTime(between(rK, fromHour, toHour - 1), rK.nextInt(60), rK.nextInt(60)) }
+List<List> tickets = []         // [OpenedAt, ClosedAt, CustomerID, OrderID, ProductID, Topic, Priority, Channel, facts for the text]
+def ticket = { LocalDateTime opened, LocalDateTime closed, String customer, Integer order, Integer product, String topic, Map facts ->
+    if (!opened.isBefore(COMPANY_END)) return
+    tickets << [opened, closed.isBefore(COMPANY_END) ? closed : null, customer, order, product, topic, weighted(rK, PRIORITY[topic]), weighted(rK, CHANNELS), facts]
+}
+// Warm deliveries: every order on a van trip, with the trip's delivery, whether its readings went above 8.0 °C, and
+// its first chilled product.
+Set<Integer> warmOrders = new HashSet<>()
+eachRowStreamed("""SELECT x."OrderID" AS "OrderID", o."CustomerID" AS "CustomerID", ${CH ? 'toString(t."DeliveredAt")' : 't."DeliveredAt"'} AS "DeliveredAt",
+                          CASE WHEN t."TripID" IN (SELECT "TripID" FROM ${T('SensorReadings')} WHERE "TemperatureC" > 8 AND "TripID" IS NOT NULL) THEN 1 ELSE 0 END AS "Warm",
+                          c.chilled AS "Chilled"
+                   FROM ${T('TripOrders')} x JOIN ${T('DeliveryTrips')} t ON t."TripID" = x."TripID" JOIN ${S('Orders')} o ON o."OrderID" = x."OrderID"
+                   JOIN (SELECT d."OrderID" AS "OrderID", MIN(d."ProductID") AS chilled FROM ${S('Order Details')} d JOIN ${S('Products')} p ON p."ProductID" = d."ProductID"
+                         WHERE p."CategoryID" IN (4, 6, 8) GROUP BY d."OrderID") c ON c."OrderID" = x."OrderID"
+                   ORDER BY x."OrderID" """.toString()) { r ->
+    boolean warm = (r.Warm as int) == 1
+    if (warm) warmOrders << (r.OrderID as Integer)
+    if (rK.nextInt(1000) < (warm ? 700 : 5)) {
+        LocalDateTime delivered = moment(r.DeliveredAt)
+        LocalDateTime opened = delivered.plusMinutes(between(rK, 30, 36 * 60))
+        ticket(opened, opened.plusHours(between(rK, 4, 72)), r.CustomerID as String, r.OrderID as Integer, r.Chilled as Integer, 'Warm delivery',
+               [day: delivered.toLocalDate(), onBreach: warm])
+    }
+}
+// Returns, and the refunds that took long.
+Set<String> returnedLines = new HashSet<>()
+eachRowStreamed("""SELECT m."MovementID" AS "MovementID", m."OrderID" AS "OrderID", m."ProductID" AS "ProductID", ${dateCol('m', 'MovementDate')},
+                          m."Quantity" AS "Quantity", o."CustomerID" AS "CustomerID", ${CH ? 'toString(r.refund_day)' : 'r.refund_day'} AS "RefundDate"
+                   FROM ${S('StockMovements')} m JOIN ${S('Orders')} o ON o."OrderID" = m."OrderID"
+                   LEFT JOIN (SELECT "ReturnMovementID", MIN("PaymentDate") AS refund_day FROM ${T('Payments')} WHERE "Kind" = 'Refund' GROUP BY "ReturnMovementID") r
+                     ON r."ReturnMovementID" = m."MovementID"
+                   WHERE m."MovementType" = 'Return'
+                   ORDER BY m."MovementID"${CH ? ' SETTINGS join_use_nulls = 1' : ''}""".toString()) { r ->
+    LocalDate moved = day(r.MovementDate), refunded = day(r.RefundDate)
+    String customer = r.CustomerID as String
+    Integer order = r.OrderID as Integer, product = r.ProductID as Integer
+    returnedLines << "${order}|${product}".toString()
+    if (rK.nextInt(10) < 9) {
+        LocalDateTime opened = timeOn(moved.minusDays(between(rK, 1, 4)), 8, 18)
+        ticket(opened, timeOn(moved, 10, 17), customer, order, product, 'Return', [qty: r.Quantity, reason: pick(rK, RETURN_REASONS)])
+    }
+    int waited = refunded == null ? 0 : (int) ChronoUnit.DAYS.between(moved, refunded)
+    if (waited >= 7 && rK.nextInt(10) < 4) {
+        LocalDateTime opened = timeOn(moved.plusDays(between(rK, 5, waited - 1)), 8, 18)
+        ticket(opened, timeOn(refunded, 9, 17), customer, order, product, 'Refund', [day: moved])
+    }
+}
+// Late deliveries and product questions, from the orders.
+eachRowStreamed("""SELECT o."OrderID" AS "OrderID", o."CustomerID" AS "CustomerID", ${dayOf('o."OrderDate"', 'OrderDay')}, ${dayOf('o."RequiredDate"', 'RequiredDay')},
+                          ${dayOf('o."ShippedDate"', 'ShippedDay')}, o."Status" AS "Status", f.first_product AS "FirstProduct"
+                   FROM ${S('Orders')} o JOIN (SELECT "OrderID", MIN("ProductID") AS first_product FROM ${S('Order Details')} GROUP BY "OrderID") f ON f."OrderID" = o."OrderID"
+                   ORDER BY o."OrderID" """.toString()) { r ->
+    LocalDate ordered = day(r.OrderDay), required = day(r.RequiredDay), shipped = day(r.ShippedDay)
+    boolean shippedLate = shipped != null && shipped.isAfter(required), outage = shipped == null && r.Status == 'Shipped'
+    if ((shippedLate && rK.nextInt(10) < 3) || (outage && rK.nextInt(10) < 5)) {
+        LocalDate first = required.plusDays(1), last = shippedLate ? shipped : required.plusDays(6)
+        LocalDateTime opened = timeOn(first.plusDays(rK.nextInt((int) ChronoUnit.DAYS.between(first, last) + 1)), 8, 18)
+        LocalDateTime closed = shippedLate ? timeOn(shipped.plusDays(between(rK, 1, 3)), 9, 17) : opened.plusHours(between(rK, 2, 96))
+        ticket(opened, closed, r.CustomerID as String, r.OrderID as Integer, null, 'Late delivery', [day: required])
+    }
+    if (rK.nextInt(100) < 2) {
+        LocalDateTime opened = timeOn(ordered.minusDays(between(rK, 1, 14)), 8, 18)
+        ticket(opened, opened.plusMinutes(between(rK, 30, 2 * 24 * 60)), r.CustomerID as String, null, r.FirstProduct as Integer, 'Product question', [:])
+    }
+}
+// Invoice questions.
+eachRowStreamed("""SELECT i."InvoiceID" AS "InvoiceID", i."OrderID" AS "OrderID", o."CustomerID" AS "CustomerID", ${dateCol('i', 'InvoiceDate')}, ${dateCol('i', 'PaidDate')},
+                          i."Amount" + i."Freight" AS "Total"
+                   FROM ${S('Invoices')} i JOIN ${S('Orders')} o ON o."OrderID" = i."OrderID"
+                   ORDER BY i."InvoiceID" """.toString()) { r ->
+    LocalDate invoiced = day(r.InvoiceDate)
+    if (rK.nextInt(100) < (r.PaidDate == null ? 10 : 4)) {
+        LocalDateTime opened = timeOn(invoiced.plusDays(between(rK, 2, 30)), 8, 18)
+        ticket(opened, opened.plusHours(between(rK, 3, 7 * 24)), r.CustomerID as String, r.OrderID as Integer, null, 'Invoice',
+               [invoice: r.InvoiceID, total: (r.Total as BigDecimal).setScale(2, RoundingMode.HALF_UP).toPlainString(), day: invoiced])
+    }
+}
+tickets.sort { List a, List b -> (a[0] as LocalDateTime) <=> (b[0] as LocalDateTime) }      // stable: same time, made first comes first
+Map ticketSink = openSink('SupportTickets', ['TicketID', 'CustomerID', 'OrderID', 'ProductID', 'OpenedAt', 'ClosedAt', 'Channel', 'Topic', 'Priority', 'Status', 'Subject', 'Body'])
+long warmTickets = 0, warmOnBreach = 0
+Map<String, Long> ticketsByTopic = new TreeMap<>()
+tickets.eachWithIndex { List k, int i ->
+    LocalDateTime opened = k[0] as LocalDateTime, closed = k[1] as LocalDateTime
+    String topic = k[5] as String
+    Map facts = k[8] as Map
+    String status = closed != null ? 'Closed' : opened.isAfter(COMPANY_END.minusDays(3)) ? 'Open' : 'Pending'
+    Map v = facts + [order: k[3], product: k[4] != null ? productById[k[4] as int][1] : '', date: facts.day != null ? (facts.day as LocalDate).format(TEXT_DAY) : '',
+                     amount: facts.total]
+    put(ticketSink, [i + 1, k[2], k[3], k[4], Timestamp.valueOf(opened), closed != null ? Timestamp.valueOf(closed) : null, k[7], topic, k[6], status,
+                     fill(pick(rK, SUBJECTS[topic]) as String, v), fill(pick(rK, BODIES[topic]) as String, v)])
+    ticketsByTopic[topic] = (ticketsByTopic[topic] ?: 0L) + 1
+    if (topic == 'Warm delivery') { warmTickets++; if (facts.onBreach) warmOnBreach++ }
+}
+closeSink(ticketSink)
+// Reviews, from the shipped order lines with the day the goods arrived.
+List<List> reviews = []         // [ReviewDate, ProductID, CustomerID, OrderID, kind, Rating]
+Set<String> reviewed = new HashSet<>()
+eachRowStreamed("""SELECT o."OrderID" AS "OrderID", o."CustomerID" AS "CustomerID", d."ProductID" AS "ProductID", ${dayOf('o."ShippedDate"', 'ShippedDay')},
+                          ${CH ? 'toString(v.delivered)' : 'v.delivered'} AS "VanDelivered", ${CH ? 'toString(c.confirmed)' : 'c.confirmed'} AS "Confirmed"
+                   FROM ${S('Orders')} o JOIN ${S('Order Details')} d ON d."OrderID" = o."OrderID"
+                   LEFT JOIN (SELECT x."OrderID" AS "OrderID", CAST(t."DeliveredAt" AS DATE) AS delivered FROM ${T('TripOrders')} x JOIN ${T('DeliveryTrips')} t ON t."TripID" = x."TripID") v
+                     ON v."OrderID" = o."OrderID"
+                   LEFT JOIN (SELECT "OrderID", MIN("DeliveredDate") AS confirmed FROM ${S('CourierConfirmations')} GROUP BY "OrderID") c ON c."OrderID" = o."OrderID"
+                   WHERE o."ShippedDate" IS NOT NULL
+                   ORDER BY o."OrderID", d."ProductID"${CH ? ' SETTINGS join_use_nulls = 1' : ''}""".toString()) { r ->
+    if (rQ.nextInt(100) >= 3) return
+    if (!reviewed.add("${r.CustomerID}|${r.ProductID}".toString())) return
+    LocalDate shipped = day(r.ShippedDay), van = day(r.VanDelivered), confirmed = day(r.Confirmed)
+    LocalDate arrived = van ?: (confirmed != null && !confirmed.isBefore(shipped) && !confirmed.isAfter(shipped.plusDays(10)) ? confirmed : shipped.plusDays(3))
+    LocalDate reviewDay = arrived.plusDays(between(rQ, 2, 45))
+    if (reviewDay.isAfter(LAST_DAY)) return
+    int product = r.ProductID as int, order = r.OrderID as int
+    String kind = order in warmOrders && (productById[product][2] as int) in [4, 6, 8] ? 'warm' : returnedLines.contains("${order}|${product}".toString()) ? 'returned' : 'normal'
+    int rating = kind == 'warm' ? between(rQ, 1, 2) : kind == 'returned' ? between(rQ, 1, 3) : (weighted(rQ, RATINGS) as String).toInteger()
+    reviews << [reviewDay, product, r.CustomerID as String, order, kind, rating, arrived]
+}
+reviews.sort { List a, List b -> (a[0] as LocalDate) <=> (b[0] as LocalDate) ?: (a[3] as int) <=> (b[3] as int) ?: (a[1] as int) <=> (b[1] as int) }
+Map reviewSink = openSink('ProductReviews', ['ReviewID', 'ProductID', 'CustomerID', 'OrderID', 'ReviewDate', 'Rating', 'Title', 'Body'])
+long warmReviews = 0, ratingSum = 0
+reviews.eachWithIndex { List w, int i ->
+    int product = w[1] as int, rating = w[5] as int
+    String kind = w[4] as String
+    Map v = [product: productById[product][1], noun: (productById[product][1] as String).split(' ')[-1].toLowerCase(), date: (w[6] as LocalDate).format(TEXT_DAY)]
+    String title = kind == 'warm' ? pick(rQ, WARM_TITLES) : kind == 'returned' && rQ.nextBoolean() ? pick(rQ, RETURN_TITLES) : pick(rQ, REVIEW_TITLES[rating])
+    String body = kind == 'warm' ? pick(rQ, WARM_BODIES) : kind == 'returned' ? pick(rQ, RETURN_BODIES) : pick(rQ, REVIEW_BODIES[rating])
+    put(reviewSink, [i + 1, product, w[2], w[3], java.sql.Date.valueOf(w[0] as LocalDate), rating, title, fill(body, v)])
+    if (kind == 'warm') warmReviews++
+    ratingSum += rating
+}
+closeSink(reviewSink)
+
+// ── 8. checks: the install fails rather than leave tables that do not agree with the Company ───
 Map<String, String> GATES = [
     'every product has exactly one attributes document, in its own category':
         """SELECT (SELECT COUNT(*) FROM ${S('Products')}) - (SELECT COUNT(*) FROM ${T('ProductAttributes')} a JOIN ${S('Products')} p ON p."ProductID" = a."ProductID" AND p."CategoryID" = a."CategoryID")
@@ -1089,6 +1290,40 @@ Map<String, String> GATES = [
         """SELECT ABS((SELECT COUNT(*) FROM ${T('WebEvents')} WHERE ${secondsBetween('"EventTime"', '"ReceivedAt"')} > 60) - ${plantedLateEvents})
                 + (SELECT COUNT(*) FROM ${T('WebEvents')} WHERE "ReceivedAt" < "EventTime"
                    OR (${secondsBetween('"EventTime"', '"ReceivedAt"')} > 2 AND ${secondsBetween('"EventTime"', '"ReceivedAt"')} <= 60))""",
+    'every ticket names a real customer, an order of that customer (if any), and a product of that order or, with no order, a real product':
+        """SELECT (SELECT COUNT(*) FROM ${T('SupportTickets')}) - (SELECT COUNT(*) FROM ${T('SupportTickets')} k JOIN ${S('Customers')} c ON c."CustomerID" = k."CustomerID")
+                + (SELECT COUNT(*) FROM ${T('SupportTickets')} WHERE "OrderID" IS NOT NULL)
+                - (SELECT COUNT(*) FROM ${T('SupportTickets')} k JOIN ${S('Orders')} o ON o."OrderID" = k."OrderID" WHERE o."CustomerID" = k."CustomerID")
+                + (SELECT COUNT(*) FROM ${T('SupportTickets')} WHERE "OrderID" IS NOT NULL AND "ProductID" IS NOT NULL)
+                - (SELECT COUNT(*) FROM ${T('SupportTickets')} k JOIN ${S('Order Details')} d ON d."OrderID" = k."OrderID" AND d."ProductID" = k."ProductID")
+                + (SELECT COUNT(*) FROM ${T('SupportTickets')} WHERE "OrderID" IS NULL)
+                - (SELECT COUNT(*) FROM ${T('SupportTickets')} k JOIN ${S('Products')} p ON p."ProductID" = k."ProductID" WHERE k."OrderID" IS NULL AND k."Topic" = 'Product question')""",
+    'each ticket follows its story: warm ones after a van delivery, about a chilled product; returns before their Return movement; refunds between the return and the refund; late ones after the required date of a late order; invoice ones after the invoice':
+        """SELECT (SELECT COUNT(*) FROM ${T('SupportTickets')} WHERE "Topic" <> 'Product question')
+                - (SELECT COUNT(*) FROM ${T('SupportTickets')} k JOIN ${T('TripOrders')} x ON x."OrderID" = k."OrderID" JOIN ${T('DeliveryTrips')} t ON t."TripID" = x."TripID"
+                   JOIN ${S('Products')} p ON p."ProductID" = k."ProductID" WHERE k."Topic" = 'Warm delivery' AND p."CategoryID" IN (4, 6, 8) AND k."OpenedAt" > t."DeliveredAt")
+                - (SELECT COUNT(DISTINCT k."TicketID") FROM ${T('SupportTickets')} k JOIN ${S('StockMovements')} m ON m."OrderID" = k."OrderID" AND m."ProductID" = k."ProductID"
+                   WHERE k."Topic" = 'Return' AND m."MovementType" = 'Return' AND CAST(k."OpenedAt" AS DATE) < m."MovementDate")
+                - (SELECT COUNT(DISTINCT k."TicketID") FROM ${T('SupportTickets')} k JOIN ${S('StockMovements')} m ON m."OrderID" = k."OrderID" AND m."ProductID" = k."ProductID"
+                   JOIN ${T('Payments')} r ON r."ReturnMovementID" = m."MovementID"
+                   WHERE k."Topic" = 'Refund' AND m."MovementType" = 'Return' AND r."Kind" = 'Refund' AND CAST(k."OpenedAt" AS DATE) > m."MovementDate" AND CAST(k."OpenedAt" AS DATE) < r."PaymentDate")
+                - (SELECT COUNT(*) FROM ${T('SupportTickets')} k JOIN ${S('Orders')} o ON o."OrderID" = k."OrderID"
+                   WHERE k."Topic" = 'Late delivery' AND k."OpenedAt" > o."RequiredDate" AND (o."ShippedDate" > o."RequiredDate" OR (o."ShippedDate" IS NULL AND o."Status" = 'Shipped')))
+                - (SELECT COUNT(*) FROM ${T('SupportTickets')} k JOIN ${S('Invoices')} i ON i."OrderID" = k."OrderID" WHERE k."Topic" = 'Invoice' AND CAST(k."OpenedAt" AS DATE) > i."InvoiceDate")""",
+    'a ticket is Closed exactly when it has a ClosedAt, after it was opened; nothing is opened or closed after the last day of the Company':
+        """SELECT COUNT(*) FROM ${T('SupportTickets')} WHERE ("Status" = 'Closed') <> ("ClosedAt" IS NOT NULL) OR "ClosedAt" <= "OpenedAt"
+                  OR "OpenedAt" >= ${AFTER_LAST_DAY} OR "ClosedAt" >= ${AFTER_LAST_DAY}""",
+    'warm tickets about a van trip whose readings went above 8.0 °C: as many as were made':
+        """SELECT ABS((SELECT COUNT(*) FROM ${T('SupportTickets')} k JOIN ${T('TripOrders')} x ON x."OrderID" = k."OrderID"
+                       WHERE k."Topic" = 'Warm delivery' AND x."TripID" IN (SELECT "TripID" FROM ${T('SensorReadings')} WHERE "TemperatureC" > 8 AND "TripID" IS NOT NULL)) - ${warmOnBreach})""",
+    'every review is by the customer who bought the product, 2 days or more after it was shipped (and after the van delivered it, where it came by van), by the last day; one per customer and product; ratings 1 to 5':
+        """SELECT (SELECT COUNT(*) FROM ${T('ProductReviews')})
+                - (SELECT COUNT(*) FROM ${T('ProductReviews')} w JOIN ${S('Order Details')} d ON d."OrderID" = w."OrderID" AND d."ProductID" = w."ProductID" JOIN ${S('Orders')} o ON o."OrderID" = w."OrderID"
+                   WHERE o."CustomerID" = w."CustomerID" AND o."ShippedDate" IS NOT NULL AND w."ReviewDate" >= CAST(o."ShippedDate" AS DATE) + 2
+                     AND w."ReviewDate" < CAST(${AFTER_LAST_DAY} AS DATE) AND w."Rating" BETWEEN 1 AND 5)
+                + (SELECT COUNT(*) FROM ${T('ProductReviews')} w JOIN ${T('TripOrders')} x ON x."OrderID" = w."OrderID" JOIN ${T('DeliveryTrips')} t ON t."TripID" = x."TripID"
+                   WHERE w."ReviewDate" < CAST(t."DeliveredAt" AS DATE) + 2)
+                + (SELECT COUNT(*) FROM (SELECT "CustomerID", "ProductID" FROM ${T('ProductReviews')} GROUP BY "CustomerID", "ProductID" HAVING COUNT(*) > 1) x)""",
 ]
 GATES.each { String what, String sql ->
     long off = count(sql)
@@ -1133,7 +1368,7 @@ eachRowStreamed("""SELECT "DeviceID" AS "DeviceID", ${CH ? 'toString("ReadingTim
     log.info("  ok: {} ({})", g[0], g[1])
 }
 
-// ── 8. _dataset_info: counts and checksums (the same canonical form and checksums as the Company's) ──
+// ── 9. _dataset_info: counts and checksums (the same canonical form and checksums as the Company's) ──
 // The M, L and XL checksum. The same class sits in academy-northwind-co-install.groovy and academy-verify.groovy.
 @CompileStatic
 class RowSum {
@@ -1162,7 +1397,8 @@ class RowSum {
     static String time(String iso) { iso.replace('T', ' ').padRight(19, ':00').substring(0, 19) }
 }
 List<String> TABLES = ['Warehouses', 'ProductAttributes', 'WarehouseStock', 'Accounts', 'Payments', 'LedgerEntries', 'LedgerLines',
-                       'Devices', 'DeliveryTrips', 'TripOrders', 'SensorReadings', 'WebSessions', 'WebEvents']
+                       'Devices', 'DeliveryTrips', 'TripOrders', 'SensorReadings', 'WebSessions', 'WebEvents',
+                       'SupportTickets', 'ProductReviews']
 if (vendor == 'POSTGRES' && SCALE != 'S') TABLES.each { dbSql.execute("ANALYZE ${T(it)}".toString()) }
 String infoDdl = "CREATE TABLE ${T('_dataset_info')} (\"Dataset\" VARCHAR(40), \"Scale\" VARCHAR(2), \"TableName\" VARCHAR(40), \"RowCount\" INTEGER, \"Checksum\" VARCHAR(64))".toString()
 dbSql.execute(CH ? chDdl(infoDdl) : infoDdl)
@@ -1203,3 +1439,6 @@ log.info("=== cold chain: {} devices ({} cold rooms, {} vans), {} trips, {} read
          devices.size(), rooms.size(), devices.size() - rooms.size(), trips.size(), readings, plantedBreaches, plantedGaps, plantedLate)
 log.info("=== web: {} sessions, {} events; funnel: {} with a product view, {} with a cart, {} with a checkout, {} purchases; planted {} late events ===",
          webSessions, webEvents, funnel.product, funnel.cart, funnel.checkout, funnel.purchase, plantedLateEvents)
+log.info("=== tickets: {} {}; warm: {}, {} of them about a trip whose readings went above 8.0 °C ({}%); reviews: {} (average rating {}, {} about a warm delivery) ===",
+         tickets.size(), ticketsByTopic, warmTickets, warmOnBreach, warmTickets ? Math.round(100.0 * warmOnBreach / warmTickets) : 0,
+         reviews.size(), reviews ? String.format(Locale.ROOT, '%.2f', ratingSum / (double) reviews.size()) : '-', warmReviews)
