@@ -1,5 +1,5 @@
 ---
-title: "Query Tuning — Making a Real Slow Query Fast"
+title: "Query Tuning — Making a Slow Query Fast, and Proving It"
 description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title."
 topic: "learn-sql"
 tags: []
@@ -25,14 +25,80 @@ published: false
       - the koans mirror the lesson beat for beat
 
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: the Series 3 project — take a real slow query and fix it, in front of the reader.
-    SQL: nothing new. EXPLAIN, an index, a rewrite, and measuring the difference.
-    seed: bulk. Show at least one change that does NOT help — the honest version of tuning is that
-    you try things and measure, and a demo where every step works teaches the wrong lesson.
+    GOAL: the Series 3 project. The student takes a slow query on Company L, makes it fast, and
+    proves it: the same rows, less work read, and faster by more than the noise.
+    SQL: nothing new. EXPLAIN (3 · 18), an index (3 · 20), a rewrite (3 · 25), and measuring the
+    difference properly, with bench.sh (benchmark/ in this repo), which this episode introduces.
+    A PROJECT THE STUDENT DOES (koan:author), like Series 1 · 50 and Series 2 · 60: bench.sh is how
+    they measure, not what the episode is about. Not a tool demo.
+    THE FIRST PART OF THE BENCHMARK PROJECT (owner, 2026-12-26): Series 3 stays advanced ANSI SQL,
+    performance included; Series 4 grows the benchmark.
+    Show at least one change that does NOT help: the honest version of tuning is that you try
+    things and measure, and a demo where every step works teaches the wrong lesson.
+
+    ── THE QUESTION, DONE PROPERLY ─────────────────────────────────────────
+    "Is it faster?" has no answer until it says: on which engine, at which size, with which
+    indexes, cold or warm, over how many runs, and faster by more than the runs differ among
+    themselves. And before any of that: does it still return the same rows?
+
+    ── WHAT bench.sh DOES TODAY (benchmark/README.md; claim nothing it does not do) ──
+      - starts each engine in its own container with the same CPUs and memory (--cpus, --mem);
+      - loads Company at a scale (S, M, L, XL) with the generator scripts the lessons use, and
+        checks every table against its checksums (academy-verify);
+      - runs a use case over a matrix: --set indexes=none,pk,full, --cache cold,warm, --rounds 3,
+        the rounds interleaved (A B A B), the cold run kept apart, the warm runs repeated until
+        their spread is small (--cv);
+      - checks every answer against the first engine's, and a tuned query marked SAME_AS against
+        its original: different rows make the run invalid, and an invalid run is never charted;
+      - keeps the plan, the versions, the limits and the settings in one record per run;
+      - bench.sh report prints each query's median, spread and VS BEST: ">spread" when the two
+        spreads do not overlap (a real difference), "~spread" when they do (it may be noise).
+    Today: engines PostgreSQL, DuckDB and MariaDB; use cases u3-order-history (what an index buys
+    on a read and, with --set index_when=before, what it costs on a load), u4-reporting (Block B's
+    pairs: the year hidden in a function against the range, filter late against early, IN, EXISTS
+    and a join, a subquery per row against a join, COUNT(DISTINCT) exact against approximate) and
+    u1-order-entry (the company's transactions, with and without indexes).
+    THE STUDENT'S OWN QUERY BECOMES A USE CASE: usecases/<name>/ with a usecase.conf, the slow
+    query's portable.sql, the tuned one beside it with SAME_AS in its query.conf, and the index it
+    needs as an index set (README, "Adding a use case"). bench.sh is a bash script that starts
+    Docker containers and loads its own copy of L (Company alone: 6.3 minutes on PostgreSQL, 353 s
+    on DuckDB, 4 CPUs, 2026-12-27): say what the student needs to run it, checked, not assumed.
+
+    ── THE DEMO: BEFORE AND AFTER, AND ONE CHANGE THAT DOES NOT HELP ───────
+    One slow Block B query on L, tuned a step at a time; each step is a hypothesis read off the
+    plan (3 · 18), one change, then measured:
+      1. the query as found, cold and warm, over three rounds;
+      2. a change that does NOT help, tried on purpose: bench.sh says "~spread", so it is not
+         kept. Candidates measured once on L (3 · 20's and 3 · 25's briefs): a condition moved
+         from HAVING to WHERE (both engines already do it), or on DuckDB a date_trunc('week', ...)
+         unwrapped (DuckDB rewrites it by itself). The episode keeps the one its own run shows
+         within the spread;
+      3. the change that helps: the hidden column unwrapped and indexed (3 · 20), or a rewrite
+         (3 · 25), with the plan showing the work fell (koan:count:scanned) and SAME_AS proving
+         the rows did not change (koan:equivalent).
+    Every figure is the episode's own run, dated, with the engine's version and the limits.
+
+    ── THE VISION, IN THE OWNER'S WORDS (2026-12-26) ───────────────────────
+    "I want it to be like a set of scripts automated to be easily to re run with arguments over
+    any DB vendor I want detached on the server", and, for the benchmark in Series 4: "potentially
+    without a clear end we just add one more flavour to it with each new episosed".
+    Said in the episode: Series 4 adds kinds of database one by one, a new version of an engine
+    reruns the same study, and every result stays dated with the versions that produced it.
+
+    ── QUERY TUNING STAYS THE SPINE ────────────────────────────────────────
+    What the reader keeps without bench.sh: read the plan, change one thing, measure more than
+    once, keep the change only if it beats the noise, and prove the rows are the same.
 
     ── PLACE IN THE SERIES ─────────────────────────────────────────────────
-    THE SERIES 3 PROJECT. BUILDS ON: all of Block B (Series 3 · 18 to 3 · 27).
-    DATA: seed: bulk, which is not built yet (see curriculum.yaml).
+    THE SERIES 3 PROJECT. BUILDS ON: all of Block B (Series 3 · 18 to 3 · 27), and 3 · 15
+    (Company L, installed there).
+    DELIVERS what earlier briefs hand over in one sentence ("more on this in 3 · 30"): 3 · 15 (a
+    slow cohort query is Block B's to fix, and measuring it is here), 3 · 18 (one timing is not a
+    measurement), 3 · 20 (an index costs on the writing side), 3 · 27 (the same COUNT(DISTINCT)
+    on two engines).
+    SETS UP: Series 4, which grows bench.sh one flavour at a time.
+    DATA: Northwind Company L, 1,000,000 orders, with primary keys only, so every index is the
+    student's own.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
@@ -44,7 +110,9 @@ published: false
 ## The situation this lesson prepares you for
 
 {/* BEAT 1 — the concrete moment at work. The published lessons all open this way;
-    keep it. Never "SELECT is used to…". Always "your boss asks…". */}
+    keep it. Never "SELECT is used to…". Always "your boss asks…".
+    The one to write: a report on Company L takes too long. Somebody changed it, ran it again,
+    and it came back quicker: "fixed". Was it? */}
 
 TODO
 
@@ -64,6 +132,10 @@ TODO
 ## What goes wrong
 
 {/* BEAT 4 — the wrong answer this prevents. Every episode in this track earns its
-    place by preventing a number that is wrong and looks right. */}
+    place by preventing a number that is wrong and looks right.
+    The one to write: "it is twice as fast now", from one run after another. The first run was
+    cold, the second warm, and the change did nothing; it gets kept, and the next person tunes
+    around it. bench.sh keeps the cold run apart, repeats the warm ones, and calls a difference
+    real only when it beats the spread. */}
 
 TODO

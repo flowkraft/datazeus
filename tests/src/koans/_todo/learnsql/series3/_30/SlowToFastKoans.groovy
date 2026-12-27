@@ -8,7 +8,7 @@ import spock.lang.Stepwise
  * ║  SQL KOANS — Learn SQL · Series 3 · 30
  * ╚══════════════════════════════════════════════════════════════════════╝
  *
- * Query Tuning — Making a Real Slow Query Fast
+ * Query Tuning — Making a Slow Query Fast, and Proving It
  *
  * TODO — NOT A KOAN YET. Lives under src/koans/_todo/, which maven does not compile and zeus
  * does not see, so it cannot mislead anyone into thinking the exercise exists. MOVE IT into
@@ -33,14 +33,15 @@ import spock.lang.Stepwise
  *     count is not.
  *
  * ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
- * GOAL: the Series 3 project — take a real slow query and fix it, in front of the reader.
+ * GOAL: the Series 3 project. The student takes a slow query on Company L, makes it fast, and
+ * proves it: the same rows, less work read, faster by more than the noise (measured with bench.sh).
  * SQL: nothing new. EXPLAIN, an index, a rewrite, and measuring the difference.
  * seed: bulk. Show at least one change that does NOT help — the honest version of tuning is that
  * you try things and measure, and a demo where every step works teaches the wrong lesson.
  *
  * ── PLACE IN THE SERIES ─────────────────────────────────────────────────
- * THE SERIES 3 PROJECT. BUILDS ON: all of Block B (Series 3 · 18 to 3 · 27).
- * DATA: seed: bulk, which is not built yet (see curriculum.yaml).
+ * THE SERIES 3 PROJECT. BUILDS ON: all of Block B (Series 3 · 18 to 3 · 27), and 3 · 15.
+ * DATA: Northwind Company L, primary keys only (see the brief).
  */
 @Stepwise // walk the koans in order — once one fails, the rest wait
 class SlowToFastKoans extends KoanBase {

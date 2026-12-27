@@ -174,7 +174,7 @@
 #   seed    bulk — needs a larger dataset than the 79-row Northwind. A MARKER, not an address:
 #           it says "this episode cannot run on the small data", and the episode's `data.source`
 #           names which one it means. Today every `seed: bulk` episode is Series 3 and every one
-#           of them sources `northwind_co_l` — 7 of that series' 11, the same 7 both ways. It read
+#           of them sources `northwind_co_l` — 6 of that series' 10, the same 6 both ways. It read
 #           "(datasets/bulk/)" until 2026-09-21; that folder was a sketch and was never built.
 #
 # IDs are DERIVED, never repeated here: a lesson's Remotion composition, its mp4, the
@@ -1972,7 +1972,9 @@ series:
     #   5. A FORWARD REFERENCE IS THE SIGNAL TO CHECK THE ORDER: first ask whether 3 · X should come earlier. Only when
     #      it should not does the sentence stay.
     # THE LAST EPISODE, 3 · 30, INTRODUCES bench.sh (benchmark/, in this repo). Earlier episodes may mention it where a
-    # timing needs it, one sentence each, pointing to 3 · 30. It is a tool for the tuning, not a plot.
+    # timing needs it, one sentence each, pointing to 3 · 30. It is a tool for the tuning, not a plot. They are
+    # in 15 (a slow cohort query), 18 (one timing is not a measurement), 20 (what an index costs) and 27 (one
+    # COUNT(DISTINCT) on two engines).
     #
     # ── REORDERED 2026-09-14 (Block A only) ─────────────────────────────────────────────────
     # Block A used to open on recursive CTEs — the hardest syntax in the series, on data that does
@@ -2166,6 +2168,8 @@ series:
       # 3, 10, 2, 6 and 4 — too few for a grid; M (400 joiners, 8 to 29 a quarter) and L (4,000, 67 in the median month)
       # can. DECIDED (owner, 2026-12-26): 3 · 15 runs on L — Block B needs L anyway, so it is installed once, here.
       # The brief has the figures, and the traps S shows well.
+      # BENCH.SH, ONE SENTENCE, only if the cohort query is slow on L: making it fast is Block B, and measuring
+      # it properly is 3 · 30 ("more on this in 3 · 30").
       - n: "15"
         slug: cohorts-and-repeat-purchase
         title: "Cohorts & Repeat-Purchase Analysis — Measuring Who Comes Back, and When"
@@ -2213,6 +2217,8 @@ series:
       # OPENS BLOCK B. BUILDS ON: 15 (Company L is installed there), Series 1 · 40 (the joins a plan names).
       # SETS UP: 20, 25, 27, 30. EXPLAIN ANALYZE output is engine-specific — teach it
       # PostgreSQL-first and say what DuckDB shows instead.
+      # BENCH.SH, ONE SENTENCE: one timing is not a measurement (run the same query twice and the second, warm
+      # run is faster with nothing changed); bench.sh warms up and repeats, "more on this in 3 · 30".
       - n: "18"
         slug: explain-query-plans
         title: "EXPLAIN / EXPLAIN ANALYZE — Reading the Plan to Find Out Why a Query Is Slow"
@@ -2248,7 +2254,9 @@ series:
       #   3. THE EXPRESSION INDEX, for when the wrapped form is the one the report needs.
       #   4. THE COVERING INDEX: an index holding every column the query asks for answers it without the
       #      table. SELECT * defeats it (25 says what SELECT * costs in general).
-      #   5. WHAT AN INDEX COSTS: every write pays for it, and it takes space.
+      #   5. WHAT AN INDEX COSTS: every write pays for it, and it takes space. BENCH.SH, ONE SENTENCE: the cost is
+      #      on the writing side, and bench.sh's order-entry use case runs with and without the indexes, "more on
+      #      this in 3 · 30".
       # MEASURED ON COMPANY L, 2026-12-27, once, on a shared server: what to look for, not figures to quote
       # (the episode measures its own, dated, with the versions).
       #   PostgreSQL 16.2, the year 2023 (218,014 orders): no index, wrapped 137 ms against the range 102 ms,
@@ -2427,6 +2435,9 @@ series:
       # Oracle and SQL Server both ship APPROX_COUNT_DISTINCT; PostgreSQL has no built-in and
       # uses the postgresql-hll extension; MySQL has nothing; ClickHouse's uniq family and
       # DuckDB's approx_count_distinct are why analytical engines answer this instantly.
+      # BENCH.SH, ONE SENTENCE: the same COUNT(DISTINCT) on PostgreSQL and on DuckDB is an engine comparison, and
+      # comparing engines fairly is bench.sh's job, "more on this in 3 · 30" (its reporting use case has this
+      # pair: the exact count against DuckDB's approximate one, with the error recorded).
       #
       # ONE LINE ON WINDOWS: COUNT(DISTINCT ...) OVER (...) is not supported on several engines,
       # which surprises people who reach for it after Series 2 · 35.
@@ -2455,11 +2466,40 @@ series:
           tables: ["Orders", "Customers"]
           fit: good
           reason: "Company L installs and verifies with SCALE 'L' (academy-verify, DuckDB 2026-09-20): 1,000,000 orders across five years (2020–2024) over 20,000 customers, with customer skew and repeat buyers, so the distinct set is large enough for memory, pre-aggregation and approximation to pull apart."
-      # BUILDS ON: all of Block B — this is the Series 3 project.
+      # THE SERIES 3 PROJECT, AND THE FIRST PART OF THE BENCHMARK PROJECT (owner, 2026-12-26: Series 3 stays
+      # advanced ANSI SQL, performance included; Series 4 grows the benchmark).
+      # A PROJECT THE STUDENT DOES, like Series 1 · 50 and Series 2 · 60 (koan:author): they take a slow query on
+      # Company L and make it fast, and bench.sh (benchmark/, in this repo) is how they measure it. Not a tool demo.
+      # THE QUESTION DONE PROPERLY: "is it faster?" has no answer until it says on which engine, at which size, with
+      # which indexes, cold or warm, over how many runs, and faster by more than the noise; and first, whether the
+      # rows are still the same.
+      # WHAT bench.sh DOES TODAY (benchmark/README.md; nothing here that it does not do): equal limits per engine,
+      #   Company loaded at a scale by the lessons' own generator scripts and checked; a matrix of settings
+      #   (--set indexes=none,pk,full, --cache cold,warm) over interleaved --rounds, the cold run kept apart, warm
+      #   repeats until the spread is small; every answer checked against the first engine, a tuned query marked
+      #   SAME_AS checked against its original; plans, versions and settings kept per run; a report whose VS BEST
+      #   says ">spread" (real) or "~spread" (maybe noise). Engines: PostgreSQL, DuckDB, MariaDB. Use cases: u3
+      #   order history, u4 reporting (Block B's pairs), u1 order entry. The student's own query becomes a use
+      #   case: its slow form, its tuned form marked SAME_AS, its index set (README, "Adding a use case").
+      # THE DEMO: one slow Block B query, tuned a step at a time, each step read off the plan (18) and measured.
+      #   At least ONE CHANGE THAT DOES NOT HELP, tried on purpose: bench.sh says "~spread" and it is not kept
+      #   (candidates measured once on L: HAVING to WHERE, which both engines already do (25); a date_trunc
+      #   unwrapped on DuckDB, which DuckDB rewrites itself (20)). Then the change that helps, with SAME_AS
+      #   proving the rows. Every figure is the episode's own run, dated, with the versions.
+      # THE VISION, the owner's words (2026-12-26): "I want it to be like a set of scripts automated to be easily
+      #   to re run with arguments over any DB vendor I want detached on the server"; for Series 4: "potentially
+      #   without a clear end we just add one more flavour to it with each new episosed". In the episode: Series 4
+      #   adds kinds of database one by one, a new engine version reruns the same study, every result stays dated.
+      # QUERY TUNING STAYS THE SPINE: read the plan, change one thing, measure more than once, keep it only if it
+      #   beats the noise, prove the rows are the same.
+      # WHAT GOES WRONG (beat 4): "it is twice as fast now", from one run after another; the first was cold, the
+      #   second warm, and the change did nothing.
+      # BUILDS ON: all of Block B (18, 20, 25, 27) and 15 (Company L). DELIVERS the one-sentence bench.sh
+      # references of 15, 18, 20 and 27. SETS UP: Series 4, which grows bench.sh one flavour at a time.
       - n: "30"
         slug: slow-to-fast
-        title: "Query Tuning — Making a Real Slow Query Fast"
-        short: "Query Tuning — making a slow query fast"
+        title: "Query Tuning — Making a Slow Query Fast, and Proving It"
+        short: "Query Tuning — make a slow query fast, and prove it"
         hands_on: ["koan:author", "koan:count:scanned", "koan:equivalent"]
         tags: ["project"]
         status: planned
