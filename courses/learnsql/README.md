@@ -28,9 +28,9 @@ end. A case runs through it from time to time: a shipping-record outage that the
 report hid.
 
 **Series 3 — Advanced SQL** (11 episodes). The harder queries, and how to make a slow one fast:
-PIVOT and UNPIVOT, JSON in SQL, recursive CTEs, gaps and islands, cohorts, writing a query that can
-be fast, EXPLAIN / EXPLAIN ANALYZE, rewrites that change the plan, indexes and what they cost,
-COUNT(DISTINCT), and tuning a slow query on a million orders.
+PIVOT and UNPIVOT, JSON in SQL, recursive CTEs, gaps and islands, cohorts, EXPLAIN / EXPLAIN
+ANALYZE, indexes and what they cost, writing a query that can be fast, rewrites that change the
+plan, COUNT(DISTINCT), and tuning a slow query on a million orders.
 
 **Series 4 — Cross-Vendor SQL** (3 episodes). One query, five databases: where ANSI SQL ends and
 the dialects begin, portable paging, strings, dates and UPSERT, and Northwind installed on

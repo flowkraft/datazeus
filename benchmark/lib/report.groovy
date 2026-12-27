@@ -9,7 +9,7 @@
 // The bar (#) is a row's value against the largest of its group. The mark compares each row with its group's best:
 // ">spread" when their spreads do not overlap (a difference bigger than the noise), "~spread" when they do,
 // "1 value" when either row has no spread (one round of a mix: run --rounds 3).
-// Pairs (query.conf SAME_AS and APPROX_OF: lessons 18, 22 and 27) are shown side by side, cell by cell.
+// Pairs (query.conf SAME_AS and APPROX_OF) are shown side by side, cell by cell.
 // Invalid runs are never charted: they are listed apart with their reasons, and so are skipped cells.
 import groovy.json.JsonSlurper
 

@@ -1,4 +1,4 @@
--- The keys, and the indexes the pairs are about: order dates (lesson 18), a customer's orders and a product's lines (lesson 22).
+-- The keys, and the indexes the pairs are about: order dates, a customer's orders and a product's lines.
 ALTER TABLE {company}."Orders" ADD PRIMARY KEY ("OrderID");
 ALTER TABLE {company}."Order Details" ADD PRIMARY KEY ("OrderID", "ProductID");
 ALTER TABLE {company}."Customers" ADD PRIMARY KEY ("CustomerID");

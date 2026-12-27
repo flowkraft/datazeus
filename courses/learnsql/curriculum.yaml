@@ -371,7 +371,7 @@ series:
       # but not in the video — they are reading skills, not doing skills. Collation and case
       # sensitivity are out entirely: the behaviour differs by engine AND by install, so no
       # claim would survive the dual-engine gate. Keyset pagination and what OFFSET costs on
-      # a large table are Series 3 · 20.
+      # a large table are Series 3 · 25.
       - n: "15"
         slug: order-by-and-top-n
         title: "ORDER BY, LIMIT & FETCH FIRST — Sorting Rows and Keeping the Top Few"
@@ -1095,7 +1095,7 @@ series:
       # WHERE "EmployeeID" NOT IN (SELECT "ReportsTo" FROM "Employees") returns NO ROWS AT ALL,
       # because Maya Bauer, the CEO, reports to nobody and her "ReportsTo" is NULL. NOT EXISTS returns
       # 15 employees (9 sales reps among them, on the 29-row table; measured 2026-12-04). It is Series 1 · 45's three-valued logic detonating inside a construct that looks
-      # nothing like a NULL comparison. Teach the habit: NOT EXISTS, always. Series 3 · 22 comes
+      # nothing like a NULL comparison. Teach the habit: NOT EXISTS, always. Series 3 · 25 comes
       # back to it as a query plan; this episode owns the correctness.
       #
       # ANY AND ALL, AS ONE RECOGNITION BEAT AFTER THE NOT IN TRAP (decided 2026-09-30) -- "know it, don't
@@ -1979,11 +1979,15 @@ series:
     # not exist yet — with pivot, the gentlest step, second. Now it ramps (● easy … ●●●● hard):
     #   00 Pivot ●●    05 JSON ●●    10 Recursive CTEs ●●●    12 Gaps & Islands ●●● (added 2026-09-19)
     #   15 Cohorts ●●●● (closes Block A)
-    # Block B was already a ramp and did not move:
-    #   18 Writing a query that can be fast ●●●   20 EXPLAIN ●●●   22 Rewrites ●●●   25 Indexes ●●●
-    #   27 COUNT(DISTINCT) ●●●●   30 Query tuning (the project)
     # OLD → NEW: 00 → 10 · 05 → 00 · 10 → 15 · 15 → 05. Slugs unchanged. Every episode's comment
     # below names what it builds on, and so does each brief's PLACE IN THE SERIES block.
+    #
+    # ── REORDERED 2026-12-27 (Block B, the owner's call of 2026-12-26) ──────────────────────
+    #   18 EXPLAIN ●●●   20 Indexes ●●●   22 Writing a query that can be fast ●●●   25 Rewrites ●●●
+    #   27 COUNT(DISTINCT) ●●●●   30 Query tuning (the project)
+    # OLD → NEW: 20 → 18 · 25 → 20 · 18 → 22 · 22 → 25. Slugs unchanged. The old order made writing fast and
+    # the rewrites point forward to indexes three times; now they look back. Indexes first in the whole series
+    # was considered and ruled out: they need Company L and EXPLAIN, and Block A needs no index.
     #
     # ── SERIES 3'S BULK DATASET: BUILT. IT IS NORTHWIND COMPANY L ─────────────────────
     # SUPERSEDED 2026-09-21. This block used to open "sketched 2026-09-14 — NOT BUILT" and say that
@@ -2180,17 +2184,49 @@ series:
       # PRINCIPLE underneath them, so three engines each teach a special case of a rule the
       # reader has never been told.
       #
-      # THE ARC IS NOW: 18 write it so it CAN be fast · 20 read the plan · 22 rewrite it and
-      # prove the plan changed · 25 index it · 27 the one aggregate none of that fixes ·
+      # THE ARC, SINCE 2026-12-27: 18 read the plan · 20 index it · 22 write it so it CAN be fast ·
+      # 25 rewrite it and prove the plan changed · 27 the one aggregate none of that fixes ·
       # 30 do all of it on a real slow query.
-      # 18 comes FIRST on purpose: most of what it teaches costs nothing to apply and needs no
-      # plan, no permission and no index. A reader who stops after 18 is already better off.
+      # EXPLAIN COMES FIRST because every later episode proves its point with a plan. INDEXES come right
+      # after it, the earliest place they can stand: they need Company L (installed in 15) and EXPLAIN (to
+      # show whether an index is used). Writing fast and the rewrites then look back at indexes, where the
+      # old order made them point forward. What was lost: "18 comes first, it costs nothing" (2026-09-07).
       #
       # SEAM WITH THE ENGINE TRACKS, stated so it stays honest: this block owns the portable
       # rule. Which engine's optimizer already rewrites your mistake for you is exactly the kind
       # of "true only here" fact the delta tracks exist for, and the block should name that
       # rather than promising behaviour it cannot promise everywhere.
 
+      # OPENS BLOCK B. BUILDS ON: 15 (Company L is installed there), Series 1 · 40 (the joins a plan names).
+      # SETS UP: 20, 22, 25, 27, 30. EXPLAIN ANALYZE output is engine-specific — teach it
+      # PostgreSQL-first and say what DuckDB shows instead.
+      - n: "18"
+        slug: explain-query-plans
+        title: "EXPLAIN / EXPLAIN ANALYZE — Reading the Plan to Find Out Why a Query Is Slow"
+        short: "EXPLAIN / EXPLAIN ANALYZE — why a query is slow"
+        hands_on: ["koan:count:scanned", "koan:diagnose"]
+        status: planned
+        seed: bulk
+        data:
+          source: northwind_co_l
+          tables: ["Orders", "Order Details", "Customers"]
+          fit: good
+          reason: "Company L installs and verifies with SCALE 'L' (academy-verify, DuckDB 2026-09-20): 1,000,000 orders over 2,510,619 lines, enough rows and statistics for EXPLAIN and EXPLAIN ANALYZE to disagree, with primary keys only and no secondary indexes so nothing hides a scan."
+      # BUILDS ON: 15 (Company L: primary keys only), 18 (the plan shows whether an index is used).
+      # SETS UP: 22 (the covering index), 25 (an index per column for OR -> UNION ALL, an index on
+      # (order_date, order_id) for keyset paging), 27, 30.
+      - n: "20"
+        slug: indexes
+        title: "Indexes — Making a Query Faster, and What an Index Costs"
+        short: "Indexes — faster queries, and their cost"
+        hands_on: ["koan:count:scanned", "koan:choose"]
+        status: planned
+        seed: bulk
+        data:
+          source: northwind_co_l
+          tables: ["Orders", "Customers", "Products"]
+          fit: good
+          reason: "Company L installs and verifies with SCALE 'L' (academy-verify, DuckDB 2026-09-20): 1,000,000 orders over 20,000 customers and 400 products, with primary keys only — the install creates no secondary indexes at any scale, on purpose — so every index in this episode is the learner's own and selectivity, scan reduction and the write and storage cost of adding one are all measured from a clean start."
       # NEW 2026-09-07. The episode a reader can use on the day they read it.
       #
       # COVER, in this order, because each part explains the next:
@@ -2219,7 +2255,7 @@ series:
       #      warns you. The rewrites, each shown as a pair with identical results:
       #        WHERE YEAR(order_date) = 1997
       #          -> WHERE order_date >= DATE '1997-01-01' AND order_date < DATE '1998-01-01'
-      #        WHERE UPPER(company_name) = 'ALFKI'      -> case handling, or an expression index (25)
+      #        WHERE UPPER(company_name) = 'ALFKI'      -> case handling, or an expression index (20)
       #        WHERE unit_price * 1.2 > 100             -> WHERE unit_price > 100 / 1.2
       #        WHERE COALESCE(region, '') = ''          -> WHERE region IS NULL OR region = ''
       #        WHERE company_name LIKE '%ana%'          -> a leading wildcard cannot use a B-tree;
@@ -2230,7 +2266,7 @@ series:
       #      a function. Name it, and point at the engine tracks that own the specifics.
       #
       #   4. PROJECTION. SELECT * moves bytes nobody asked for, and it prevents an index from
-      #      covering the query — a term 25 will define, so plant it here rather than explain it.
+      #      covering the query (20 taught the covering index).
       #      The correctness argument is the one that lands harder: a view or an INSERT ... SELECT
       #      built on SELECT * changes meaning when somebody adds a column.
       #
@@ -2248,8 +2284,9 @@ series:
       # stopped being used, and nothing failed — the number is still right, it just takes nine
       # seconds now, and it will be blamed on the data growing.
       # BUILDS ON: Series 1 · 20 and 1 · 35 (the running order), 1 · 05 (the cost of SELECT *),
-      # Series 2 · 10 (the half-open range IS the sargable rewrite of YEAR(date)). Opens Block B.
-      - n: "18"
+      # Series 2 · 10 (the half-open range IS the sargable rewrite of YEAR(date)), Series 3 · 18 (the
+      # plan), 3 · 20 (indexes). SETS UP: 25, 30.
+      - n: "22"
         slug: writing-a-query-that-can-be-fast
         title: "Writing a Query That Can Be Fast — Filter Early, Don't Hide the Column"
         short: "Writing a Query That Can Be Fast — filter early"
@@ -2261,22 +2298,8 @@ series:
           tables: ["Orders", "Customers", "Products"]
           fit: good
           reason: "Company L installs and verifies with SCALE 'L' (academy-verify, DuckDB 2026-09-20): 1,000,000 orders, 2,510,619 order lines, 20,000 customers and 400 products, with realistic skew, NULLs, primary keys only and no secondary indexes, so where a filter goes and whether it is sargable changes the work actually done."
-      # BUILDS ON: 18. SETS UP: 22, 25, 27, 30. EXPLAIN ANALYZE output is engine-specific — teach it
-      # PostgreSQL-first and say what DuckDB shows instead.
-      - n: "20"
-        slug: explain-query-plans
-        title: "EXPLAIN / EXPLAIN ANALYZE — Reading the Plan to Find Out Why a Query Is Slow"
-        short: "EXPLAIN / EXPLAIN ANALYZE — why a query is slow"
-        hands_on: ["koan:count:scanned", "koan:diagnose"]
-        status: planned
-        seed: bulk
-        data:
-          source: northwind_co_l
-          tables: ["Orders", "Order Details", "Customers"]
-          fit: good
-          reason: "Company L installs and verifies with SCALE 'L' (academy-verify, DuckDB 2026-09-20): 1,000,000 orders over 2,510,619 lines, enough rows and statistics for EXPLAIN and EXPLAIN ANALYZE to disagree, with primary keys only and no secondary indexes so nothing hides a scan."
-      # NEW 2026-09-07. The rewrite episode, and it sits AFTER EXPLAIN on purpose: 18 is the
-      # rules you apply blind, this is the ones you apply with evidence. Every rewrite here is
+      # NEW 2026-09-07. The rewrite episode, and it sits AFTER EXPLAIN and INDEXES on purpose: 22 is
+      # the rules you apply every time, this is the ones you apply with evidence. Every rewrite here is
       # shown as two queries and a plan, and the reader is asked to prove the rows are identical
       # before believing the timing.
       #
@@ -2330,9 +2353,9 @@ series:
       # WHAT GOES WRONG (beat 4): keyset paging over an ORDER BY that does not end in something
       # unique — tied rows land on two pages or on none, and every page looks complete. (NOT IN
       # was the candidate until 2026-09-19; it belongs to Series 2 · 25.)
-      # BUILDS ON: 20 (the plan as evidence), Series 2 · 25 (NOT EXISTS and the NOT IN trap),
+      # BUILDS ON: 18 (the plan as evidence), 20 (an index per column, the (order_date, order_id) index), 22, Series 2 · 25 (NOT EXISTS and the NOT IN trap),
       # 2 · 15 (fan-out, DISTINCT as a plaster), 2 · 48 (UNION against UNION ALL), Series 1 · 15 (OFFSET).
-      - n: "22"
+      - n: "25"
         slug: rewrites-that-change-the-plan
         title: "Rewrites That Change the Plan — EXISTS, DISTINCT and Deep Pagination"
         short: "Rewrites That Change the Plan — EXISTS and paging"
@@ -2344,19 +2367,6 @@ series:
           tables: ["Orders", "Customers", "Suppliers"]
           fit: good
           reason: "Company L installs and verifies with SCALE 'L' (academy-verify, DuckDB 2026-09-20): 1,000,000 orders, 2,510,619 lines, 20,000 customers and 400 products, with no secondary indexes, so EXISTS against JOIN, DISTINCT, an OR rewrite and deep pagination each move measurable work."
-      # BUILDS ON: 18 (sargability), 20 (reading the plan), 22 (rewrites). SETS UP: 27, 30.
-      - n: "25"
-        slug: indexes
-        title: "Indexes — Making a Query Faster, and What an Index Costs"
-        short: "Indexes — faster queries, and their cost"
-        hands_on: ["koan:count:scanned", "koan:choose"]
-        status: planned
-        seed: bulk
-        data:
-          source: northwind_co_l
-          tables: ["Orders", "Customers", "Products"]
-          fit: good
-          reason: "Company L installs and verifies with SCALE 'L' (academy-verify, DuckDB 2026-09-20): 1,000,000 orders over 20,000 customers and 400 products, with primary keys only — the install creates no secondary indexes at any scale, on purpose — so every index in this episode is the learner's own and selectivity, scan reduction and the write and storage cost of adding one are all measured from a clean start."
       # NEW 2026-09-07. The only mention of this subject anywhere in the academy was a comment
       # in ClickHouse about uniq against uniqExact — checked by grep across every curriculum.
       # Nothing explained WHY distinct counting is different from every other aggregate, which
@@ -2390,7 +2400,7 @@ series:
       #   GROUP BY THEN COUNT.            SELECT COUNT(*) FROM (SELECT DISTINCT ...) sometimes
       #                                   plans better than COUNT(DISTINCT) on the same engine.
       #                                   Do not present it as a rule; present it as a thing to
-      #                                   measure, with EXPLAIN from 20.
+      #                                   measure, with EXPLAIN from 18.
       #   APPROXIMATE IT.                 HyperLogLog: a fixed-size sketch, typically around one
       #                                   or two per cent error, and the size does not grow with
       #                                   the data.
@@ -2419,7 +2429,7 @@ series:
       # visited, so the number is inflated — often by a lot — and it is inflated CONSISTENTLY,
       # which means the trend line still looks sensible and nobody questions it. It is the
       # cleanest example in the course of a number that is wrong and looks right.
-      # BUILDS ON: 25 (why an index was never going to fix it), Series 1 · 25 (count(DISTINCT)),
+      # BUILDS ON: 20 (why an index was never going to fix it), Series 1 · 25 (count(DISTINCT)),
       # Series 2 · 35 (window functions; it does NOT teach COUNT(DISTINCT) OVER, which
       # PostgreSQL rejects), 2 · 58 (the approximate-percentile pointer).
       - n: "27"

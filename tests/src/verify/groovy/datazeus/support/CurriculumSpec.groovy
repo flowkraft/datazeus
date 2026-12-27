@@ -424,7 +424,7 @@ class CurriculumSpec extends Specification {
         // was missing this track alone could not fail the "an episode with no hands_on has
         // quietly become a lecture" tripwire.
         // Two of its rungs are ones invented for the roadmap tracks, which is the strongest
-        // evidence those were real and not decoration: Series 3 · 20/25 (EXPLAIN, indexes) is
+        // evidence those were real and not decoration: Series 3 · 18/20 (EXPLAIN, indexes) is
         // `count:scanned` — the only honest way to grade "make it faster" without a stopwatch —
         // and Series 4 is `equivalent`, because "the same query on five engines" IS that assertion.
         learnsql:        { String h -> koan(h) || h in SURFACES || h == "eyes" },
