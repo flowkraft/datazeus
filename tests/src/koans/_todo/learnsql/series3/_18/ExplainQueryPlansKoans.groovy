@@ -42,7 +42,7 @@ import spock.lang.Stepwise
  * LEVEL ●●● of ●●●● — opens Block B. BUILDS ON: Series 3 · 15 (Company L, installed there),
  * Series 1 · 40 (the joins a plan names). SETS UP: 3 · 20, 3 · 25, 3 · 27, 3 · 30.
  * EXPLAIN ANALYZE is engine-specific: PostgreSQL-first, and say what DuckDB shows instead.
- * DATA: seed: bulk, which is not built yet (see curriculum.yaml).
+ * DATA: Northwind Company L (seed: bulk), primary keys only.
  */
 @Stepwise // walk the koans in order — once one fails, the rest wait
 class ExplainQueryPlansKoans extends KoanBase {

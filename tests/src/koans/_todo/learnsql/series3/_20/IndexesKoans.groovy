@@ -41,7 +41,7 @@ import spock.lang.Stepwise
  *
  * ── PLACE IN THE SERIES ─────────────────────────────────────────────────
  * LEVEL ●●● of ●●●●. BUILDS ON: Series 3 · 15 (Company L: primary keys only), 3 · 18 (the
- * plan shows whether an index is used). SETS UP: Series 3 · 25, 3 · 27, 3 · 30. DATA: seed: bulk, which is not built yet (see curriculum.yaml).
+ * plan shows whether an index is used). SETS UP: Series 3 · 25, 3 · 27, 3 · 30. DATA: Northwind Company L (seed: bulk), primary keys only.
  */
 @Stepwise // walk the koans in order — once one fails, the rest wait
 class IndexesKoans extends KoanBase {
