@@ -1,14 +1,15 @@
 // The timing core: one run of one use case on one engine, in one JVM. bench.sh calls it once per matrix cell:
 //   runner.groovy <run dir>   reads <run dir>/run.properties (the cell's settings), writes metrics.json, raw/, plans/
 // The engine comes from BENCH_* environment variables (see connect.groovy). The use case is /bench/usecases/<name>/:
-//   KIND=queries  queries/<id>/portable.sql (+ <engine>.sql, used with --set sql=vendor), optional query.conf with
+//   KIND=queries  queries/<id>/portable.sql (+ <engine>.sql, used with --set sql=vendor; a query without portable.sql
+//                 runs from <engine>.sql, and is skipped on an engine without one), optional query.conf with
 //                 SAME_AS=<id> (a rewrite: must return the same rows) or APPROX_OF=<id> (approximate: its error
 //                 against that exact query is recorded instead of an answer check)
 //   KIND=mix      mix/<operation>.sql, one transaction each, weighted by WEIGHTS; parameters in "-- param" lines
 //   both          indexes/<set>.sql (+ <set>.<engine>.sql), checks/*.sql (each returns a count of violations)
 // SQL names schemas as {company}, {dw}, {changes}, {bench}. With an index set other than pk, with index_when=before,
-// or with COPY=always (a use case that writes), they name a work schema holding copies of WORK_TABLES, made before the
-// run and dropped after, so the loaded data always matches its checksums.
+// or with COPY=always (a use case that writes), they name a work schema holding copies of WORK_TABLES (comma-separated:
+// a table name may hold a space), made before the run and dropped after, so the loaded data always matches its checksums.
 import groovy.json.JsonGenerator
 import groovy.json.JsonOutput
 import groovy.sql.Sql
@@ -53,7 +54,7 @@ def statements = { File f -> f.exists() ? f.getText('UTF-8').replaceAll(/(?m)^\s
 def pickFile = { File dir, String base -> [new File(dir, "${base}.${engine}.sql"), new File(dir, "${base}.sql")].find { it.exists() } }
 
 Map setup = [copied: copy, work_schema: copy ? WORK : null, index_set: indexes, index_when: indexWhen, tables: [], indexes: []]
-List<String> workTables = (conf.WORK_TABLES ?: '').tokenize(' ')
+List<String> workTables = (conf.WORK_TABLES ?: '').split(',').collect { it.trim() }.findAll()
 phase('setup') {
     if (copy) {
         if (!workTables) throw new IllegalStateException("${usecase}: a work copy is needed but usecase.conf has no WORK_TABLES")
@@ -197,7 +198,7 @@ static Map stats(List<Double> xs) {
     List<Double> s = xs.sort(false)
     double mean = s.sum() / s.size()
     double sd = Math.sqrt(s.collect { (it - mean) * (it - mean) }.sum() / s.size())
-    [n: s.size(), median_ms: s.size() % 2 ? s[s.size().intdiv(2)] : (s[s.size().intdiv(2) - 1] + s[s.size().intdiv(2)]) / 2,
+    [n: s.size(), median_ms: s.size() % 2 ? s[s.size().intdiv(2)] : Math.round((s[s.size().intdiv(2) - 1] + s[s.size().intdiv(2)]) * 500) / 1000d,
      min_ms: s[0], max_ms: s[-1], mean_ms: Math.round(mean * 1000) / 1000d, cv_pct: mean > 0 ? Math.round(sd / mean * 10000) / 100d : 0d]
 }
 
@@ -225,10 +226,11 @@ static Map runQueries(Sql db, File uc, String engine, Closure set, Closure fill,
     for (File d : dirs) {
         String id = d.name
         Map qc = readConf(new File(d, 'query.conf'))
-        File f = sqlMode == 'vendor' && new File(d, "${engine}.sql").exists() ? new File(d, "${engine}.sql") : new File(d, 'portable.sql')
+        File own = new File(d, "${engine}.sql"), portable = new File(d, 'portable.sql')
+        File f = (sqlMode == 'vendor' || !portable.exists()) && own.exists() ? own : portable
         Map r = [file: f.name]
         res[id] = r
-        if (!f.exists()) { r.error = "no ${f.name}"; invalid << "${id}: no ${f.name}".toString(); continue }
+        if (!portable.exists() && !own.exists()) { r.skipped = "no portable form and no ${engine}.sql".toString(); log.info('  {}: skipped ({})', id, r.skipped); continue }
         String sql = fill(f.getText('UTF-8').replaceAll(/(?m)^\s*--.*$/, '').trim().replaceAll(/;\s*$/, ''))
         try {
             r.cold_ms = timeQuery(c, sql)
