@@ -62,14 +62,18 @@ large one:
 | S | `northwind_co_s` | 10,000 | ~25,000 | 120 |
 | M | `northwind_co_m` | 100,000 | ~250,000 | 2,000 |
 | L | `northwind_co_l` | 1,000,000 | ~2.5M | 20,000 |
-| XL | `northwind_co_xl` | 10,000,000 | ~25M | 200,000 |
+| XL | `northwind_co_xl` | 10,000,000 | 25,101,994 | 200,000 |
 
 M, L and XL are the defaults at the top of `academy-northwind-co-install.groovy`; its comments say what else is worth
 trying (for example L at 5,000,000 orders). Measured on DuckDB on a laptop: M ≈ 20 s and 31 MB, L ≈ 2 min and
-250 MB, both under 250 MB of Java heap. Not yet measured on PostgreSQL.
+250 MB, both under 250 MB of Java heap. On the benchmark server (bench.sh, 4 CPUs, 2026-12-27; the Company alone,
+without its checksum check): DuckDB M 61 s, L 6 min; PostgreSQL L 6.3 min and 918 MB with its keys, under 1 GB of heap.
 
 XL, ten times L, is the benchmark's size (`benchmark/`, bench.sh, and Northwind Company Bench below): no lesson
-quotes it and no laptop needs it. It is built on a server; give Java a few GB of heap (`-Xmx8g`). Not yet measured.
+quotes it and no laptop needs it. Measured once on DuckDB (2026-12-27, bench.sh, 4 CPUs, `-Xmx16g`): the Company in 48
+min (34 to write its rows, 14 for its checksums), the warehouse in 29 min (24 of them checksums) and the change log in
+42 min, all in one CPU core, since each table is one random stream. The build was stopped halfway through the bench
+tables as too slow, and XL was not built on PostgreSQL.
 
 Derived from it, also planned: a 90-day change feed, a second source system (a CRM export), file
 exports (CSV feeds, an Excel workbook, Parquet), a star schema **built from** the company's
@@ -126,17 +130,22 @@ sensor readings; late web events from phones; "warm delivery" tickets on those t
 cause. Each install checks its own tables against the Company (every Web order has its purchase, every trip's orders
 shipped that day, every ledger entry balances, …) and fails rather than leave tables that do not agree.
 
-**Volumes.** S as built; M, L and XL estimated from the script's factors, not yet measured:
+**Volumes**, as built (M and L on 2026-12-27, L the same on PostgreSQL and DuckDB); XL as far as its build got
+before it was stopped, the rest (~) estimated:
 
 | table | S | M | L | XL |
 |---|---|---|---|---|
 | Warehouses · ProductAttributes · WarehouseStock | 3 · 80 · 240 | 4 · 200 · 800 | 6 · 400 · 2,400 | 8 · 1,280 · 10,240 |
-| Payments | 11,193 | ~110,000 | ~1.1M | ~11M |
-| LedgerEntries · LedgerLines | 24,947 · 79,080 | ~250,000 · ~790,000 | ~2.5M · ~7.9M | ~25M · ~79M |
-| DeliveryTrips · TripOrders | 914 · 993 | thousands · ~10,000 | tens of thousands · ~100,000 | ~50,000 or more · ~1M |
-| SensorReadings | 227,021 | ~2M | ~9M | ~20M or more |
-| WebSessions · WebEvents | 16,742 · 99,256 | ~170,000 · ~1M | ~1.7M · ~10M | ~17M · ~100M |
-| SupportTickets · ProductReviews | 1,126 · 550 | ~11,000 · ~5,500 | ~110,000 · ~55,000 | ~1.1M · ~550,000 |
+| Payments | 11,193 | 112,553 | 1,125,376 | 11,255,862 |
+| LedgerEntries · LedgerLines | 24,947 · 79,080 | 218,823 · 730,504 | 2,104,037 · 7,139,061 | 20,896,988 · 71,097,123 |
+| DeliveryTrips · TripOrders | 914 · 993 | 6,793 · 10,491 | 20,112 · 107,484 | 62,956 · 1,014,247 |
+| SensorReadings | 227,021 | 1,976,084 | 7,534,388 | 21,080,977 |
+| WebSessions · WebEvents | 16,742 · 99,256 | 165,282 · 980,511 | 1,652,898 · 9,810,402 | 16,503,112 · 97,993,467 |
+| SupportTickets · ProductReviews | 1,126 · 550 | 11,480 · 6,617 | 114,185 · 68,549 | 1,138,404 · ~690,000 |
+
+On disk, the Company with its warehouse, change log and bench tables: M 280 MB and L 1.7 GB in DuckDB, L 5.5 GB in
+PostgreSQL with its keys (the bench tables 3.3 GB of it). Build times and peak heap per schema are in each
+`bench.sh load` record (`loads/loads.jsonl`).
 
 The reading intervals grow denser with the scale (cold rooms every 60/30/15/15 minutes, vans every 30/15/10/10 at
 S/M/L/XL), and there are about 6 web sessions per Web order; both are set at the top of the script.
