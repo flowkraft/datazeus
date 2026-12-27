@@ -831,6 +831,6 @@ class DatasetsSpec extends Specification {
     /** "learnsql/series4" — the key CLASSIC_SERIES uses. */
     static String seriesKey(String track, Map s) { "${track}/${(s.slug =~ /^(series\d+)/)[0][1]}".toString() }
 
-    /** "learnsql, series4-cross-vendor · 05 (portable-paging)" — how a failure names an episode. */
+    /** "learnsql, series4-expert · 05 (portable-paging)" — how a failure names an episode. */
     static String where(String track, Map s, Map ep) { "${track}, ${s.slug} · ${ep.n} (${ep.slug})" }
 }

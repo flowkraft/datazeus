@@ -32,8 +32,9 @@ PIVOT and UNPIVOT, JSON in SQL, recursive CTEs, gaps and islands, cohorts, EXPLA
 ANALYZE, indexes (and why one is not used) and what they cost, rewrites that change the
 plan, COUNT(DISTINCT), and tuning a slow query on a million orders.
 
-**Series 4 — Cross-Vendor SQL** (3 episodes). One query, five databases: where ANSI SQL ends and
-the dialects begin, portable paging, strings, dates and UPSERT, and Northwind installed on
+**Series 4 — Expert SQL** (3 episodes). The lesser-known standard, each engine's own constructs, and
+benchmarks of one engine against another, one flavour at a time. Planned so far: where ANSI SQL
+ends and the dialects begin, portable paging, strings, dates and UPSERT, and one query on
 PostgreSQL, Oracle, SQL Server, MySQL and Db2.
 
 ## The data
