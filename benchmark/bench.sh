@@ -42,6 +42,9 @@ bench.sh - our own database benchmark on DataZeus's business data
                   [--cache cold,warm,os-cold] [--repeat 5 --max-repeat 100 --cv 2 --max-seconds 300]
                   [--duration 60 --warmup 10]
                   [--seed 1] [--heap 2g]
+  bench.sh report --study <name> [--format ascii|csv|md]
+                                              a study's runs as tables: median, min..max, CV, n, bars, and whether
+                                              a difference is bigger than the spread
   bench.sh status                             engines, detached jobs, runners, volumes
   bench.sh down   [--engine postgres]         stop and remove the engine containers (volumes stay); without
                                               --engine, all of them and the network bench-net
@@ -61,6 +64,11 @@ bench.sh - our own database benchmark on DataZeus's business data
           repeats inside one run: at least --repeat, then until the coefficient of variation of the fastest 80% is
           at or under --cv percent, at most --max-repeat or --max-seconds of repeats. The first engine of --engine
           is the reference: every other engine's answers must match its answers.
+  report  reads <results>/<study>/runs.jsonl. Queries: one row per query, engine and setting; with one round the
+          spread is the warm repeats' (n like 12w), with --rounds 2 or more the rounds' medians (n like 3r), which
+          is the spread that counts. Mixes: goodput per cell. ">spread": the row's min..max does not overlap the
+          best row's; "~spread": it does (not a real difference); "1 value": no spread to judge (use --rounds 3).
+          Pairs (SAME_AS, APPROX_OF) side by side. Invalid and skipped runs are listed apart, never charted.
   settings  indexes (none, pk, full or a named set), index_when (before|after the load), durability
           (strict|relaxed), config (vanilla|tuned), sql (portable|vendor); defaults: indexes=pk index_when=after
           durability=strict config=vanilla sql=portable cache=cold keys=uniform users=1
@@ -440,17 +448,28 @@ detach() {   # goes on in a tmux session; its name and log are printed, bench.sh
     echo "bench.sh status shows it; the log ends with BENCH_END rc=<exit code>"
 }
 
+cmd_report() {
+    [ -n "$STUDY" ] || die "report needs --study"
+    name_ok "$STUDY" || die "--study: letters, digits, . _ - only"
+    case $FORMAT in ascii|csv|md) ;; *) die "--format takes ascii, csv or md";; esac
+    local dir="$BENCH_RESULTS/$STUDY"
+    [ -f "$dir/runs.jsonl" ] || die "no runs in $dir (runs.jsonl)"
+    if [ "$DRY" = 1 ]; then echo "would print the report of $dir/runs.jsonl as $FORMAT (lib/report.groovy in $BENCH_RUNNER_IMAGE)"; return; fi
+    docker run --rm --user root --network none -v "$HERE:/bench:ro" -v "$dir:/study:ro" --entrypoint java "$BENCH_RUNNER_IMAGE" \
+        -Xmx1g -Dlog4j2.configurationFile=/bench/lib/log4j2.xml -cp '/app/lib/burst/*' groovy.ui.GroovyMain /bench/lib/report.groovy /study "$FORMAT"
+}
+
 # ---- arguments ------------------------------------------------------------------------------------------------
 CMD=${1:-help}; if [ $# -gt 0 ]; then shift; fi
 ORIG=("$@")
-ENGINES="" USECASE="" SCALES="" WITH="" FRESH=0 DETACH=0 DRY=0 SESSION="" STUDY="" ROUNDS=1 SEED=1
+ENGINES="" USECASE="" SCALES="" WITH="" FRESH=0 DETACH=0 DRY=0 SESSION="" STUDY="" ROUNDS=1 SEED=1 FORMAT=ascii
 CPUS="" MEM="" NUMA="" CONFIG="" HEAP=""
 SETS=() OPTS=()
 while [ $# -gt 0 ]; do
     case $1 in --fresh|--detach|--dry-run) ;; *) [ $# -ge 2 ] || die "$1 needs a value";; esac
     case $1 in
         --engine) ENGINES=$2;; --usecase) USECASE=$2;; --scale) SCALES=$2;; --with) WITH=$2;; --study) STUDY=$2;;
-        --rounds) ROUNDS=$2;; --seed) SEED=$2;; --session) SESSION=$2;; --heap) HEAP=$2;;
+        --rounds) ROUNDS=$2;; --seed) SEED=$2;; --session) SESSION=$2;; --heap) HEAP=$2;; --format) FORMAT=$2;;
         --cpus) CPUS=$2;; --mem) MEM=$2;; --numa) NUMA=$2;; --config) CONFIG=$2;;
         --set) SETS+=("$2");;
         --users|--rate|--keys|--cache) SETS+=("${1#--}=$2");;
@@ -481,5 +500,6 @@ case $CMD in
     status) cmd_status;;
     load) cmd_load;;
     run) cmd_run;;
+    report) cmd_report;;
     *) die "unknown command '$CMD' (bench.sh help)";;
 esac
