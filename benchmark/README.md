@@ -4,7 +4,8 @@
 lessons query, at four sizes, with its warehouse (`dw`), its change log (`changes`) and the bench schema (`bench`: stock
 per warehouse, payments, a double-entry ledger, sensors, web events). In one command it:
 - starts each engine in its own container, pinned with the same limits;
-- loads a scale with the DataZeus generator scripts and checks it;
+- loads a scale with the DataZeus generator scripts, or from the files `bench.sh export` makes once (for engines the
+  scripts don't speak), and checks it;
 - runs a use case over a matrix of settings, with cold and warm runs, answer checks and the engine's own query plans;
 - keeps one record per run and prints a report that says which differences are bigger than the noise.
 
@@ -32,7 +33,8 @@ any command to see what it would do, without doing it.
 | `bench.sh help` | the commands in short |
 | `bench.sh engines`, `bench.sh usecases` | list what exists (`engines/`, `usecases/`) |
 | `bench.sh up --engine E [--cpus 4] [--mem 8g] [--numa auto\|none\|N] [--config vanilla\|tuned]` | starts each engine with these limits and keeps them for `load` and `run`. `--numa auto` puts the engine on the last NUMA node and the client on another; `N` picks the engine's node; `none` pins nothing and limits the CPUs by a quota. An in-process engine (DuckDB) has no container: its limits go to the runner, and every record says that the client shares them. |
-| `bench.sh load --engine E --scale S\|M\|L\|XL [--with dw,changes,bench] [--fresh] [--heap 2g]` | installs Company at the scale, then the schemas asked for, with the generator scripts. It keeps a schema that is already installed (`--fresh` rebuilds every schema of that scale). Each installed schema is checked with academy-verify (row counts and checksums against its `_dataset_info`). One record per load: `<results>/loads/<id>/load.json` and a line in `loads.jsonl`, with time, peak heap, rows and size on disk. |
+| `bench.sh load --engine E --scale S\|M\|L\|XL [--with dw,changes,bench] [--fresh] [--from-files] [--heap 2g]` | installs Company at the scale, then the schemas asked for, with the generator scripts. It keeps a schema that is already installed (`--fresh` rebuilds every schema of that scale). Each installed schema is checked with academy-verify (row counts and checksums against its `_dataset_info`). One record per load: `<results>/loads/<id>/load.json` and a line in `loads.jsonl`, with time, peak heap, rows and size on disk. `--from-files` (always, for an engine whose `LOAD` is `files`) loads the export instead; see "Loading from files". |
+| `bench.sh export --scale S\|M\|L\|XL [--with dw,changes,bench] [--heap 2g]` | writes DuckDB's schemas of that scale (load them into DuckDB first) to Parquet, with a manifest, one folder per schema in `BENCH_DATA`; see "Loading from files". |
 | `bench.sh run --engine E1,E2 --usecase U --scale S [--study NAME] [--rounds N] [--set key=v1,v2 ...]` | runs the matrix: every combination of engine, scale and each `--set`, the whole matrix `--rounds` times, interleaved (A B A B, not A A B B). One record per run. |
 | `bench.sh report --study NAME [--format ascii\|csv\|md]` | the study as tables (see "Reading the report") |
 | `bench.sh status` | the engines with their limits, the detached jobs and their last log line, running runners, the `bench-*` volumes with their sizes |
@@ -50,7 +52,7 @@ Switches of `run`:
 | `--seed` | 1 | the random seed of a mix (each user gets its own stream from it) |
 | `--heap` | load: S 2g, M 4g, L 8g, XL 16g; run: 2g | the runner's Java heap |
 | `--study` | `adhoc` | the folder the runs go to |
-| `--detach [--session NAME]` | | for `up`, `load`, `run`, `down`: goes on in a tmux session, prints its name and log (`<results>/logs/<name>.log`, ending with `BENCH_END rc=N`) |
+| `--detach [--session NAME]` | | for `up`, `load`, `export`, `run`, `down`: goes on in a tmux session, prints its name and log (`<results>/logs/<name>.log`, ending with `BENCH_END rc=N`) |
 | `--dry-run` | | prints the matrix and every step, runs nothing |
 
 Settings (`--set`):
@@ -188,7 +190,8 @@ We read how about forty open benchmarks work, took the good ideas, wrote them ou
 
 | Source | Taken | Left out |
 |---|---|---|
-| HammerDB | separate steps (up, load, run, report, down); indexes after the load, then statistics; the users sweep (1, 8, 32); its fair-use wording | its TPC-C-derived schema and transactions; its job store (our run.json and runs.jsonl) |
+| HammerDB | separate steps (up, load, run, report, down); indexes after the load, then statistics; the users sweep (1, 8, 32); its fair-use wording; its datagen mode, flat files for each vendor's own loader | its TPC-C-derived schema and transactions; its job store (our run.json and runs.jsonl); generating per vendor (we generate once and export) |
+| YuriyIvon/DatabaseBenchmark | the same file imported into every engine, each through its own bulk path; rows and size on disk recorded after each import | binary COPY (ours goes through CSV, which nearly every bulk loader reads) |
 | db-benchmarks | one small plug-in per engine (`engine.conf`); pinned images with memory and cpuset per container; options that also work as environment variables; the measuring loop (the cold run kept apart, repeats until the CV of the fastest 80% is low enough); a checksum of the normalized answer; one default SQL file per query with per-engine overrides | its web front end; waiting for a quiet host (we record the load instead) |
 | BenchBase | what one run writes (raw timings, a time series, a summary with versions, the database settings); dialect overrides; retries counted apart from errors; goodput | latency timed from when a statement starts (ours counts from when it was due); random arrivals (our open loop uses fixed intervals); XML configuration |
 | YCSB | intended latency with a target rate; zipfian, scrambled zipfian and latest keys | HdrHistogram (we keep every latency and take exact percentiles); its key-value workloads |
@@ -222,12 +225,73 @@ Make `engines/<name>/engine.conf` (bench.sh reads it as shell variables) and one
 | `STATS_SQL` | refreshes a table's statistics (`{table}`); empty when the engine keeps them as rows are written |
 | `RELAXED_SQL` | run on each connection for `durability=relaxed` |
 | `RETRY_SQLSTATES`, `RETRY_MESSAGE` | the SQL states, or a word in the message, of a transaction the engine refused on a conflict: retried, counted apart |
-| `LOAD` | `generator`: loaded by the DataZeus scripts |
+| `LOAD` | `generator`: loaded by the DataZeus scripts (PostgreSQL, DuckDB; ClickHouse is next); `files`: loaded from `bench.sh export` (then it needs a `files.conf`, below) |
 
 Settings: `settings-vanilla.conf` and `settings-tuned.conf` for a container engine (one server setting per line, passed
 at start), or `settings-vanilla.sql` and `settings-tuned.sql` for an in-process engine (run on every connection). In
 both, `{cpus}`, `{cpus_half}`, `{mem_mb}`, `{mem_mb_25}` and `{mem_mb_75}` are filled from the engine's limits. Then:
 `bench.sh up --engine <name>`, `bench.sh load ... --scale S`, and the `sample` use cases first.
+
+### An engine the generator scripts don't speak: loading from files
+
+The generator scripts speak PostgreSQL, DuckDB and ClickHouse, and stay that way: a new vendor never means new branches
+in four scripts. Any other engine loads the files `bench.sh export` made once per scale (see "Loading from files"). Set
+`LOAD=files` in its `engine.conf` and add `engines/<name>/files.conf` (Java properties, read by `lib/files.groovy`;
+PostgreSQL's own is the example: it proves this route against its generated data):
+
+| Key | Meaning |
+|---|---|
+| `jdbc_url` | where the tables go, when not the engine's `JDBC_URL` (PostgreSQL: the database `bench_files`, so the generated schemas stay) |
+| `create_database` | run once on the usual connection when `jdbc_url` cannot be opened yet |
+| `quote` | the identifier quote: `"`, or `` ` `` for MariaDB (names like `Order Details` need it) |
+| `drop_schema`, `create_schema` | `{schema}` is the schema's name, like `northwind_co_s` (a database on MariaDB) |
+| `primary_key` | adds a key after the load; default `ALTER TABLE {table} ADD PRIMARY KEY ({columns})` |
+| `bulk` | the engine's own bulk path, a few lines each in `lib/files.groovy`: `copy` (PostgreSQL's `COPY FROM STDIN`) |
+| `size_sql` | returns the schema's size on disk in bytes (`{schema}`), for the load record; optional |
+| `type.<DuckDB type>` | the type map: `type.VARCHAR = VARCHAR({len})`, `type.DECIMAL = NUMERIC({p},{s})`; one line for each of INTEGER, SMALLINT, BIGINT, DECIMAL, VARCHAR, DATE, TIMESTAMP, BOOLEAN |
+
+`{len}` is the column's longest value in the export (DuckDB's catalog keeps no VARCHAR length, and an engine like
+MariaDB needs one to index text). A use case that writes longer text into such a table needs a wider type in the map.
+Where the map can't express a table, `engines/<name>/tables/<part>.<Table>.sql` (like `company.Order_Details.sql`,
+`{schema}` filled in) is used instead of the generated `CREATE TABLE`. A new bulk path is one entry in the `BULK` map of
+`lib/files.groovy`: it gets the table, its quoted columns and a CSV file, and returns the rows it loaded. The checksum
+check is shared, so every engine is checked the same way. Then `bench.sh up --engine <name>`, `bench.sh export --scale
+S --with dw,bench` (once) and `bench.sh load --engine <name> --scale S --with dw,bench`.
+
+## Loading from files
+
+Generate once, load anywhere: the data comes from the generator scripts once, in DuckDB, and every other engine loads
+those very rows.
+
+```
+./bench.sh load   --engine duckdb --scale S --with dw,bench                  # the source: generated and verified
+./bench.sh export --scale S --with dw,bench                                   # -> BENCH_DATA/northwind_co_s/ ...
+./bench.sh load   --engine postgres --scale S --with dw,bench --from-files    # into PostgreSQL's database bench_files
+```
+
+- **export** opens DuckDB's file of that scale read-only and writes each schema to `BENCH_DATA/<schema>/`: one
+  Parquet file per table (`Order Details` becomes `Order_Details.parquet`), `_dataset_info` included, and
+  `manifest.json`. Each table is sorted by its key (by all its columns where it has none), so two exports of the same
+  data are the same files, byte for byte. A folder is written beside as `.<schema>.part` and swapped in at the end:
+  a half export never replaces a whole one.
+- **manifest.json**: the schema, scale and dataset; the source (file name, md5, size, DuckDB version); for each table
+  its file, row count, checksum (from `_dataset_info`, as academy-verify computes it), key, sort order, the file's
+  size and md5, and every column with its DuckDB type, whether it may be NULL, precision and scale (DECIMAL) and the
+  longest value (VARCHAR).
+- **load --from-files** reads every manifest first (a missing export stops it before anything is dropped), keeps a
+  schema that is already there unless `--fresh`, and then for each table: `CREATE TABLE` from the manifest and the
+  engine's type map; DuckDB, in memory in the runner, turns the Parquet file into CSV (most bulk loaders read CSV, not
+  Parquet; NULL is an empty field, an empty string is `""`); the engine's own bulk path loads it; the rows are counted
+  against the manifest; then the key is added.
+- **the check**: every table's checksum is recomputed on the engine, the way academy-verify does it (the same class,
+  kept identical), and compared with the loaded `_dataset_info`, which is compared with the manifest too. Where
+  academy-verify speaks the engine (PostgreSQL, DuckDB, ClickHouse), it runs as well. The load record has the time of
+  each table's steps, the peak heap, the checks and the size on disk.
+
+The files carry the keys only, as DuckDB's catalog does; PostgreSQL's generated schemas also have foreign-key indexes.
+u1 and u3 always work on copies with their own index sets. u4 reads the loaded schemas at `indexes=pk`, so there an
+engine loaded from files (or DuckDB) has fewer indexes than generated PostgreSQL; `--set indexes=none,full` works on
+copies, the same on every engine.
 
 ## Adding a use case
 
@@ -263,5 +327,7 @@ Run it at S on every engine before anything bigger.
 - Volumes: `bench-postgres-data` (PostgreSQL's data), `bench-duckdb-data` (one DuckDB file per scale:
   `bench_s.duckdb` ...), `bench-runner-tmp` (the runner's temporary files). `bench.sh down` keeps them; `bench.sh
   status` shows their sizes. Removing one removes that engine's loaded scales.
+- Exports: `BENCH_DATA/<schema>/`, a Parquet file per table and `manifest.json` (S with dw and bench: about 11 MB).
+  PostgreSQL's from-files proof lives in its own database, `bench_files`, in the same volume.
 - Folders: `BENCH_RESULTS`, `BENCH_DATA` and `BENCH_STATE` above. The shipped `datasets/northwind-co/northwind_co.duckdb`
   is never a target.

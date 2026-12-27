@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # bench.sh - our own database benchmark, on DataZeus's business data (Northwind Company and its bench schema).
-# One command: start pinned engines with equal limits, load a scale with the DataZeus generator scripts, run a use
-# case over a matrix of settings, keep one record per run. Anything long can go on in a tmux session (--detach).
+# One command: start pinned engines with equal limits, load a scale with the DataZeus generator scripts (or from the
+# files bench.sh export makes once, for engines the scripts don't speak), run a use case over a matrix of settings,
+# keep one record per run. Anything long can go on in a tmux session (--detach).
 # Run `bench.sh help`. These also work as environment variables, or in benchmark/local.env (not in git):
 #   BENCH_RESULTS       results, load records and logs      (default: benchmark/results)
 #   BENCH_DATA          exports                              (default: benchmark/exports)
@@ -36,7 +37,10 @@ bench.sh - our own database benchmark on DataZeus's business data
 
   bench.sh engines | usecases                 list what exists
   bench.sh up     --engine postgres [--cpus 4] [--mem 8g] [--numa auto|none|N] [--config vanilla|tuned]
-  bench.sh load   --engine postgres,duckdb --scale S [--with dw,changes,bench] [--fresh] [--heap 2g]
+  bench.sh export --scale S [--with dw,changes,bench] [--heap 2g]
+                                              DuckDB's schemas of that scale to Parquet + manifest.json, a folder
+                                              per schema in the exports (BENCH_DATA): made once, loaded anywhere
+  bench.sh load   --engine postgres,duckdb --scale S [--with dw,changes,bench] [--fresh] [--from-files] [--heap 2g]
   bench.sh run    --engine postgres,duckdb --usecase <name> --scale S [--study <name>] [--rounds 3]
                   [--set key=v1,v2 ...] [--users 1,8] [--rate 500] [--keys uniform,zipfian,latest]
                   [--cache cold,warm,os-cold] [--repeat 5 --max-repeat 100 --cv 2 --max-seconds 300]
@@ -57,6 +61,11 @@ bench.sh - our own database benchmark on DataZeus's business data
   load    installs Company at the scale, then dw, changes and bench as asked, with the generator scripts, skips a
           schema that is already installed, and checks what it installed with academy-verify. --fresh rebuilds
           every schema of that scale. One record per load: <results>/loads/<id>/load.json and loads.jsonl.
+          --from-files (always, for an engine whose engine.conf says LOAD=files) loads the export instead: the
+          tables made from the manifest and engines/<engine>/files.conf, bulk-loaded the engine's own way, keys
+          added, then every table's checksum recomputed on the engine against the loaded _dataset_info.
+  export  reads DuckDB's file of that scale, read-only (load it first); every table sorted by its key, so the files
+          stay the same from one export to the next; _dataset_info goes with them, so every load can be checked.
   run     the matrix is every combination of --engine, --scale and each --set (and --users, --rate, --keys,
           --cache); the whole matrix runs --rounds times, interleaved (A B A B, not A A B B). One record per run:
           <results>/<study>/<run id>/run.json and one line in <results>/<study>/runs.jsonl. A setting an engine
@@ -198,6 +207,7 @@ runner() {
     fi
     if [ ${#lim[@]} -eq 0 ]; then lim=(${RUN_CPUSET:+--cpuset-cpus "$RUN_CPUSET"} ${RUN_NODE:+--cpuset-mems "$RUN_NODE"}); fi
     if [ -n "$DB_USER" ]; then mounts+=(-v "$(password_file "$e"):/run/secrets/bench-password:ro"); fi
+    if [ -n "${FILES_RO:-}" ]; then mounts+=(-v "$FILES_RO:/files:ro"); fi   # the exports, for a load from files
     docker run --rm --name "bench-runner-$$-$RANDOM" --user root --network $NET "${lim[@]}" "${mounts[@]}" \
         -e BENCH_ENGINE="$e" -e BENCH_VENDOR="$VENDOR" -e BENCH_JDBC_URL="${JDBC_URL//\{scale\}/${SCALE,,}}" -e BENCH_DB_USER="$DB_USER" \
         -e BENCH_SCALE="$SCALE" -e BENCH_CONFIG="$CONFIG_NOW" -e BENCH_CPUS="$L_CPUS" -e BENCH_MEM_MB="$memmb" -e BENCH_HEAP="$heap" \
@@ -285,19 +295,65 @@ cmd_status() {
 }
 default_heap() { case $1 in S) echo 2g;; M) echo 4g;; L) echo 8g;; XL) echo 16g;; esac; }
 check_scales() { local s; for s in ${SCALES//,/ }; do case $s in S|M|L|XL) ;; *) die "--scale takes S, M, L or XL (got '$s')";; esac; done; }
+with_list() {   # --with in install order: dw,changes,bench
+    local w out=""
+    for w in ${WITH//,/ }; do case $w in dw|changes|bench) ;; *) die "--with takes dw, changes and bench";; esac; done
+    for w in dw changes bench; do if [[ ,$WITH, == *,$w,* ]]; then out+="${out:+,}$w"; fi; done
+    printf '%s' "$out"
+}
+schema_of() { if [ "$1" = company ]; then echo "northwind_co_${2,,}"; else echo "northwind_co_$1_${2,,}"; fi; }   # <part> <scale>
+cmd_export() {
+    [ -n "$SCALES" ] || die "export needs --scale"
+    check_scales
+    local with s heap p
+    with=$(with_list) || exit 1
+    engine_conf duckdb; limits_read duckdb; pin "$L_NUMA"
+    for s in ${SCALES//,/ }; do
+        heap=${HEAP:-$(default_heap "$s")}
+        if [ "$DRY" = 1 ]; then
+            echo "export $s: Company${with:+ + $with} from DuckDB's ${JDBC_URL//\{scale\}/${s,,}} (volume $VOLUME), opened read-only"
+            echo "  1. runner $BENCH_RUNNER_IMAGE, -Xmx$heap: lib/files.groovy; the schemas must be in DuckDB (bench.sh load --engine duckdb --scale $s${with:+ --with $with})"
+            echo "  2. every table to Parquet, sorted by its key (by all its columns where it has none), _dataset_info included, into:"
+            for p in company ${with//,/ }; do echo "       $BENCH_DATA/$(schema_of "$p" "$s")/"; done
+            echo "  3. manifest.json in each folder: columns, types, keys, the longest text, row counts, checksums, file md5s, the source file's md5"
+            echo "  4. written beside as .<schema>.part, then swapped in: a half export never replaces a whole one"
+            continue
+        fi
+        mkdir -p "$BENCH_DATA"
+        say "export $s: Company${with:+ + $with} from DuckDB to $BENCH_DATA, heap $heap"
+        SCALE=$s CONFIG_NOW=vanilla
+        runner duckdb "$BENCH_DATA" "$heap" light /bench/lib/files.groovy export "$with" /out || die "export $s failed: see the lines above"
+    done
+}
 cmd_load() {
     [ -n "$ENGINES" ] && [ -n "$SCALES" ] || die "load needs --engine and --scale"
     check_scales
-    local w with="" e s heap id rc config
-    for w in ${WITH//,/ }; do case $w in dw|changes|bench) ;; *) die "--with takes dw, changes and bench";; esac; done
-    for w in dw changes bench; do if [[ ,$WITH, == *,$w,* ]]; then with+="${with:+,}$w"; fi; done
+    local with e s heap id rc config route p m
+    with=$(with_list) || exit 1
     for e in ${ENGINES//,/ }; do
         engine_conf "$e"
-        [ "$LOAD" = generator ] || die "$e is not loaded by the generator scripts"
+        case $LOAD in generator|files) ;; *) die "engines/$e/engine.conf: LOAD is generator or files (got '$LOAD')";; esac
+        if [ "$FROM_FILES" = 1 ] || [ "$LOAD" = files ]; then route=files; else route=generator; fi
+        if [ $route = files ] && [ ! -f "$HERE/engines/$e/files.conf" ]; then die "$e has no files.conf, so it cannot load from files (README: Adding an engine)"; fi
         for s in ${SCALES//,/ }; do
             heap=${HEAP:-$(default_heap "$s")}; id="$(date -u +%Y%m%dT%H%M%SZ)-$e-${s,,}"
             if [ "$KIND" = container ]; then config=${CONFIG:-$(current_config "$e")}; else config=${CONFIG:-vanilla}; fi
             limits_read "$e"; pin "$L_NUMA"
+            if [ "$DRY" = 1 ] && [ $route = files ]; then
+                echo "load $e $s from files: Company${with:+ + $with}, fresh: $([ "$FRESH" = 1 ] && echo "yes (every schema of $s is dropped first)" || echo no)"
+                echo "  1. bench-$e up if needed ($IMAGE, config $config, cpus $L_CPUS, mem $L_MEM, NUMA node ${ENG_NODE:-not pinned})"
+                echo "  2. runner $BENCH_RUNNER_IMAGE, -Xmx$heap: lib/files.groovy, into $(sed -n 's/^jdbc_url *= *//p' "$HERE/engines/$e/files.conf" | grep . || echo "${JDBC_URL//\{scale\}/${s,,}}"); each schema unless already there, from:"
+                for p in company ${with//,/ }; do
+                    m="$BENCH_DATA/$(schema_of "$p" "$s")/manifest.json"
+                    if [ -f "$m" ]; then echo "       ${m%/manifest.json}/ ($(grep -o '"exported_at": "[^"]*"' "$m" | head -1 | tr -d '"'))"
+                    else echo "       ${m%/manifest.json}/ (missing: bench.sh export --scale $s${with:+ --with $with} first)"; fi
+                done
+                echo "  3. each table: CREATE TABLE from the manifest and engines/$e/files.conf, its Parquet file turned into CSV by DuckDB,"
+                echo "     bulk-loaded ($(sed -n 's/^bulk *= *//p' "$HERE/engines/$e/files.conf")), rows counted against the manifest, then its key added"
+                echo "  4. every table's checksum recomputed on $e against the loaded _dataset_info; academy-verify too where it speaks $VENDOR"
+                echo "  5. load time, peak heap, rows and size on disk: $BENCH_RESULTS/loads/$id/load.json + loads.jsonl"
+                continue
+            fi
             if [ "$DRY" = 1 ]; then
                 echo "load $e $s: Company${with:+ + $with}, fresh: $([ "$FRESH" = 1 ] && echo "yes (every schema of $s is dropped first)" || echo no)"
                 if [ "$KIND" = container ]; then echo "  1. bench-$e up if needed ($IMAGE, config $config, cpus $L_CPUS, mem $L_MEM, NUMA node ${ENG_NODE:-not pinned})"
@@ -309,9 +365,14 @@ cmd_load() {
             fi
             ensure_up "$e" "$config"
             mkdir -p "$BENCH_RESULTS/loads"
-            say "load $e $s: Company${with:+ + $with}, heap $heap"
+            say "load $e $s$([ $route = files ] && echo " from files" || true): Company${with:+ + $with}, heap $heap"
             SCALE=$s CONFIG_NOW=$config
-            rc=0; runner "$e" "$BENCH_RESULTS/loads" "$heap" measured /bench/lib/tool.groovy load "$with" "$([ "$FRESH" = 1 ] && echo true || echo false)" "/out/$id" || rc=$?
+            rc=0
+            if [ $route = files ]; then
+                FILES_RO=$BENCH_DATA runner "$e" "$BENCH_RESULTS/loads" "$heap" measured /bench/lib/files.groovy load "$with" "$([ "$FRESH" = 1 ] && echo true || echo false)" "/out/$id" || rc=$?
+            else
+                runner "$e" "$BENCH_RESULTS/loads" "$heap" measured /bench/lib/tool.groovy load "$with" "$([ "$FRESH" = 1 ] && echo true || echo false)" "/out/$id" || rc=$?
+            fi
             [ "$rc" = 0 ] || die "load $e $s failed (exit code $rc): see the lines above"
             say "load record: $BENCH_RESULTS/loads/$id/load.json"
         done
@@ -462,11 +523,11 @@ cmd_report() {
 # ---- arguments ------------------------------------------------------------------------------------------------
 CMD=${1:-help}; if [ $# -gt 0 ]; then shift; fi
 ORIG=("$@")
-ENGINES="" USECASE="" SCALES="" WITH="" FRESH=0 DETACH=0 DRY=0 SESSION="" STUDY="" ROUNDS=1 SEED=1 FORMAT=ascii
+ENGINES="" USECASE="" SCALES="" WITH="" FRESH=0 FROM_FILES=0 DETACH=0 DRY=0 SESSION="" STUDY="" ROUNDS=1 SEED=1 FORMAT=ascii
 CPUS="" MEM="" NUMA="" CONFIG="" HEAP=""
 SETS=() OPTS=()
 while [ $# -gt 0 ]; do
-    case $1 in --fresh|--detach|--dry-run) ;; *) [ $# -ge 2 ] || die "$1 needs a value";; esac
+    case $1 in --fresh|--from-files|--detach|--dry-run) ;; *) [ $# -ge 2 ] || die "$1 needs a value";; esac
     case $1 in
         --engine) ENGINES=$2;; --usecase) USECASE=$2;; --scale) SCALES=$2;; --with) WITH=$2;; --study) STUDY=$2;;
         --rounds) ROUNDS=$2;; --seed) SEED=$2;; --session) SESSION=$2;; --heap) HEAP=$2;; --format) FORMAT=$2;;
@@ -475,6 +536,7 @@ while [ $# -gt 0 ]; do
         --users|--rate|--keys|--cache) SETS+=("${1#--}=$2");;
         --repeat|--max-repeat|--cv|--max-seconds|--duration|--warmup) k=${1#--}; OPTS+=("${k//-/_}=$2");;
         --fresh) FRESH=1; shift; continue;;
+        --from-files) FROM_FILES=1; shift; continue;;
         --detach) DETACH=1; shift; continue;;
         --dry-run) DRY=1; shift; continue;;
         *) die "unknown option $1 (bench.sh help)";;
@@ -489,7 +551,7 @@ HARNESS_SHA=$(git -C "$HERE" rev-parse HEAD 2>/dev/null || echo unknown)
 if [ -n "$(git -C "$HERE" status --porcelain -- . 2>/dev/null | head -1)" ]; then HARNESS_DIRTY=true; else HARNESS_DIRTY=false; fi
 
 if [ "$DETACH" = 1 ] && [ "$DRY" = 0 ]; then
-    case $CMD in up|load|run|down) detach; exit 0;; *) die "--detach is for up, load, run and down";; esac
+    case $CMD in up|load|export|run|down) detach; exit 0;; *) die "--detach is for up, load, export, run and down";; esac
 fi
 case $CMD in
     help|-h|--help) usage;;
@@ -499,6 +561,7 @@ case $CMD in
     down) cmd_down;;
     status) cmd_status;;
     load) cmd_load;;
+    export) cmd_export;;
     run) cmd_run;;
     report) cmd_report;;
     *) die "unknown command '$CMD' (bench.sh help)";;

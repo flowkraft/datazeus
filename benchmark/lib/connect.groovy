@@ -1,4 +1,4 @@
-// Opens the engine connection the same way for every bench step (load, run, record) and returns a groovy.sql.Sql.
+// Opens the engine connection the same way for every bench step (load, run, record, files) and returns a groovy.sql.Sql.
 // bench.sh passes the engine through BENCH_* environment variables. The password, when the engine has one, is the
 // mounted file /run/secrets/bench-password: read here, never printed, never saved.
 // An in-runner engine (DuckDB) gets its memory_limit and threads from the engine's --mem and --cpus (it would count
@@ -11,7 +11,9 @@ Properties props = new Properties()
 if (e.BENCH_DB_USER) props.user = e.BENCH_DB_USER
 File secret = new File('/run/secrets/bench-password')
 if (secret.exists()) props.password = secret.text.trim()
-Sql db = new Sql(java.sql.DriverManager.getConnection(e.BENCH_JDBC_URL, props))
+// BENCH_URL, when the calling script sets it, replaces the engine's usual URL (files.groovy: a database of its own).
+String url = binding.variables.BENCH_URL ?: e.BENCH_JDBC_URL
+Sql db = new Sql(java.sql.DriverManager.getConnection(url, props))
 if (e.BENCH_VENDOR == 'DUCKDB' && e.BENCH_MEM_MB) {
     db.execute("SET memory_limit = '${e.BENCH_MEM_MB as int}MB'".toString())
     db.execute("SET threads = ${(e.BENCH_CPUS ?: '1') as int}".toString())
