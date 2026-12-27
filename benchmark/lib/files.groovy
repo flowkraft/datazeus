@@ -194,11 +194,21 @@ if (args[0] == 'load') {
         (db.firstRow("SELECT count(*) FROM information_schema.tables WHERE table_schema = ? AND table_name = '_dataset_info'", [schema])[0] as int) > 0
     }
     // The engine's own bulk path, by files.conf's bulk key. Each takes the qualified table, its quoted columns and a
-    // CSV file (no header; NULL is an empty field, an empty string is ""), and returns the rows it loaded.
+    // CSV file (no header; NULL is an empty field and an empty string is "", unless files.conf's csv_options say
+    // otherwise), and returns the rows it loaded.
     Map<String, Closure> BULK = [
         copy: { String table, List<String> cols, File csv ->   // PostgreSQL: COPY FROM STDIN, the file streamed through the driver
             def cm = new org.postgresql.copy.CopyManager(db.connection.unwrap(org.postgresql.core.BaseConnection))
             csv.withInputStream { cm.copyIn("COPY ${table} (${cols.join(', ')}) FROM STDIN (FORMAT csv)".toString(), it) }
+        },
+        // MariaDB, MySQL: LOAD DATA LOCAL INFILE, the file sent by the driver. A LOCAL load turns bad values into
+        // warnings instead of errors, so any warning fails the table.
+        'load-data': { String table, List<String> cols, File csv ->
+            long n = db.executeUpdate(("LOAD DATA LOCAL INFILE '${csv.path}' INTO TABLE ${table} CHARACTER SET utf8mb4 FIELDS TERMINATED BY ',' " +
+                                       "OPTIONALLY ENCLOSED BY '\"' ESCAPED BY '' LINES TERMINATED BY '\\n' (${cols.join(', ')})").toString())
+            List warnings = db.rows('SHOW WARNINGS LIMIT 3')
+            if (warnings) throw new IllegalStateException("${table}: LOAD DATA warned: ${warnings.collect { it[2] }.join(' | ')}".toString())
+            n
         },
     ]
     Closure bulk = BULK[fc.getProperty('bulk')]
@@ -227,7 +237,12 @@ if (args[0] == 'load') {
                     db.execute(own.exists() ? fill(own.getText('UTF-8'), [schema: s])
                         : "CREATE TABLE ${qt} (${t.columns.collect { Map c -> "${q(c.name)} ${type(c)}${c.nullable ? '' : ' NOT NULL'}" }.join(', ')})".toString())
                     File csv = new File(tmp, fileBase(t.table) + '.csv')
-                    duck.execute("COPY (SELECT * FROM read_parquet('/files/${s}/${t.file}')) TO '${csv.path}' (FORMAT CSV, HEADER false)".toString())
+                    String select = t.columns.collect { Map c ->   // files.conf csv.<type>: an expression for that type's values, like 1/0 for booleans
+                        String dq = '"' + c.name + '"', expr = fc.getProperty("csv.${(c.type as String).replaceAll(/\(.*/, '')}".toString())
+                        expr ? "${fill(expr, [col: dq])} AS ${dq}" : dq
+                    }.join(', ')
+                    String opts = fc.getProperty('csv_options') ? ', ' + fc.getProperty('csv_options') : ''
+                    duck.execute("COPY (SELECT ${select} FROM read_parquet('/files/${s}/${t.file}')) TO '${csv.path}' (FORMAT CSV, HEADER false${opts})".toString())
                     double csvS = secs(t0)
                     t0 = System.nanoTime()
                     long n = bulk(qt, t.columns.collect { q(it.name as String) }, csv) as long

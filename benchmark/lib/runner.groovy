@@ -42,6 +42,8 @@ List<String> invalid = []
 Map<String, String> SOURCE = [company: "northwind_co_${sfx}", dw: "northwind_co_dw_${sfx}", changes: "northwind_co_changes_${sfx}",
                               bench: "northwind_co_bench_${sfx}"].collectEntries { k, v -> [k, v.toString()] }
 String WORK = "bench_work_${sfx}"
+// engine.conf DROP_SCHEMA_SQL: how the work schema goes (MariaDB's schemas are databases, whose DROP has no CASCADE)
+String dropWork = (env.BENCH_DROP_SCHEMA_SQL ?: 'DROP SCHEMA {schema} CASCADE').replace('{schema}', WORK)
 String indexes = set('indexes', 'pk'), indexWhen = set('index_when', 'after')
 boolean copy = indexes != 'pk' || indexWhen == 'before' || conf.COPY == 'always'
 Map<String, String> SCHEMA = copy ? SOURCE.collectEntries { k, v -> [k, WORK] } : SOURCE
@@ -58,7 +60,7 @@ List<String> workTables = (conf.WORK_TABLES ?: '').split(',').collect { it.trim(
 phase('setup') {
     if (copy) {
         if (!workTables) throw new IllegalStateException("${usecase}: a work copy is needed but usecase.conf has no WORK_TABLES")
-        if (schemaExists(WORK)) db.execute("DROP SCHEMA ${WORK} CASCADE".toString())
+        if (schemaExists(WORK)) db.execute(dropWork)
         db.execute("CREATE SCHEMA ${WORK}".toString())
         File idx = pickFile(new File(uc, 'indexes'), indexes)
         if (indexes != 'none' && idx == null) throw new IllegalStateException("${usecase} has no index set '${indexes}' (indexes/${indexes}.sql)")
@@ -108,7 +110,7 @@ metrics.checks = phase('checks') {
     }
     res
 }
-phase('cleanup') { if (copy) db.execute("DROP SCHEMA ${WORK} CASCADE".toString()) }
+phase('cleanup') { if (copy) db.execute(dropWork) }
 db.close()
 metrics.setup = setup
 Map out = [valid: invalid.isEmpty(), invalid_reasons: invalid, phases: phases, metrics: metrics]

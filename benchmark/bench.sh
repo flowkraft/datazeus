@@ -90,7 +90,7 @@ engine_conf() {
     if ! name_ok "$1" || [ ! -f "$HERE/engines/$1/engine.conf" ]; then die "no engine '$1' (bench.sh engines lists them)"; fi
     DESCRIPTION= KIND= IMAGE= VENDOR= JDBC_URL= DB_USER= DOCKER_ENV= DOCKER_ARGS= VOLUME= VOLUME_PATH= SERVER_CMD=
     SETTING_ARG_PREFIX= READY_CMD= VERSION_SQL= SETTINGS_SQL= PLAN_PREFIX= COLD= UNSUPPORTED= LOAD=
-    STATS_SQL= RELAXED_SQL= RETRY_SQLSTATES= RETRY_MESSAGE=
+    STATS_SQL= RELAXED_SQL= RETRY_SQLSTATES= RETRY_MESSAGE= DROP_SCHEMA_SQL=
     . "$HERE/engines/$1/engine.conf"
 }
 usecase_names() { local f; for f in "$HERE"/usecases/*/usecase.conf; do if [ -f "$f" ]; then basename "$(dirname "$f")"; fi; done; }
@@ -213,6 +213,7 @@ runner() {
         -e BENCH_SCALE="$SCALE" -e BENCH_CONFIG="$CONFIG_NOW" -e BENCH_CPUS="$L_CPUS" -e BENCH_MEM_MB="$memmb" -e BENCH_HEAP="$heap" \
         -e BENCH_VERSION_SQL="$VERSION_SQL" -e BENCH_SETTINGS_SQL="$SETTINGS_SQL" -e BENCH_PLAN_PREFIX="$PLAN_PREFIX" \
         -e BENCH_STATS_SQL="$STATS_SQL" -e BENCH_RELAXED_SQL="$RELAXED_SQL" -e BENCH_RETRY_SQLSTATES="$RETRY_SQLSTATES" -e BENCH_RETRY_MESSAGE="$RETRY_MESSAGE" \
+        -e BENCH_DROP_SCHEMA_SQL="$DROP_SCHEMA_SQL" \
         --entrypoint java "$BENCH_RUNNER_IMAGE" "-Xmx$heap" -Dlog4j2.configurationFile=/bench/lib/log4j2.xml \
         -cp '/app/lib/burst/*' groovy.ui.GroovyMain "$@"
 }

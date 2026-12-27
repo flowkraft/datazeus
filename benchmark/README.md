@@ -9,7 +9,8 @@ per warehouse, payments, a double-entry ledger, sensors, web events). In one com
 - runs a use case over a matrix of settings, with cold and warm runs, answer checks and the engine's own query plans;
 - keeps one record per run and prints a report that says which differences are bigger than the noise.
 
-The first engines are PostgreSQL and DuckDB. Anything long can run on in a tmux session (`--detach`).
+The first engines are PostgreSQL and DuckDB, loaded by the generator scripts, and MariaDB, loaded from files. Anything
+long can run on in a tmux session (`--detach`).
 
 ## Quick start
 
@@ -181,7 +182,7 @@ These come from the study of how others benchmark (and how they went wrong):
   HammerDB words this well for its own workload: derived from a TPC specification, not comparable to published
   results, and never to be reported as tpmC.
 - Before publishing numbers of one vendor against another, check each vendor's licence: some commercial licences
-  forbid publishing benchmark results without permission. PostgreSQL and DuckDB have no such clause.
+  forbid publishing benchmark results without permission. PostgreSQL, DuckDB and MariaDB Server (GPL) have no such clause.
 - Say where a result comes from: the record of every run is kept, with its versions, limits and settings.
 
 ## Where the ideas come from
@@ -225,6 +226,7 @@ Make `engines/<name>/engine.conf` (bench.sh reads it as shell variables) and one
 | `STATS_SQL` | refreshes a table's statistics (`{table}`); empty when the engine keeps them as rows are written |
 | `RELAXED_SQL` | run on each connection for `durability=relaxed` |
 | `RETRY_SQLSTATES`, `RETRY_MESSAGE` | the SQL states, or a word in the message, of a transaction the engine refused on a conflict: retried, counted apart |
+| `DROP_SCHEMA_SQL` | how a run's work schema is dropped (`{schema}`); default `DROP SCHEMA {schema} CASCADE`; MariaDB, whose schemas are databases: `DROP SCHEMA {schema}` |
 | `LOAD` | `generator`: loaded by the DataZeus scripts (PostgreSQL, DuckDB; ClickHouse is next); `files`: loaded from `bench.sh export` (then it needs a `files.conf`, below) |
 
 Settings: `settings-vanilla.conf` and `settings-tuned.conf` for a container engine (one server setting per line, passed
@@ -246,12 +248,17 @@ PostgreSQL's own is the example: it proves this route against its generated data
 | `quote` | the identifier quote: `"`, or `` ` `` for MariaDB (names like `Order Details` need it) |
 | `drop_schema`, `create_schema` | `{schema}` is the schema's name, like `northwind_co_s` (a database on MariaDB) |
 | `primary_key` | adds a key after the load; default `ALTER TABLE {table} ADD PRIMARY KEY ({columns})` |
-| `bulk` | the engine's own bulk path, a few lines each in `lib/files.groovy`: `copy` (PostgreSQL's `COPY FROM STDIN`) |
+| `bulk` | the engine's own bulk path, a few lines each in `lib/files.groovy`: `copy` (PostgreSQL's `COPY FROM STDIN`), `load-data` (MariaDB's and MySQL's `LOAD DATA LOCAL INFILE`; such a load turns bad values into warnings, so any warning fails the table) |
+| `csv_options` | more options for DuckDB's CSV writer, like MariaDB's `FORCE_QUOTE *, NULLSTR 'NULL'` (every value quoted, NULL as a bare NULL, so a quoted "NULL" stays text) |
+| `csv.<DuckDB type>` | an expression for that type's values in the CSV (`{col}`), like MariaDB's `csv.BOOLEAN = CAST({col} AS INTEGER)` |
 | `size_sql` | returns the schema's size on disk in bytes (`{schema}`), for the load record; optional |
 | `type.<DuckDB type>` | the type map: `type.VARCHAR = VARCHAR({len})`, `type.DECIMAL = NUMERIC({p},{s})`; one line for each of INTEGER, SMALLINT, BIGINT, DECIMAL, VARCHAR, DATE, TIMESTAMP, BOOLEAN |
 
 `{len}` is the column's longest value in the export (DuckDB's catalog keeps no VARCHAR length, and an engine like
 MariaDB needs one to index text). A use case that writes longer text into such a table needs a wider type in the map.
+MariaDB's folder is the worked example: `engine.conf` sets ANSI_QUOTES (so the portable SQL's `"Order Details"` is a
+name), utf8mb4_bin (its default collation ignores case and trailing spaces) and no buffer pool reload across restarts
+(cold stays cold); `files.conf` maps TIMESTAMP to DATETIME(6) (no time zone shifts a value) and BOOLEAN to TINYINT(1).
 Where the map can't express a table, `engines/<name>/tables/<part>.<Table>.sql` (like `company.Order_Details.sql`,
 `{schema}` filled in) is used instead of the generated `CREATE TABLE`. A new bulk path is one entry in the `BULK` map of
 `lib/files.groovy`: it gets the table, its quoted columns and a CSV file, and returns the rows it loaded. The checksum
@@ -324,8 +331,8 @@ Run it at S on every engine before anything bigger.
 
 ## Where things are kept
 
-- Volumes: `bench-postgres-data` (PostgreSQL's data), `bench-duckdb-data` (one DuckDB file per scale:
-  `bench_s.duckdb` ...), `bench-runner-tmp` (the runner's temporary files). `bench.sh down` keeps them; `bench.sh
+- Volumes: `bench-postgres-data` (PostgreSQL's data), `bench-mariadb-data` (MariaDB's), `bench-duckdb-data` (one
+  DuckDB file per scale: `bench_s.duckdb` ...), `bench-runner-tmp` (the runner's temporary files). `bench.sh down` keeps them; `bench.sh
   status` shows their sizes. Removing one removes that engine's loaded scales.
 - Exports: `BENCH_DATA/<schema>/`, a Parquet file per table and `manifest.json` (S with dw and bench: about 11 MB).
   PostgreSQL's from-files proof lives in its own database, `bench_files`, in the same volume.
