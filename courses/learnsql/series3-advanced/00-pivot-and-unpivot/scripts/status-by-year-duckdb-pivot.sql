@@ -1,4 +1,5 @@
-PIVOT (SELECT EXTRACT(YEAR FROM "OrderDate") AS "Year",
+PIVOT (SELECT EXTRACT(YEAR FROM "OrderDate")
+                AS "Year",
               "Status"
        FROM "Orders")
 ON "Status"
