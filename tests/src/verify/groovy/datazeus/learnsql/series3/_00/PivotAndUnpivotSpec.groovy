@@ -20,8 +20,9 @@ import java.sql.SQLException
  *    status-by-year-written-in-2023, the-status-values             §3 a column list written in 2023; list the values first
  *    open-null-or-zero                                             §4 an empty cell: NULL or 0
  *    status-by-year-every-status, status-by-year-duckdb-pivot,
- *    status-by-year-group-by                                       §5 DuckDB's PIVOT finds the columns; it is a GROUP BY on
- *                                                                  two columns with one of them turned into column names
+ *    status-by-year-group-by, status-by-year-filter                §5 DuckDB's PIVOT finds the columns; it is a GROUP BY on
+ *                                                                  two columns with one of them turned into column names;
+ *                                                                  FILTER writes the CASE form shorter
  *    two-customers-changes, one-value-per-cell-with-max,
  *    the-latest-value-first, both-cities-in-one-cell               §6 no pivot without an aggregate; MAX is not the latest;
  *                                                                  STRING_AGG puts both cities in one cell
@@ -215,6 +216,20 @@ class PivotAndUnpivotSpec extends NorthwindCoGateSpec {
         ["status-by-year-duckdb-pivot", "order-dates-duckdb-unpivot", "unpivot-row-count", "unpivot-include-nulls-row-count"].every {
             refused(db, script(it))
         }
+    }
+
+    @Unroll
+    def "[#engine] count-filter: COUNT(*) FILTER (WHERE ...) gives the CASE form's grid cell for cell, 0 where no row passes the filter"() {
+        given:
+        def db = sqlFor(engine)
+        def filtered = norm(rowsOf(db, script("status-by-year-filter")))
+
+        expect: "Leo: the same grid, cell for cell"
+        filtered == norm(rowsOf(db, script("status-by-year-every-status")))
+        filtered == norm(EVERY_STATUS)
+
+        where:
+        engine << ENGINES
     }
 
     // --- 6. NO PIVOT WITHOUT AN AGGREGATE ---------------------------------------------------------------------------
