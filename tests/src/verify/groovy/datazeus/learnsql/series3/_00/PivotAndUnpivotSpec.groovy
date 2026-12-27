@@ -21,7 +21,8 @@ import java.sql.SQLException
  *    open-null-or-zero                                             §4 an empty cell: NULL or 0
  *    status-by-year-every-status, status-by-year-duckdb-pivot      §5 DuckDB's PIVOT finds the columns
  *    two-customers-changes, one-value-per-cell-with-max,
- *    the-latest-value-first                                        §6 no pivot without an aggregate; MAX is not the latest
+ *    the-latest-value-first, both-cities-in-one-cell               §6 no pivot without an aggregate; MAX is not the latest;
+ *                                                                  STRING_AGG puts both cities in one cell
  *    one-order-three-dates, order-dates-union-all,
  *    order-dates-duckdb-unpivot                                    §7 columns into rows: UNION ALL keeps the NULL
  *    orders-with-no-ship-date, unpivot-row-count,
@@ -219,7 +220,7 @@ class PivotAndUnpivotSpec extends NorthwindCoGateSpec {
     }
 
     @Unroll
-    def "[#engine] the-latest: the latest change first, then the pivot: Amsterdam and Felix Schmidt, what the Customers table holds today"() {
+    def "[#engine] the-latest: the latest change first, then the pivot: Amsterdam and Felix Schmidt, what the Customers table holds today; STRING_AGG puts both cities in one cell, Rotterdam, Amsterdam"() {
         given:
         def db = sqlFor(engine)
 
@@ -228,6 +229,8 @@ class PivotAndUnpivotSpec extends NorthwindCoGateSpec {
         norm(rowsOf(db, '''SELECT "CustomerID", "City", "ContactName" FROM "Customers"
                            WHERE "CustomerID" IN ('KEST3', 'KEST4') ORDER BY "CustomerID"''')).with { [it[0][1], it[1][2]] } ==
                 ["Amsterdam", "Felix Schmidt"]
+        // both cities in one cell (the next slide, both-cities): STRING_AGG, oldest first
+        norm(rowsOf(db, script("both-cities-in-one-cell"))) == norm([["KEST3", "Rotterdam, Amsterdam"]])
 
         where:
         engine << ENGINES
