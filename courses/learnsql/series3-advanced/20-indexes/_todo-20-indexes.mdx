@@ -25,23 +25,61 @@ published: false
       - the koans mirror the lesson beat for beat
 
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: make a specific slow query fast, and know what it costs.
-    SQL: CREATE INDEX, composite indexes and column order, covering indexes, why an index is not
-    used, and the write cost.
+    GOAL: make a specific slow query fast, know why an index is sometimes not used, and know what
+    one costs.
+    SQL: CREATE INDEX, composite indexes and column order, why an index is not used (sargability,
+    implicit conversion), the expression index, covering indexes, and the write cost.
     seed: bulk. BOUNDARY: Data Modeling Series 2 · 40 owns indexing as a DESIGN decision made
     before the query exists; this is the mechanics on a query that already exists.
+    SINCE 2026-12-27 "DON'T HIDE THE COLUMN" IS HERE: writing-a-query-that-can-be-fast is gone, and
+    this episode already taught why an index is not used (curriculum.yaml's header says why).
+
+    ── WHY AN INDEX IS NOT USED: THE HALF A READER NEEDS MOST ──────────────
+    SARGABILITY. Give them the word, because it is what they will search for, then reduce it
+    to one rule: DO NOT WRAP THE COLUMN. An index is on the column's value; hide the value
+    inside a function and the index cannot be used, and nothing warns you. Each as a pair with
+    identical results:
+      WHERE EXTRACT(YEAR FROM order_date) = 2023
+        -> WHERE order_date >= DATE '2023-01-01' AND order_date < DATE '2024-01-01'
+      WHERE unit_price * 1.2 > 100     -> WHERE unit_price > 100 / 1.2
+      WHERE COALESCE(region,'') = ''   -> WHERE region IS NULL OR region = ''
+      WHERE UPPER(company_name) = ...  -> case handling, or an expression index (below)
+      LIKE '%ana%'  a leading wildcard cannot use a B-tree; a trailing one can.
+    IMPLICIT CONVERSION, the invisible member of the family. Compare a text column to a number,
+    or join across mismatched types or collations, and the engine wraps YOUR column in a
+    conversion: the same defeat, with nothing in the query that looks like a function. Name it
+    and point at the engine tracks, which own the specifics (SQL Server and MySQL each teach theirs).
+    And the planner's own choice: an index that would read most of the table anyway is skipped.
+    THE EXPRESSION INDEX: when the wrapped form is the one the report needs, index the expression.
+    THE COVERING INDEX: an index holding every column the query asks for answers it without
+    touching the table. SELECT * defeats it.
+
+    ── MEASURED ON COMPANY L, 2026-12-27: WHAT TO LOOK FOR, NOT FIGURES TO QUOTE ──
+    Once, on a shared server; the episode measures its own, dated, with the versions.
+    PostgreSQL 16.2, the year 2023 (218,014 orders): no index, wrapped 137 ms / range 102 ms, both
+    full scans. With an index on "OrderDate" (a session copy): wrapped 426 ms, a full scan with the
+    index ignored, against 89 ms by index scan. One week (4,028 orders): wrapped 329 ms against
+    1.7 ms; an expression index on date_trunc('week', "OrderDate") makes the wrapped form 1.5 ms.
+    DuckDB 1.4.5, no index at all: the year wrapped 83 ms / range 30 ms (median of 21 warm runs).
+    The plan says why: the range goes into the scan ("Filters:"), the wrapped year is a FILTER over
+    every row read. One week: no difference (2.4 / 2.2 ms), because DuckDB rewrote
+    date_trunc('week', ...) = a date into a range on the bare column BY ITSELF, and did not do it
+    for EXTRACT(YEAR ...). An optimizer rescues some wrapped forms and not others, differently per
+    engine and version, and EXPLAIN is how you find out: the honest limit that 3 · 25 states.
 
     ── PLACE IN THE SERIES ─────────────────────────────────────────────────
     LEVEL ●●● of ●●●●. BUILDS ON: Series 3 · 15 (Company L: primary keys only), 3 · 18 (the plan
-    shows whether an index is used). The earliest place it can stand: it needs both.
-    SETS UP: Series 3 · 22 (the covering index behind "ask only for the columns you need"), 3 · 25
-    (an index per column for OR -> UNION ALL; an index on (order_date, order_id) for keyset paging),
+    shows whether an index is used), Series 2 · 10 (the half-open range is the sargable rewrite of
+    the wrapped year). The earliest place it can stand: it needs 3 · 15 and 3 · 18.
+    SETS UP: Series 3 · 25 (the covering index behind "ask only for the columns you need"; an index
+    per column for OR -> UNION ALL; an index on (order_date, order_id) for keyset paging),
     3 · 27 (why an index was never going to fix it), 3 · 30. Was 25 until the 2026-12-27 reorder.
     DATA: seed: bulk, which is not built yet (see curriculum.yaml).
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:scanned
       koan:choose
+      koan:diagnose
       koan file: tests/src/koans/groovy/datazeus/learnsql/series3/_20/IndexesKoans.groovy
    ========================================================================== */}
 
@@ -68,6 +106,10 @@ TODO
 ## What goes wrong
 
 {/* BEAT 4 — the wrong answer this prevents. Every episode in this track earns its
-    place by preventing a number that is wrong and looks right. */}
+    place by preventing a number that is wrong and looks right.
+    The one to write (it came here with "don't hide the column", 2026-12-27): the report that
+    got slower after a helpful edit. Somebody wrapped order_date in a formatting function to
+    make the output prettier, the index stopped being used, and nothing failed: the number is
+    still right, it just takes nine seconds now, and it will be blamed on the data growing. */}
 
 TODO

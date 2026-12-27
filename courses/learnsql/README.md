@@ -10,7 +10,7 @@ understand. Not slides you watch.
 
 ## What's covered
 
-Four series, 44 episodes, a natural progression. This is early — lessons are still being built
+Four series, 43 episodes, a natural progression. This is early — lessons are still being built
 out, so the outline below is the direction, not a fixed contract. The ordered, authoritative list
 is [curriculum.yaml](curriculum.yaml), which the course page, the roadmap card in every video and
 the lesson folder names all read; this file is prose about it, and TocSpec keeps the two in step.
@@ -27,9 +27,9 @@ MERGE, median and percentiles — ending in a project that answers one real busi
 end. A case runs through it from time to time: a shipping-record outage that the ordered-sales
 report hid.
 
-**Series 3 — Advanced SQL** (11 episodes). The harder queries, and how to make a slow one fast:
+**Series 3 — Advanced SQL** (10 episodes). The harder queries, and how to make a slow one fast:
 PIVOT and UNPIVOT, JSON in SQL, recursive CTEs, gaps and islands, cohorts, EXPLAIN / EXPLAIN
-ANALYZE, indexes and what they cost, writing a query that can be fast, rewrites that change the
+ANALYZE, indexes (and why one is not used) and what they cost, rewrites that change the
 plan, COUNT(DISTINCT), and tuning a slow query on a million orders.
 
 **Series 4 — Cross-Vendor SQL** (3 episodes). One query, five databases: where ANSI SQL ends and

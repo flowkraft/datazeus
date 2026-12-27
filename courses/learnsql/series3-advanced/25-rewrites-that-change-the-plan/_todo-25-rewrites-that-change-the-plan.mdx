@@ -25,12 +25,42 @@ published: false
       - the koans mirror the lesson beat for beat
 
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: turn four common query shapes into faster ones, and prove the rewrite returns
-    exactly the same rows before believing the timing.
-    WHY IT SITS AFTER EXPLAIN AND INDEXES: 22 is the rules you apply every time; this is the ones
-    you apply with evidence, and two of the four need an index to pay off. Every rewrite here is shown as two queries and two plans.
+    GOAL: see the order a query really runs in, turn four common query shapes into faster ones,
+    and prove the rewrite returns exactly the same rows before believing the timing.
+    WHY IT SITS AFTER EXPLAIN AND INDEXES: every rewrite here is shown as two queries and two
+    plans, and two of the four patterns need an index to pay off.
     seed: bulk — deep pagination in particular is invisible on a small table, and that is
     the whole point of it.
+
+    ── FIRST, SHORT: WHAT WAS LEFT OF WRITING FAST (since 2026-12-27) ──────
+    writing-a-query-that-can-be-fast is gone (curriculum.yaml's header says why); "don't wrap the
+    column" went to 3 · 20, and this is the rest. It comes first because it is why the patterns work.
+
+    THE LOGICAL PROCESSING ORDER, the spine:
+      FROM/JOIN -> WHERE -> GROUP BY -> HAVING -> SELECT -> DISTINCT -> ORDER BY -> LIMIT
+    NOT the order you write it in. Teach it as a COST DIAGRAM, not as trivia: every stage works on
+    whatever the stage before it handed over, so a row removed early is a row every later stage
+    never sees. It retires three rules the reader met as arbitrary:
+      - why a SELECT alias cannot be used in WHERE              (Series 1 · 20)
+      - why HAVING sees groups and WHERE sees rows              (Series 1 · 35)
+      - why LIMIT cannot rescue an ORDER BY that sorts everything first
+
+    FILTER EARLY: A HABIT SHOWN WITH EXPLAIN, NOT A SPEED-UP. A condition on a plain column
+    belongs in WHERE; in HAVING, by the order above, every group is built and most thrown away.
+    Except that PostgreSQL 16.2 and DuckDB 1.4.5 both move it into the scan by themselves
+    (Company L, 2026-12-27: the HAVING and the WHERE version have the same plan). Show the two
+    plans side by side and say so plainly. The same for a filter written outside a grouped
+    derived table, and for one on a joined table: both engines push it down.
+
+    PROJECTION: SELECT * moves bytes nobody asked for and stops an index from COVERING the
+    query (3 · 20). The correctness argument lands harder: a view or an INSERT ... SELECT built
+    on SELECT * changes meaning the day somebody adds a column.
+
+    THE HONEST LIMIT, AND IT MUST BE IN THE LESSON: optimizers rewrite some of this for you, and
+    which ones differ by engine and by version (3 · 20: DuckDB rewrites a wrapped date_trunc, not
+    a wrapped EXTRACT). That is the argument FOR the habits, not against them: you cannot see
+    which help you got without EXPLAIN, the help is not portable, and writing it right costs
+    nothing. Every pattern below is checked in the plan, never assumed.
 
     ── THE FOUR PATTERNS, WRONG VERSION FIRST ──────────────────────────────
 
@@ -83,9 +113,11 @@ published: false
 
     ── PLACE IN THE SERIES ─────────────────────────────────────────────────
     LEVEL ●●● of ●●●●. BUILDS ON: Series 3 · 18 (the plan as evidence), 3 · 20 (an index per
-    column for OR -> UNION ALL, (order_date, order_id) for keyset paging), 3 · 22, Series 2 · 25 (NOT EXISTS
-    and the NOT IN trap), 2 · 15 (fan-out, DISTINCT as a plaster), 2 · 48 (UNION against UNION ALL),
-    Series 1 · 15 (OFFSET). Was 22 until the 2026-12-27 reorder. DATA: seed: bulk, which is not built yet (see curriculum.yaml).
+    column for OR -> UNION ALL, (order_date, order_id) for keyset paging, the covering index),
+    Series 2 · 25 (NOT EXISTS and the NOT IN trap), 2 · 15 (fan-out, DISTINCT as a plaster),
+    2 · 48 (UNION against UNION ALL), Series 1 · 15 (OFFSET), 1 · 20 and 1 · 35 (the running
+    order), 1 · 05 (the cost of SELECT *). SETS UP: 3 · 30. Was 22 until the 2026-12-27 reorder;
+    holds what was left of writing fast since the merge that day. DATA: seed: bulk, which is not built yet (see curriculum.yaml).
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:equivalent

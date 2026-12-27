@@ -40,7 +40,7 @@ import spock.lang.Stepwise
  *
  * ── PLACE IN THE SERIES ─────────────────────────────────────────────────
  * LEVEL ●●● of ●●●● — opens Block B. BUILDS ON: Series 3 · 15 (Company L, installed there),
- * Series 1 · 40 (the joins a plan names). SETS UP: 3 · 20, 3 · 22, 3 · 25, 3 · 27, 3 · 30.
+ * Series 1 · 40 (the joins a plan names). SETS UP: 3 · 20, 3 · 25, 3 · 27, 3 · 30.
  * EXPLAIN ANALYZE is engine-specific: PostgreSQL-first, and say what DuckDB shows instead.
  * DATA: seed: bulk, which is not built yet (see curriculum.yaml).
  */

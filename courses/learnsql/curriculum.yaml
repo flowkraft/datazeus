@@ -1989,13 +1989,23 @@ series:
     # the rewrites point forward to indexes three times; now they look back. Indexes first in the whole series
     # was considered and ruled out: they need Company L and EXPLAIN, and Block A needs no index.
     #
+    # ── MERGED 2026-12-27: WRITING FAST (22) INTO INDEXES (20) AND REWRITES (25) ─────────────
+    #   18 EXPLAIN ●●●   20 Indexes ●●●   25 Rewrites ●●●   27 COUNT(DISTINCT) ●●●●   30 Query tuning (the project)
+    # writing-a-query-that-can-be-fast is gone: slug, folder and entry. "Don't wrap the column" (sargability,
+    # implicit conversion, the wrapped-date story) went to 20, which already taught why an index is not used;
+    # what was left (the processing order, filter early, projection, the honest limit) went to 25. Checked on
+    # Company L, 2026-12-27: PostgreSQL 16.2 and DuckDB 1.4.5 BOTH move a HAVING condition without an aggregate
+    # into the scan by themselves (the HAVING and the WHERE version have the same plan), and both push a filter
+    # written outside a grouped derived table into it. Filter early was the episode's cleanest before-and-after,
+    # and on both engines there is no after: it is a habit shown with EXPLAIN, a few minutes, not an episode.
+    #
     # ── SERIES 3'S BULK DATASET: BUILT. IT IS NORTHWIND COMPANY L ─────────────────────
     # SUPERSEDED 2026-09-21. This block used to open "sketched 2026-09-14 — NOT BUILT" and say that
     # `datasets/bulk/` DOES NOT EXIST and that Block B could not be written until it did. Both were
-    # true when written and neither is true now. Seven of the eleven episodes below carry BOTH
+    # true when written and neither is true now. Six of the ten episodes below carry BOTH
     # `seed: bulk` — the marker meaning "not on the 79-row Northwind" — and, naming what that now
     # resolves to, `data.source: northwind_co_l` (15, cohorts, whose grid needs L's 4,000 joiners — owner
-    # 2026-12-26 — and 18, 20, 22, 25, 27, 30 — Block B, the performance episodes; the same seven both ways). Recursive CTEs (10) runs on S: what it needs is depth and a
+    # 2026-12-26 — and 18, 20, 25, 27, 30 — Block B, the performance episodes; the same six both ways). Recursive CTEs (10) runs on S: what it needs is depth and a
     # loop, not volume, and S has both. Scale L was built on DuckDB on 2026-09-19 and verified on 2026-09-20
     # (datasets/scripts/academy-northwind-co-install.groovy, datasets/README.md). The sketch is kept
     # here ONLY as the checklist it turned into — every line of it is now answered by a real
@@ -2168,7 +2178,7 @@ series:
           tables: ["Customers", "Orders", "Order Details"]
           fit: partial
           reason: "Company L by the owner's call (2026-12-26): S's 25 joiners make yearly cohorts of 3, 10, 2, 6 and 4, too few for a grid. L installs and verifies with SCALE 'L' (academy-verify, DuckDB 2026-09-20); measured 2026-12-26 on a fresh L: 4,000 joiners (3,403 with orders) in 54 monthly cohorts, 67 in the median month, repeat purchase within 30 / 90 / 365 days 41% / 58% / 77%, and 7,287 older customers whose first order in the data comes late (the first-order-is-not-a-new-customer trap). Partial because quoting those figures waits for a spec that asserts them on both engines, and PostgreSQL has not loaded L yet. Minimum for the grid: about 20 joiners per cohort over at least 8 cohorts."
-      # Block B — performance. All six need a dataset big enough for the planner to have real
+      # Block B — performance. All five need a dataset big enough for the planner to have real
       # choices to make, hence seed: bulk on every one of them.
       #
       # GREW FROM THREE TO FIVE ON 2026-09-07, and the reason is worth recording because it
@@ -2184,13 +2194,16 @@ series:
       # PRINCIPLE underneath them, so three engines each teach a special case of a rule the
       # reader has never been told.
       #
-      # THE ARC, SINCE 2026-12-27: 18 read the plan · 20 index it · 22 write it so it CAN be fast ·
-      # 25 rewrite it and prove the plan changed · 27 the one aggregate none of that fixes ·
-      # 30 do all of it on a real slow query.
+      # THE ARC, SINCE 2026-12-27: 18 read the plan · 20 index it, and never hide the column from the index ·
+      # 25 write it so it can be fast, rewrite it and prove the plan changed · 27 the one aggregate none of
+      # that fixes · 30 do all of it on a real slow query.
       # EXPLAIN COMES FIRST because every later episode proves its point with a plan. INDEXES come right
       # after it, the earliest place they can stand: they need Company L (installed in 15) and EXPLAIN (to
-      # show whether an index is used). Writing fast and the rewrites then look back at indexes, where the
-      # old order made them point forward. What was lost: "18 comes first, it costs nothing" (2026-09-07).
+      # show whether an index is used). The rewrites then look back at indexes, where the old order made
+      # them point forward. What was lost: "18 comes first, it costs nothing" (2026-09-07).
+      # The audit's three things (filtering before grouping, not wrapping the indexed column, selecting only
+      # the columns you need) are still taught, since the 2026-12-27 merge in 20 (the column) and 25 (the
+      # other two) rather than in an episode of their own: both engines already filter early (header).
       #
       # SEAM WITH THE ENGINE TRACKS, stated so it stays honest: this block owns the portable
       # rule. Which engine's optimizer already rewrites your mistake for you is exactly the kind
@@ -2198,7 +2211,7 @@ series:
       # rather than promising behaviour it cannot promise everywhere.
 
       # OPENS BLOCK B. BUILDS ON: 15 (Company L is installed there), Series 1 · 40 (the joins a plan names).
-      # SETS UP: 20, 22, 25, 27, 30. EXPLAIN ANALYZE output is engine-specific — teach it
+      # SETS UP: 20, 25, 27, 30. EXPLAIN ANALYZE output is engine-specific — teach it
       # PostgreSQL-first and say what DuckDB shows instead.
       - n: "18"
         slug: explain-query-plans
@@ -2212,14 +2225,57 @@ series:
           tables: ["Orders", "Order Details", "Customers"]
           fit: good
           reason: "Company L installs and verifies with SCALE 'L' (academy-verify, DuckDB 2026-09-20): 1,000,000 orders over 2,510,619 lines, enough rows and statistics for EXPLAIN and EXPLAIN ANALYZE to disagree, with primary keys only and no secondary indexes so nothing hides a scan."
-      # BUILDS ON: 15 (Company L: primary keys only), 18 (the plan shows whether an index is used).
-      # SETS UP: 22 (the covering index), 25 (an index per column for OR -> UNION ALL, an index on
-      # (order_date, order_id) for keyset paging), 27, 30.
+      # COVER (since 2026-12-27 this holds "don't hide the column", moved here from writing fast, which is
+      # gone; the header says why):
+      #   1. CREATE INDEX on the filter column, and the plan from 18 that proves it is used; composite
+      #      indexes and why their column order matters.
+      #   2. WHY AN INDEX IS NOT USED, the half a reader needs most, because nothing warns them.
+      #      SARGABILITY: give them the word, because it is what they will have to search for, then reduce
+      #      it to one rule, DO NOT WRAP THE COLUMN. An index is on the column's value; hide the value inside
+      #      a function and the index cannot be used. Each as a pair with identical results:
+      #        WHERE EXTRACT(YEAR FROM order_date) = 2023
+      #          -> WHERE order_date >= DATE '2023-01-01' AND order_date < DATE '2024-01-01'
+      #        WHERE unit_price * 1.2 > 100             -> WHERE unit_price > 100 / 1.2
+      #        WHERE COALESCE(region, '') = ''          -> WHERE region IS NULL OR region = ''
+      #        WHERE UPPER(company_name) = 'ALFKI'      -> case handling, or an expression index (3.)
+      #        WHERE company_name LIKE '%ana%'          -> a leading wildcard cannot use a B-tree;
+      #                                                    a trailing one can. Say so plainly.
+      #      IMPLICIT CONVERSION, the invisible member of the family: compare a text column to a number, or
+      #      join across mismatched types or collations, and the engine wraps YOUR column in a conversion,
+      #      the same defeat with nothing in the query that looks like a function. Name it, and point at
+      #      the engine tracks that own the specifics (SQL Server and MySQL each teach theirs).
+      #      And the planner's own choice: an index that would read most of the table anyway is skipped.
+      #   3. THE EXPRESSION INDEX, for when the wrapped form is the one the report needs.
+      #   4. THE COVERING INDEX: an index holding every column the query asks for answers it without the
+      #      table. SELECT * defeats it (25 says what SELECT * costs in general).
+      #   5. WHAT AN INDEX COSTS: every write pays for it, and it takes space.
+      # MEASURED ON COMPANY L, 2026-12-27, once, on a shared server: what to look for, not figures to quote
+      # (the episode measures its own, dated, with the versions).
+      #   PostgreSQL 16.2, the year 2023 (218,014 orders): no index, wrapped 137 ms against the range 102 ms,
+      #   both full scans; with an index on "OrderDate" (a session copy), wrapped 426 ms, a full scan with
+      #   the index ignored, against 89 ms by index scan. One week (4,028 orders): wrapped 329 ms against
+      #   1.7 ms; an expression index on date_trunc('week', "OrderDate") makes the wrapped form 1.5 ms.
+      #   DuckDB 1.4.5, no index at all: the year wrapped 83 ms against the range 30 ms (median of 21 warm
+      #   runs). Its plan says why: the range goes into the scan ("Filters:"), the wrapped year is a FILTER
+      #   over every row read. One week: no difference (2.4 against 2.2 ms), because DuckDB rewrote
+      #   date_trunc('week', ...) = a date into a range on the bare column BY ITSELF, and did not do it for
+      #   EXTRACT(YEAR ...). The honest limit (25) in one pair: an optimizer rescues some wrapped forms and
+      #   not others, differently per engine and version, and EXPLAIN is how you find out which.
+      # KOANS: `count:scanned` (the index reads fewer rows), `choose` (which index for this query), and
+      # `diagnose` on a query somebody made slow by wrapping the column (moved here with it).
+      # WHAT GOES WRONG (beat 4): the report that got slower after a helpful edit. Somebody wrapped
+      # order_date in a formatting function to make the output prettier, the index stopped being used, and
+      # nothing failed: the number is still right, it just takes nine seconds now, and it will be blamed on
+      # the data growing.
+      # BUILDS ON: 15 (Company L: primary keys only), 18 (the plan shows whether an index is used),
+      # Series 2 · 10 (the half-open range IS the sargable rewrite of the wrapped year).
+      # SETS UP: 25 (the covering index behind "ask only for the columns you need", an index per column for
+      # OR -> UNION ALL, an index on (order_date, order_id) for keyset paging), 27, 30.
       - n: "20"
         slug: indexes
         title: "Indexes — Making a Query Faster, and What an Index Costs"
         short: "Indexes — faster queries, and their cost"
-        hands_on: ["koan:count:scanned", "koan:choose"]
+        hands_on: ["koan:count:scanned", "koan:choose", "koan:diagnose"]
         status: planned
         seed: bulk
         data:
@@ -2227,83 +2283,36 @@ series:
           tables: ["Orders", "Customers", "Products"]
           fit: good
           reason: "Company L installs and verifies with SCALE 'L' (academy-verify, DuckDB 2026-09-20): 1,000,000 orders over 20,000 customers and 400 products, with primary keys only — the install creates no secondary indexes at any scale, on purpose — so every index in this episode is the learner's own and selectivity, scan reduction and the write and storage cost of adding one are all measured from a clean start."
-      # NEW 2026-09-07. The episode a reader can use on the day they read it.
+      # NEW 2026-09-07. The rewrite episode, and it sits AFTER EXPLAIN and INDEXES on purpose: every
+      # rewrite here is shown as two queries and a plan, and the reader is asked to prove the rows are
+      # identical before believing the timing.
       #
-      # COVER, in this order, because each part explains the next:
+      # SINCE 2026-12-27 IT ALSO HOLDS WHAT WAS LEFT OF WRITING FAST (the header says why that episode
+      # went). It comes FIRST and short, because it is why the four patterns work:
       #
-      #   1. THE LOGICAL PROCESSING ORDER, and it is the spine of the whole episode:
+      #   THE LOGICAL PROCESSING ORDER, the spine:
       #        FROM/JOIN -> WHERE -> GROUP BY -> HAVING -> SELECT -> DISTINCT -> ORDER BY -> LIMIT
-      #      NOT the order you write it in. Three things the reader has already met stop being
-      #      arbitrary the moment they see this: why a SELECT alias cannot be used in WHERE
-      #      (Series 1 · 20), why HAVING sees groups and WHERE sees rows (Series 1 · 35), and
-      #      why LIMIT cannot rescue an ORDER BY that has to sort everything first.
-      #      TEACH THE ORDER AS A COST DIAGRAM, not as trivia: every stage does work on whatever
-      #      the stage before it handed over, so the earlier you remove a row, the less every
-      #      later stage does.
+      #      NOT the order you write it in. Teach it as a COST DIAGRAM, not as trivia: every stage works on
+      #      whatever the stage before it handed over, so the earlier a row goes, the less every later stage
+      #      does. It retires three rules the reader met as arbitrary: why a SELECT alias cannot be used in
+      #      WHERE (Series 1 · 20), why HAVING sees groups and WHERE sees rows (Series 1 · 35), and why LIMIT
+      #      cannot rescue an ORDER BY that has to sort everything first.
+      #   FILTER EARLY, A HABIT SHOWN WITH EXPLAIN, NOT A SPEED-UP. A condition on a plain column belongs in
+      #      WHERE; in HAVING, by the order above, every group is built and most thrown away. Except that
+      #      PostgreSQL 16.2 and DuckDB 1.4.5 both move it into the scan themselves (Company L, 2026-12-27:
+      #      the two versions have the same plan). Show the two plans side by side and say so. The same for
+      #      a filter written outside a grouped derived table, and for one on a joined table: both engines
+      #      push it down. The habit stays because the help is not everywhere and only EXPLAIN shows it.
+      #   PROJECTION. SELECT * moves bytes nobody asked for and stops an index from covering the query (20).
+      #      The correctness argument lands harder: a view or an INSERT ... SELECT built on SELECT * changes
+      #      meaning the day somebody adds a column.
+      #   THE HONEST LIMIT, in the episode rather than implied: optimizers rewrite SOME of this for you, and
+      #      which ones differ by engine and by version (DuckDB rewrites a wrapped date_trunc and not a
+      #      wrapped EXTRACT, 20). That is the argument FOR the habits: you cannot see which help you got
+      #      without EXPLAIN, the help is not portable, and writing it right costs nothing. Every pattern
+      #      below is checked in the plan, never assumed.
       #
-      #   2. FILTER EARLY. A predicate on a non-aggregated column belongs in WHERE. Put it in
-      #      HAVING instead and the engine builds every group and then throws most of them away
-      #      — same answer, much more work. Series 1 · 35 taught which one is CORRECT; this is
-      #      the first time the course says which one is CHEAP, and the pair is the episode's
-      #      cleanest before-and-after.
-      #      Same idea across a join: a predicate that can be applied to one table before the
-      #      join usually should be, and the reader should be able to say why.
-      #
-      #   3. SARGABILITY — give them the word, because it is what they will have to search for,
-      #      and then reduce it to one rule: DO NOT WRAP THE COLUMN. An index is on the column's
-      #      value; hide the value inside a function and the index cannot be used, and nothing
-      #      warns you. The rewrites, each shown as a pair with identical results:
-      #        WHERE YEAR(order_date) = 1997
-      #          -> WHERE order_date >= DATE '1997-01-01' AND order_date < DATE '1998-01-01'
-      #        WHERE UPPER(company_name) = 'ALFKI'      -> case handling, or an expression index (20)
-      #        WHERE unit_price * 1.2 > 100             -> WHERE unit_price > 100 / 1.2
-      #        WHERE COALESCE(region, '') = ''          -> WHERE region IS NULL OR region = ''
-      #        WHERE company_name LIKE '%ana%'          -> a leading wildcard cannot use a B-tree;
-      #                                                    a trailing one can. Say so plainly.
-      #      IMPLICIT CONVERSION as the invisible member of the family: compare a text column to
-      #      a number, or join across mismatched types or collations, and the engine wraps YOUR
-      #      column in a conversion — the same defeat, with nothing in the query that looks like
-      #      a function. Name it, and point at the engine tracks that own the specifics.
-      #
-      #   4. PROJECTION. SELECT * moves bytes nobody asked for, and it prevents an index from
-      #      covering the query (20 taught the covering index).
-      #      The correctness argument is the one that lands harder: a view or an INSERT ... SELECT
-      #      built on SELECT * changes meaning when somebody adds a column.
-      #
-      # THE HONEST LIMIT, and it must be in the episode rather than implied: modern optimizers
-      # rewrite SOME of this for you, and which ones differ by engine and by version. That is
-      # the argument FOR the rules, not against them — you cannot see which help you got, the
-      # help is not portable, and writing it correctly costs nothing.
-      #
-      # KOANS: `equivalent` is the whole exercise — rewrite the predicate and prove the result
-      # set is unchanged. A "faster" query that returns different rows is not a rewrite.
-      # `diagnose` on a query somebody made slow by wrapping a column.
-      #
-      # WHAT GOES WRONG (beat 4): the report that got slower after a helpful edit. Somebody
-      # wrapped order_date in a formatting function to make the output prettier, the index
-      # stopped being used, and nothing failed — the number is still right, it just takes nine
-      # seconds now, and it will be blamed on the data growing.
-      # BUILDS ON: Series 1 · 20 and 1 · 35 (the running order), 1 · 05 (the cost of SELECT *),
-      # Series 2 · 10 (the half-open range IS the sargable rewrite of YEAR(date)), Series 3 · 18 (the
-      # plan), 3 · 20 (indexes). SETS UP: 25, 30.
-      - n: "22"
-        slug: writing-a-query-that-can-be-fast
-        title: "Writing a Query That Can Be Fast — Filter Early, Don't Hide the Column"
-        short: "Writing a Query That Can Be Fast — filter early"
-        hands_on: ["koan:equivalent", "koan:diagnose"]
-        status: planned
-        seed: bulk
-        data:
-          source: northwind_co_l
-          tables: ["Orders", "Customers", "Products"]
-          fit: good
-          reason: "Company L installs and verifies with SCALE 'L' (academy-verify, DuckDB 2026-09-20): 1,000,000 orders, 2,510,619 order lines, 20,000 customers and 400 products, with realistic skew, NULLs, primary keys only and no secondary indexes, so where a filter goes and whether it is sargable changes the work actually done."
-      # NEW 2026-09-07. The rewrite episode, and it sits AFTER EXPLAIN and INDEXES on purpose: 22 is
-      # the rules you apply every time, this is the ones you apply with evidence. Every rewrite here is
-      # shown as two queries and a plan, and the reader is asked to prove the rows are identical
-      # before believing the timing.
-      #
-      # COVER, four patterns and no more, each with the wrong version first:
+      # THEN THE FOUR PATTERNS, and no more, each with the wrong version first:
       #
       #   1. ASKING WHETHER A ROW EXISTS. Three ways, and they are not equivalent:
       #        COUNT(*) > 0   counts every matching row to answer yes or no.
@@ -2353,8 +2362,10 @@ series:
       # WHAT GOES WRONG (beat 4): keyset paging over an ORDER BY that does not end in something
       # unique — tied rows land on two pages or on none, and every page looks complete. (NOT IN
       # was the candidate until 2026-09-19; it belongs to Series 2 · 25.)
-      # BUILDS ON: 18 (the plan as evidence), 20 (an index per column, the (order_date, order_id) index), 22, Series 2 · 25 (NOT EXISTS and the NOT IN trap),
-      # 2 · 15 (fan-out, DISTINCT as a plaster), 2 · 48 (UNION against UNION ALL), Series 1 · 15 (OFFSET).
+      # BUILDS ON: 18 (the plan as evidence), 20 (an index per column, the (order_date, order_id) index, the
+      # covering index), Series 2 · 25 (NOT EXISTS and the NOT IN trap), 2 · 15 (fan-out, DISTINCT as a plaster),
+      # 2 · 48 (UNION against UNION ALL), Series 1 · 15 (OFFSET), 1 · 20 and 1 · 35 (the running order), 1 · 05
+      # (the cost of SELECT *). SETS UP: 30.
       - n: "25"
         slug: rewrites-that-change-the-plan
         title: "Rewrites That Change the Plan — EXISTS, DISTINCT and Deep Pagination"
