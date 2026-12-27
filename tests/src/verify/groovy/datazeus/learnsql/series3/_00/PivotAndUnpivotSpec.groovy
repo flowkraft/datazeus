@@ -19,7 +19,9 @@ import java.sql.SQLException
  *    channel-by-year                                               §2 CASE inside SUM: the grid sales asked for
  *    status-by-year-written-in-2023, the-status-values             §3 a column list written in 2023; list the values first
  *    open-null-or-zero                                             §4 an empty cell: NULL or 0
- *    status-by-year-every-status, status-by-year-duckdb-pivot      §5 DuckDB's PIVOT finds the columns
+ *    status-by-year-every-status, status-by-year-duckdb-pivot,
+ *    status-by-year-group-by                                       §5 DuckDB's PIVOT finds the columns; it is a GROUP BY on
+ *                                                                  two columns with one of them turned into column names
  *    two-customers-changes, one-value-per-cell-with-max,
  *    the-latest-value-first, both-cities-in-one-cell               §6 no pivot without an aggregate; MAX is not the latest;
  *                                                                  STRING_AGG puts both cities in one cell
@@ -176,6 +178,35 @@ class PivotAndUnpivotSpec extends NorthwindCoGateSpec {
         norm(rowsOf(db, USING_SUM_PIVOT).collect { [it[0], it[2]] }) == norm([[2020, null], [2021, null], [2022, null], [2023, null], [2024, 105]])
     }
 
+    @Unroll
+    def "[#engine] pivot-group-by: GROUP BY the year and the status gives 11 rows, one per year and status that has orders; 2023 and 2024's five: Cancelled 40, Shipped 2140; Cancelled 40, Open 105, Shipped 2253"() {
+        given:
+        def db = sqlFor(engine)
+        def rows = norm(rowsOf(db, script("status-by-year-group-by")))
+
+        expect:
+        rows == norm(LONG_STATUS)
+        rows.size() == 11
+        rows.takeRight(5) == norm([[2023, "Cancelled", 40], [2023, "Shipped", 2140], [2024, "Cancelled", 40], [2024, "Open", 105], [2024, "Shipped", 2253]])
+
+        where:
+        engine << ENGINES
+    }
+
+    def "[duckdb] pivot-group-by: PIVOT's grid holds the GROUP BY's numbers, each row's count in the cell of its year and status, and 0 where no row is (2020 to 2023's Open)"() {
+        given:
+        def db = sqlFor("duckdb")
+        def cols = ["Cancelled", "Open", "Shipped"]
+        def cell = [:]
+        norm(rowsOf(db, script("status-by-year-group-by"))).each { cell[[it[0], it[1]]] = it[2] }
+        def grid = norm(rowsOf(db, script("status-by-year-duckdb-pivot")))
+
+        expect: "Leo: the same five numbers, only moved; 2023 has no Open row, so its Open cell is 0"
+        grid.every { r -> (0..2).every { k -> r[k + 1] == (cell[[r[0], cols[k]]] ?: plain(0)) } }
+        grid.sum { r -> (1..3).count { r[it] != 0 } } == 11
+        grid.find { it[0] == 2023 }[2] == 0
+    }
+
     def "[postgres] the DuckDB-only scripts: PostgreSQL 16 refuses PIVOT, UNPIVOT and UNPIVOT INCLUDE NULLS"() {
         given:
         def db = sqlFor("postgres")
@@ -324,6 +355,12 @@ class PivotAndUnpivotSpec extends NorthwindCoGateSpec {
 
     private static final List<List> EVERY_STATUS = [
             [2020, 28, 0, 1610], [2021, 37, 0, 1765], [2022, 30, 0, 1952], [2023, 40, 0, 2140], [2024, 40, 105, 2253]]
+
+    /** GROUP BY the year and the status: one row per pair that has orders (no Open row before 2024). */
+    private static final List<List> LONG_STATUS = [
+            [2020, "Cancelled", 28], [2020, "Shipped", 1610], [2021, "Cancelled", 37], [2021, "Shipped", 1765],
+            [2022, "Cancelled", 30], [2022, "Shipped", 1952], [2023, "Cancelled", 40], [2023, "Shipped", 2140],
+            [2024, "Cancelled", 40], [2024, "Open", 105], [2024, "Shipped", 2253]]
 
     /** How many (customer, attribute) pairs changed more than once, for how many MAX(NewValue) is not the latest
      *  NewValue, and the most changes any pair had. */
