@@ -1,4 +1,5 @@
 SELECT CAST("Payload" AS JSON)
-         -> 'ship_to' ->> 'country' AS "Country"
+         -> 'ship_to' ->> 'country'
+         AS "Country"
 FROM "WebOrders"
 WHERE "WebOrderID" = 1;
