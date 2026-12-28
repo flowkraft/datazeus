@@ -998,7 +998,7 @@ ROLLBACK;""".toString())
                       ON CONFLICT ("CategoryID") DO NOTHING'''
 
     private static final String RENAME = '''INSERT INTO categories_copy ("CategoryID", "CategoryName")
-                      SELECT "CategoryID", CASE WHEN "CategoryID" = 5 THEN 'Grains & Cereals' ELSE "CategoryName" END
+                      SELECT "CategoryID", CASE WHEN "CategoryID" = 5 THEN 'Cereals' ELSE "CategoryName" END
                       FROM "Categories"
                       ON CONFLICT ("CategoryID") DO UPDATE
                       SET "CategoryName" = EXCLUDED."CategoryName"'''

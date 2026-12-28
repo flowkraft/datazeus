@@ -215,7 +215,7 @@ class UpsertAndMergeKoans extends NorthwindCoKoanBase {
 
     // 6) PREDICT: THE ROWS A DO UPDATE REPORTS, WITH AND WITHOUT A WHERE. A copy of the 8
     //    categories, with its key. The list that arrives is all 8, and only one name is new:
-    //    5 is now 'Grains & Cereals'. The same DO UPDATE runs twice, each time inside a
+    //    5 is now 'Cereals'. The same DO UPDATE runs twice, each time inside a
     //    transaction that is rolled back: once as it is, once with a WHERE that updates a row
     //    only when its name really changes.
     //    BEFORE you run anything, replace each ___ with your answer:
@@ -226,7 +226,7 @@ class UpsertAndMergeKoans extends NorthwindCoKoanBase {
         db.execute('CREATE TABLE categories_copy AS SELECT "CategoryID", "CategoryName" FROM "Categories"')
         db.execute('ALTER TABLE categories_copy ADD PRIMARY KEY ("CategoryID")')
         def load = '''INSERT INTO categories_copy ("CategoryID", "CategoryName")
-                      SELECT "CategoryID", CASE WHEN "CategoryID" = 5 THEN 'Grains & Cereals' ELSE "CategoryName" END
+                      SELECT "CategoryID", CASE WHEN "CategoryID" = 5 THEN 'Cereals' ELSE "CategoryName" END
                       FROM "Categories"
                       ON CONFLICT ("CategoryID") DO UPDATE
                       SET "CategoryName" = EXCLUDED."CategoryName"'''
