@@ -252,8 +252,8 @@ class UpsertAndMergeKoans extends NorthwindCoKoanBase {
     //    Fed every change before 2023 (10 rows for 5 products) instead, the INSERT would meet the
     //    same key twice in one statement: PostgreSQL refuses it, and DuckDB writes it without a word
     //    (here each product would end on its OLDEST price: which row wins is luck, not a rule).
-    //    Fill in the WITH step: one row per product, its "ProductID" and "NewPrice" and their
-    //    number "rn", the newest change number one.
+    //    Fill in the WITH step: supplier 6's changes before 2023, one row per CHANGE, with its
+    //    "ProductID", "NewPrice" and "rn": each product's changes numbered, the newest 1.
     //    (The koan then reads the copy: Meadow Cider 9 at 10.64, Riverside Bacon 46 unchanged.)
     def "one source row per key: the prices at the start of 2023"() {
         given: "a copy of supplier 6's prices, with its key"

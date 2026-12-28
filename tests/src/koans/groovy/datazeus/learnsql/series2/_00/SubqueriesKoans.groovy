@@ -105,8 +105,8 @@ class SubqueriesKoans extends NorthwindCoKoanBase {
     //    The brackets run first and hand back ONE number; the outer query compares every
     //    order with it, exactly as if you had typed the number in. Fill in the function
     //    that averages a column.
-    //    (Predict first: more or fewer than half of the 10,000? Checkable fact: the average
-    //     freight is 69.31 — select the part in brackets and run it alone to see it.)
+    //    (3,029 of the 10,000 orders: fewer than half. Checkable fact: the average freight is
+    //     69.31 — select the part in brackets and run it alone to see it.)
     def "a value in brackets: freight above the average"() {
         expect:
         shouldReturn 3029, '''
@@ -158,13 +158,13 @@ class SubqueriesKoans extends NorthwindCoKoanBase {
     }
 
     // 4) A JOIN REPEATS, IN DOES NOT. Koan 3's question again, written as a join from the
-    //    product to its order lines to their orders. The query is written for you; the
-    //    prediction is yours. Zenith ordered twice: the six products in December 2020, then
-    //    Island Olives and Meadow Cider again in October 2023. IN gave six products. A join
-    //    returns one row per match: how many rows does this query return?
-    //    (IN asks one yes-or-no question per product, "is it in the list?", which is why it
-    //     never repeats one. SELECT DISTINCT would fold this join back to six too, but IN
-    //     says what you mean.)
+    //    product to its order lines to their orders. Zenith ordered twice: the six products in
+    //    December 2020, then Island Olives and Meadow Cider again in October 2023. IN gave six
+    //    products; a join returns one row per match.
+    //    BEFORE you run anything, replace the ___ with your answer: how many rows does this
+    //    query return?
+    //    (IN asks one yes-or-no question per product, "is it in the list?", so it never repeats
+    //     one. SELECT DISTINCT would fold this join back to six too, but IN says what you mean.)
     def "a join repeats, IN does not"() {
         given: "koan 3's question, written as a join"
         int joinRows = rows('''
@@ -253,13 +253,13 @@ class SubqueriesKoans extends NorthwindCoKoanBase {
         ''')
     }
 
-    // 8) PREDICT: NOTHING FOUND, NOTHING SAID. Koan 2's question with one digit wrong:
-    //    employee 99 instead of 9. There is no employee 99 (the company has 29). Three
-    //    queries are written for you and all three run without an error: the whole query,
-    //    its brackets run alone, and the same brackets without MAX. How many rows does
-    //    each one return? Put your three numbers in BEFORE you run anything.
-    //    (This is the lesson's "category 9" moment, on orders. Zero rows can mean "no
-    //     answer" or "wrong question"; running the inside alone is how you tell which.)
+    // 8) PREDICT: NOTHING FOUND, NOTHING SAID. Koan 2's question with employee 99 instead of 9:
+    //    there is none (the company has 29), and all three queries below run without an error.
+    //    BEFORE you run anything, replace each ___ with your answer, in this order:
+    //      · how many rows does the whole query return?
+    //      · how many do its brackets return, run alone?
+    //      · and the same brackets without MAX?
+    //    (The lesson's "category 9" moment. Run the inside alone: "no answer" or "wrong question"?)
     def "predict: a subquery that finds nothing"() {
         given: "the whole query — brackets and all"
         int wholeQuery = rows('''
