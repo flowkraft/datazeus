@@ -84,10 +84,10 @@ import spock.lang.Stepwise
 class DatesAndTimesKoans extends NorthwindCoKoanBase {
 
     // 1) date_trunc KEEPS THE YEAR. Group the invoices by month and count the groups.
-    //    Fill in which part of the date to truncate to.
-    //    (Predict: invoices run from January 2020 to December 2024. With
+    //    Fill in which part of the date to truncate to, as text: in 'single quotes'.
+    //    (Invoices run from January 2020 to December 2024: 60 real months. With
     //     EXTRACT(MONTH FROM "InvoiceDate") you would get 12 — one group per month number,
-    //     so March 2020 and March 2024 share a group. How many real months is that?)
+    //     so March 2020 and March 2024 share a group. date_trunc keeps the two apart.)
     def "date_trunc keeps the year: how many months had an invoice"() {
         expect:
         shouldReturn 60, '''
@@ -128,9 +128,9 @@ class DatesAndTimesKoans extends NorthwindCoKoanBase {
     // 4) DIAGNOSE: BETWEEN MISSES THE EVENING OF THE LAST DAY. How many web orders reached
     //    the web shop in December 2024? Somebody wrote
     //        WHERE "ReceivedAt" BETWEEN DATE '2024-12-01' AND DATE '2024-12-31'
-    //    and got 100. "ReceivedAt" has a time of day. Against a timestamp, what moment is
-    //    DATE '2024-12-31'? Answer that, then write the half-open version.
-    //    (Predict how many were received on the 31st before you run it.)
+    //    and got 100. "ReceivedAt" has a time of day. Think first: against a timestamp, what
+    //    moment is DATE '2024-12-31'? Then write the WHERE again, half-open, for all of December.
+    //    (104 orders: BETWEEN missed four, all received on the 31st.)
     def "diagnose: BETWEEN misses the evening of the last day"() {
         expect:
         shouldReturn 104, '''

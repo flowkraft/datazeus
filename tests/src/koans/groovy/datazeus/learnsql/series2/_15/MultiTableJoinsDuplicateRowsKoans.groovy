@@ -208,8 +208,8 @@ class MultiTableJoinsDuplicateRowsKoans extends NorthwindCoKoanBase {
     //    32.00, 103 costs 18.40 — after a join that gave each of them two lines.
     //    SUM(DISTINCT "Freight") returns 50.40: it keeps one 32.00 and throws the other ORDER's
     //    freight away. Make ONE ROW PER ORDER first, then sum: the brackets group the lines by
-    //    order, and every line of an order carries that order's one freight. Fill in what
-    //    gives each order its freight, once.
+    //    order, and every line of an order carries that order's one freight. Fill in an
+    //    aggregate of "Freight" that gives each order that one freight, once.
     //    (82.40 is 32 + 32 + 18.40. On real tables you sum freight over "Orders" alone, where
     //     one row is one order, as koan 9 does.)
     def "SUM(DISTINCT) is wrong: two orders with the same freight"() {

@@ -207,8 +207,8 @@ class StringFunctionsAndRegexKoans extends NorthwindCoKoanBase {
     // 8) REPLACE: ONE SPACE IN THE NAMES. The WITH step cuts the name out of each call-ahead
     //    note ('Please call ahead: Anna Rossi, +49-6409179.' gives 'Anna Rossi'; split_part is
     //    koan 10's function). One name was typed with TWO spaces between first and last name.
-    //    Fill in the name so it has one space, then the five names with the most notes.
-    //    (Fourth: Paula Rossi, 3 notes.)
+    //    Fill in "Name", with one space where it has two, so both spellings count as one name.
+    //    The query then lists the five names with the most notes. (Fourth: Paula Rossi, 3 notes.)
     def "replace: one space in the call-ahead names"() {
         expect:
         shouldReturn([["David Dubois", 6], ["Anna Rossi", 5], ["Tessa Young", 5], ["Paula Rossi", 3], ["Tessa Costa", 3]], '''
