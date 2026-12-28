@@ -433,7 +433,7 @@ int ID = CUSTOMER_ID_LENGTH
 String DDL = """
 CREATE TABLE ${T('Region')} ("RegionID" INTEGER PRIMARY KEY, "RegionDescription" VARCHAR(50) NOT NULL);
 CREATE TABLE ${T('Territories')} ("TerritoryID" VARCHAR(20) PRIMARY KEY, "TerritoryDescription" VARCHAR(50) NOT NULL, "RegionID" INTEGER NOT NULL);
-CREATE TABLE ${T('Categories')} ("CategoryID" INTEGER PRIMARY KEY, "CategoryName" VARCHAR(15) NOT NULL, "Description" VARCHAR(200));
+CREATE TABLE ${T('Categories')} ("CategoryID" INTEGER PRIMARY KEY, "CategoryName" VARCHAR(40) NOT NULL, "Description" VARCHAR(200));
 CREATE TABLE ${T('Suppliers')} ("SupplierID" INTEGER PRIMARY KEY, "CompanyName" VARCHAR(40) NOT NULL, "ContactName" VARCHAR(30), "ContactTitle" VARCHAR(30), "Address" VARCHAR(60), "City" VARCHAR(15), "Region" VARCHAR(15), "PostalCode" VARCHAR(10), "Country" VARCHAR(15), "Phone" VARCHAR(24), "Fax" VARCHAR(24), "HomePage" VARCHAR(100), "Email" VARCHAR(100));
 CREATE TABLE ${T('Products')} ("ProductID" INTEGER PRIMARY KEY, "ProductName" VARCHAR(40) NOT NULL, "SupplierID" INTEGER, "CategoryID" INTEGER, "QuantityPerUnit" VARCHAR(20), "UnitPrice" DECIMAL(19,4), "UnitCost" DECIMAL(19,4), "UnitsInStock" SMALLINT, "UnitsOnOrder" SMALLINT, "ReorderLevel" SMALLINT, "Discontinued" BOOLEAN NOT NULL, "UpdatedAt" TIMESTAMP NOT NULL);
 CREATE TABLE ${T('PriceChanges')} ("PriceChangeID" INTEGER PRIMARY KEY, "ProductID" INTEGER NOT NULL, "ChangedDate" DATE NOT NULL, "OldPrice" DECIMAL(19,4) NOT NULL, "NewPrice" DECIMAL(19,4) NOT NULL);
