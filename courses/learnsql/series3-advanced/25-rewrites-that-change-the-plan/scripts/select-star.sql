@@ -1,0 +1,7 @@
+BEGIN;
+CREATE TABLE "OrdersCopy" AS
+SELECT * FROM "Orders" WHERE "OrderID" <= 20;
+ALTER TABLE "Orders" ADD COLUMN "Note" VARCHAR(100);
+INSERT INTO "OrdersCopy"
+SELECT * FROM "Orders" WHERE "OrderID" = 21;
+ROLLBACK;

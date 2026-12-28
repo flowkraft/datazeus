@@ -1,0 +1,4 @@
+SELECT "OrderID", "OrderDate", "CustomerID", "ShipCountry"
+FROM "Orders"
+ORDER BY "OrderDate" DESC, "OrderID" DESC
+LIMIT 20;
