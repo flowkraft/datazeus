@@ -33,8 +33,9 @@ import java.time.LocalDate
  * §2 asserts the story so far (the-ask, story-so-far), §3 the five tables, §9 the recommendation's money too, §11
  * what the DataPallas screens show (dp-*) too, §12 the trailer's and the Short's numbers, §13 the data facts the
  * KOANS' comments lean on, and §14 walks the koans file itself, as written, on both engines, in order — every blank
- * filled with the intended answer and checked the way the koans' own shouldAnswer checks it, and each prediction's
- * answers compared with what its query returns — plus the compile check.
+ * filled with its intended answer and the rows compared as KoanBase compares them (on DuckDB exactly: Groovy ==, in
+ * order, with the koans' whole-number division), and each prediction's answers compared with what its query
+ * returns — plus the compile check and the Series 2 shape.
  *
  * ── THE ENGINES DIFFER IN ONE PLACE, AND THE ARTICLE SAYS SO ──────────────────────────────────────
  * A UNION ALL of a DECIMAL(38,8) sum and a DECIMAL(38,2) amount is DECIMAL(38,2) on DuckDB: each row is
@@ -426,7 +427,7 @@ WHERE i."InvoiceID" BETWEEN 9533 AND 9696;'''].join("\n"))
     }
 
     @Unroll
-    def "[#engine] the koan comments' facts are true, and each pointed hint is what its wrong answer returns"() {
+    def "[#engine] the koan comments' facts are true"() {
         given:
         def db = sqlFor(engine)
 
@@ -443,19 +444,12 @@ WHERE i."InvoiceID" BETWEEN 9533 AND 9696;'''].join("\n"))
         norm(rowsOf(db, '''SELECT COUNT(*), COUNT(o."ShippedDate") FROM "Orders" o WHERE o."Status" = 'Shipped'
                    AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")''')) == norm([[188, 0]])
 
-        and: "koan 5: the highest share is Quayside Kitchens' 2.7, the lowest Dune Orchards' 0.3; over ALL orders the three read 2.6, 2.5, 2.4"
+        and: "koan 5: the highest share is Quayside Kitchens' 2.7, the lowest Dune Orchards' 0.3"
         norm(rowsOf(db, SHARES + 'SELECT "CompanyName", ROUND(share, 1) FROM shares ORDER BY share DESC')).with {
             it.first() == norm([["Quayside Kitchens", 2.7]])[0] && it.last() == norm([["Dune Orchards", 0.3]])[0] && it.size() == 20
         }
-        norm(rowsOf(db, SHARES.replace('''WHERE o."Status" = 'Shipped\'''', '') +
-                'SELECT "CompanyName", ROUND(share, 1) FROM shares ORDER BY share DESC LIMIT 3')) ==
-                norm([["Quayside Kitchens", 2.6], ["Meadow Dairy", 2.5], ["Bramble Dairy", 2.4]])
-        and: "koan 5's other hint: without the Status filter the open and cancelled orders count as never invoiced, Baltic Mills first"
-        norm(rowsOf(db, SHARES.replace('''WHERE o."Status" = 'Shipped\'''', '').replace(''' AND o2."Status" = 'Shipped\'''', '') +
-                'SELECT "CompanyName", ROUND(share, 1) FROM shares ORDER BY share DESC LIMIT 3')) ==
-                norm([["Baltic Mills", 6.2], ["Meadow Dairy", 5.8], ["Quayside Kitchens", 5.5]])
 
-        and: "koan 7: a JOIN to the confirmations puts Harbor Brewery first, with more than it has in those orders (25,767.17)"
+        and: "koan 7's CAREFUL: a JOIN to the confirmations puts Harbor Brewery first, with 31,448.17, more than the 25,767.17 it has in those orders"
         norm(rowsOf(db, NEVER_INVOICED + '''SELECT s."CompanyName", ROUND(SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 2)
                    FROM never_invoiced n JOIN "Order Details" d ON d."OrderID" = n."OrderID"
                    JOIN "Products" p ON p."ProductID" = d."ProductID" JOIN "Suppliers" s ON s."SupplierID" = p."SupplierID"
@@ -471,15 +465,8 @@ WHERE i."InvoiceID" BETWEEN 9533 AND 9696;'''].join("\n"))
                         AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = c."OrderID") THEN c."OrderID" END)
                    FROM "CourierConfirmations" c JOIN "Orders" o ON o."OrderID" = c."OrderID"''')) == norm([[189, 172, 8, 164]])
 
-        and: "koan 9: 2024's row is the lesson's 178 orders, 257,319.65 (the outage's 256,894.67 and the lapse's 424.98); each hint is its mistake's result"
+        and: "koan 9: 2024's row is the lesson's 178 orders, 257,319.65 (the outage's 256,894.67 and the lapse's 424.98)"
         256894.67G + 424.98G == 257319.65G
-        norm(rowsOf(db, ROLLUP_BY_YEAR.replace("COUNT(DISTINCT n.\"OrderID\")", "COUNT(*)"))) ==
-                norm([[2020, 10, 5350.21], [2021, 7, 3015.92], [2022, 10, 7303.96], [2023, 4, 2708.70], [2024, 429, 257319.65], [null, 460, 275698.44]])
-        norm(rowsOf(db, ROLLUP_BY_YEAR.replace('n."OrderDate"', 'n."ShippedDate"'))) == norm([[null, 188, 275698.44], [null, 188, 275698.44]])
-        norm(rowsOf(db, ROLLUP_BY_YEAR.replace(' * (1 - d."Discount")', ''))) ==
-                norm([[2020, 3, 5852.48], [2021, 2, 3151.53], [2022, 3, 7803.95], [2023, 2, 2924.86], [2024, 178, 272140.05], [null, 188, 291872.87]])
-        norm(rowsOf(db, ROLLUP_BY_YEAR.replace('GROUP BY ROLLUP (EXTRACT(YEAR FROM n."OrderDate"))', 'GROUP BY EXTRACT(YEAR FROM n."OrderDate")'))) ==
-                norm([[2020, 3, 5350.21], [2021, 2, 3015.92], [2022, 3, 7303.96], [2023, 2, 2708.70], [2024, 178, 257319.65]])
 
         and: "koan 11: 51 customers before the joins and after; 460 rows after"
         norm(rowsOf(db, NEVER_INVOICED + '''SELECT (SELECT COUNT(DISTINCT "CustomerID") FROM never_invoiced),
@@ -492,10 +479,12 @@ WHERE i."InvoiceID" BETWEEN 9533 AND 9696;'''].join("\n"))
     }
 
     @Unroll
-    def "[#engine] koan 2's wrong answers: whole numbers give 0 or 1, all 10,000 orders 1.88; the right share is 1.93"() {
+    def "[#engine] koan 2's CAREFUL notes: whole numbers give 0 (1 with the 100 first) on PostgreSQL and on the koans' DuckDB, 100.0 gives 1.93; the names made in the same SELECT pass on DuckDB, and PostgreSQL refuses them"() {
         given:
         def db = sqlFor(engine)
         def ni = 'SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID") THEN 1 ELSE 0 END)'
+        def share = "a share, not a count: shipped and never invoiced"
+        def sameSelectNames = fill(checkSql(share), ['100.0 * "Never invoiced" / "Shipped"'])
 
         expect:
         koansDivision(db) {
@@ -503,7 +492,8 @@ WHERE i."InvoiceID" BETWEEN 9533 AND 9696;'''].join("\n"))
              cellsOf(db, "SELECT 100 * ${ni} / COUNT(*) FROM \"Orders\" o WHERE o.\"Status\" = 'Shipped'".toString())[0] as int]
         } == [0, 1]
         dec(cellsOf(db, "SELECT ROUND(100.0 * ${ni} / COUNT(*), 2) FROM \"Orders\" o WHERE o.\"Status\" = 'Shipped'".toString())[0]) == 1.93G
-        (100.0G * 188 / 10000) == 1.88G
+        refused(db, sameSelectNames) == (engine == "postgres")
+        engine == "postgres" || koansDivision(db) { db.rows(sameSelectNames).collect { r -> r.values().toList() } } == expectedOf(share)
 
         where:
         engine << ENGINES
@@ -512,7 +502,7 @@ WHERE i."InvoiceID" BETWEEN 9533 AND 9696;'''].join("\n"))
     // --- 14. THE KOAN FILE ITSELF, WALKED AS WRITTEN ------------------------------------------------------------
 
     @Unroll
-    def "[#engine] koan file, as written: all eleven koans, in order, accept their intended answers"() {
+    def "[#engine] koan file, as written: all eleven koans, in order, return exactly what they claim"() {
         expect:
         walkKoans(engine, sqlFor(engine)) == []
 
@@ -537,19 +527,23 @@ WHERE i."InvoiceID" BETWEEN 9533 AND 9696;'''].join("\n"))
         loader?.close()
     }
 
-    def "the koans file matches the video's koans slide: eleven koans, nine whole queries and two predictions, the habit last"() {
+    def "the koans file matches the video's koans slide: eleven koans, two predictions, the whole query last, the habit last"() {
         given:
         def titles = (koansSource() =~ /(?m)^    def "(.+?)"\(\)/).collect { it[1] }
 
         expect:
         titles == (ANSWERS.keySet() as List)
         titles.size() == 11
-        titles.findAll { !isPrediction(it) }.every { checkSql(it).trim() == "___" }
         titles.findAll { isPrediction(it) } == ["predict: the orders, and their ship dates", "predict: the fix, read before it runs"]
         titles.findAll { isPrediction(it) }.every { t -> (koanBody(t) =~ /(?m)^\s+r\[\d\] == ___\s*$/).count == ANSWERS[t].size() }
         titles.last() == "the habit: the joins kept every customer"
         koansSource().contains("extends NorthwindCoKoanBase")
         koansSource().contains("SET search_path TO northwind_co_s;")
+
+        and: "the Series 2 shape, as Series 1 · 50's project has it: the last two koans are the whole query, every other one is written out around its blanks, and the file holds only its koans"
+        titles.takeRight(2).every { checkSql(it).trim() == "___" }
+        titles.dropRight(2).findAll { !isPrediction(it) }.every { checkSql(it).trim() != "___" }
+        (koansSource() =~ /(?m)^    (def|private|protected|public|static)\b/).count == 11
 
         and: "the slide's checklist (do-koans koanChecks) names koans 1-3 and the last one"
         titles[0] == "one row per what? the orders and their lines"
@@ -557,20 +551,16 @@ WHERE i."InvoiceID" BETWEEN 9533 AND 9696;'''].join("\n"))
         titles[2] == "the money, per supplier: the five largest"
     }
 
-    def "every koan but the predictions carries its hints, and passes them to the check"() {
-        expect:
-        (ANSWERS.keySet() as List).findAll { !isPrediction(it) }.every { koanBody(it).contains("def known = [") && koanBody(it).contains("], known, '''") }
-    }
-
     def "the video's editor mock quotes koan 1's blank, on the line its caret names"() {
-        // ED_CARET ("Ln : 99   Col : 13") and ED_CODE hard-code koan 1's blank and its call.
+        // ED_CARET ("Ln : 82   Col : 20") and ED_CODE hard-code koan 1's blank and its call (the mock is inert: no
+        // scene of the video sets `editor`; it is kept true for the next episode to copy).
         given:
         def lines = koansSource().split("\n")
 
         expect:
-        lines[98] == '            ___'
-        lines[98].indexOf("___") == 12
-        lines[97] == "        shouldAnswer([[188, 460]], known, '''"
+        lines[81] == '            SELECT ___ AS "Orders", COUNT(*) AS "Lines"'
+        lines[81].indexOf("___") == 19
+        lines[80] == "        shouldReturn([[188, 460]], '''"
     }
 
     // --- helpers ---------------------------------------------------------------------------------
@@ -801,19 +791,6 @@ WHERE o."Status" = 'Shipped'
         src.substring(at, end)
     }
 
-    /** Koan 9's right answer, which the spec's hint checks change one piece of at a time. */
-    private static final String ROLLUP_BY_YEAR = '''
-        WITH never_invoiced AS (
-          SELECT o."OrderID", o."OrderDate", o."ShippedDate" FROM "Orders" o
-          WHERE o."Status" = 'Shipped' AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")
-        )
-        SELECT EXTRACT(YEAR FROM n."OrderDate"), COUNT(DISTINCT n."OrderID"),
-               ROUND(SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 2)
-        FROM never_invoiced n JOIN "Order Details" d ON d."OrderID" = n."OrderID"
-        GROUP BY ROLLUP (EXTRACT(YEAR FROM n."OrderDate"))
-        ORDER BY 1 NULLS LAST
-    '''
-
     private static boolean isPrediction(String title) { title.startsWith("predict: ") }
 
     /** A prediction's written query: the one in rows('''…''')[0]. */
@@ -823,26 +800,49 @@ WHERE o."Status" = 'Shipped'
         m.group(1)
     }
 
-    /** The SQL handed to shouldAnswer — the one the learner writes. */
+    /** The SQL handed to shouldReturn — the one the learner fills. */
     private static String checkSql(String title) {
-        def m = (koanBody(title) =~ /(?s)shouldAnswer\(.*?,\s*'''(.*?)'''\)/)
-        assert m.find(): "koan '${title}' has no shouldAnswer(…, '''…''')"
+        def m = (koanBody(title) =~ /(?s)shouldReturn\(.*?,\s*'''(.*?)'''\)/)
+        assert m.find(): "koan '${title}' has no shouldReturn(…, '''…''')"
         m.group(1)
     }
 
-    /** The rows shouldAnswer expects: the list literal before `, known` or before the SQL. */
+    /** The rows shouldReturn expects: the list literal before the SQL. */
     private static List expectedOf(String title) {
-        def m = (koanBody(title) =~ /(?s)shouldAnswer\((\[.*?\])\s*,\s*(?:known\s*,\s*)?'''/)
+        def m = (koanBody(title) =~ /(?s)shouldReturn\((\[.*?\])\s*,\s*'''/)
         assert m.find(): "koan '${title}' declares no expected rows"
         Eval.me(m.group(1)) as List
     }
 
+    /** Replace each blank outside a // comment line with the next answer (as Series 2 · 58's spec does). */
+    private static String fill(String text, List<String> answers) {
+        def out = new StringBuilder()
+        int k = 0
+        text.split("\n", -1).eachWithIndex { line, i ->
+            if (i) out << "\n"
+            if (line.trim().startsWith("//")) { out << line; return }
+            while (line.contains("___")) {
+                assert k < answers.size(): "more blanks than answers"
+                int at = line.indexOf("___")
+                line = line.substring(0, at) + answers[k++] + line.substring(at + 3)
+            }
+            out << line
+        }
+        assert k == answers.size(): "${answers.size()} answers for ${k} blanks"
+        out.toString()
+    }
+
+    /** True when the engine refuses the query. */
+    private static boolean refused(Sql db, String q) {
+        try { db.rows(q); false } catch (SQLException ignored) { true }
+    }
+
     /**
      * Walk the eleven koans in order, the way @Stepwise does, with the koans' own DuckDB setting (whole-number
-     * division on). Each blank is filled with its intended answer and the rows compared the way the koans'
-     * shouldAnswer compares them: every number at the precision of the koan's own value, the rows in any order.
-     * A prediction's written query runs as it is, and each of its cells is compared with its answer.
-     * Returns the koans that did not accept their answer (empty = all green).
+     * division on). A prediction's written query runs as it is, and each of its cells is compared with its answer;
+     * every other koan's blanks are filled and its rows compared with shouldReturn's: on DuckDB exactly as KoanBase
+     * compares them (Groovy ==, in order), and on both engines by value. Returns the koans that did not return what
+     * they claim (empty = all green).
      */
     private List<String> walkKoans(String engine, Sql sql) {
         def failures = []
@@ -855,28 +855,14 @@ WHERE o."Status" = 'Shipped'
                     }
                     return
                 }
-                String filled = checkSql(title).replace("___", answers[0])
+                String filled = fill(checkSql(title), answers)
                 List expected = expectedOf(title)
-                List got = rowsOf(sql, filled)
-                if (koanNorm(got, expected[0]) != koanNorm(expected, expected[0])) {
-                    failures << "${title}: ${got} vs ${expected}".toString()
-                }
+                List got = engine == "duckdb" ? sql.rows(filled).collect { r -> r.values().toList() } : rowsOf(sql, filled)
+                if (engine == "duckdb" && got != expected) failures << "${title} [KoanBase ==]: ${got} vs ${expected}".toString()
+                if (norm(got) != norm(expected)) failures << "${title}: ${norm(got)} vs ${norm(expected)}".toString()
             }
         }
         failures
-    }
-
-    /** As ProjectARealBusinessQuestionKoans.normalised: each cell at the model's precision, as text; rows sorted. */
-    private static List koanNorm(List rs, List model) {
-        rs.collect { List r ->
-            (0..<r.size()).collect { int i ->
-                def v = r[i], m = model[i]
-                (v instanceof Number && m instanceof Number) ?
-                        new BigDecimal(v.toString()).setScale(m instanceof BigDecimal ? Math.max(0, (m as BigDecimal).scale()) : 0,
-                                RoundingMode.HALF_UP).toPlainString() :
-                        (v == null ? "NULL" : v.toString().trim())
-            }
-        }.sort { it.toString() }
     }
 
     /** The first row's cells, by position. */
@@ -913,93 +899,23 @@ WHERE o."Status" = 'Shipped'
         }
     }
 
-    /** THE INTENDED ANSWERS FOR EACH KOAN, in koan order: a written koan's whole query, or a prediction's answers.
-     *  The kit's fill_koans.py reads them out of this text, so each is a plain string. */
+    /** THE INTENDED ANSWER FOR EACH BLANK, in koan order: what fills each `___` of a koan's query (for the last two
+     *  koans, the whole query), or a prediction's answers. The kit's fill script reads them out of this text, so each
+     *  is a plain string. */
     private static final Map<String, List<String>> ANSWERS = [
-            "one row per what? the orders and their lines": ['''SELECT COUNT(DISTINCT o."OrderID") AS "Orders", COUNT(*) AS "Lines"
-            FROM "Orders" o
-            JOIN "Order Details" d ON d."OrderID" = o."OrderID"
-            WHERE o."Status" = 'Shipped'
-              AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")'''],
-            "a share, not a count: shipped and never invoiced": ['''SELECT ROUND(100.0 * SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")
-                                     THEN 1 ELSE 0 END) / COUNT(*), 2) AS "Never invoiced %"
-            FROM "Orders" o
-            WHERE o."Status" = 'Shipped\''''],
-            "the money, per supplier: the five largest": ['''WITH never_invoiced AS (
-              SELECT o."OrderID", o."CustomerID"
-              FROM "Orders" o
-              WHERE o."Status" = 'Shipped'
-                AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")
-            )
-            SELECT s."CompanyName", ROUND(SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 2) AS "Value"
-            FROM never_invoiced n
-            JOIN "Order Details" d ON d."OrderID" = n."OrderID"
-            JOIN "Products" p ON p."ProductID" = d."ProductID"
-            JOIN "Suppliers" s ON s."SupplierID" = p."SupplierID"
-            GROUP BY s."SupplierID", s."CompanyName"
-            ORDER BY SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) DESC
-            LIMIT 5'''],
+            "one row per what? the orders and their lines": ['COUNT(DISTINCT o."OrderID")'],
+            "a share, not a count: shipped and never invoiced": [
+                    '100.0 * SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID") THEN 1 ELSE 0 END) / COUNT(*)'],
+            "the money, per supplier: the five largest": ['''JOIN "Products" p ON p."ProductID" = d."ProductID"
+            JOIN "Suppliers" s ON s."SupplierID" = p."SupplierID"'''],
             "predict: the orders, and their ship dates": ['188', '0'],
-            "is any supplier the cause? the highest shares": ['''WITH shipped AS (
-              SELECT o."OrderID",
-                     CASE WHEN EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID") THEN 0 ELSE 1 END AS never
-              FROM "Orders" o
-              WHERE o."Status" = 'Shipped'
-            )
-            SELECT s."CompanyName",
-                   ROUND(100.0 * SUM(CASE WHEN n.never = 1 THEN d."UnitPrice" * d."Quantity" * (1 - d."Discount") ELSE 0 END) / SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 1) AS "Share %"
-            FROM shipped n
-            JOIN "Order Details" d ON d."OrderID" = n."OrderID"
-            JOIN "Products" p ON p."ProductID" = d."ProductID"
-            JOIN "Suppliers" s ON s."SupplierID" = p."SupplierID"
-            GROUP BY s."SupplierID", s."CompanyName"
-            ORDER BY 100.0 * SUM(CASE WHEN n.never = 1 THEN d."UnitPrice" * d."Quantity" * (1 - d."Discount") ELSE 0 END) / SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) DESC
-            LIMIT 3'''],
-            "a window: each supplier's part of the whole": ['''WITH never_invoiced AS (
-              SELECT o."OrderID", o."CustomerID"
-              FROM "Orders" o
-              WHERE o."Status" = 'Shipped'
-                AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")
-            ), per_supplier AS (
-              SELECT s."CompanyName", SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) AS v
-              FROM never_invoiced n
-              JOIN "Order Details" d ON d."OrderID" = n."OrderID"
-            JOIN "Products" p ON p."ProductID" = d."ProductID"
-            JOIN "Suppliers" s ON s."SupplierID" = p."SupplierID"
-              GROUP BY s."SupplierID", s."CompanyName"
-            )
-            SELECT "CompanyName", ROUND(v, 2) AS "Value", ROUND(100 * v / SUM(v) OVER (), 1) AS "Of all %"
-            FROM per_supplier
-            ORDER BY v DESC
-            LIMIT 5'''],
-            "the courier's word, per supplier: EXISTS, not a join": ['''WITH never_invoiced AS (
-              SELECT o."OrderID", o."CustomerID"
-              FROM "Orders" o
-              WHERE o."Status" = 'Shipped'
-                AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")
-            )
-            SELECT s."CompanyName", ROUND(SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 2) AS "Confirmed"
-            FROM never_invoiced n
-            JOIN "Order Details" d ON d."OrderID" = n."OrderID"
-            JOIN "Products" p ON p."ProductID" = d."ProductID"
-            JOIN "Suppliers" s ON s."SupplierID" = p."SupplierID"
-            WHERE EXISTS (SELECT 1 FROM "CourierConfirmations" c WHERE c."OrderID" = n."OrderID")
-            GROUP BY s."SupplierID", s."CompanyName"
-            ORDER BY SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) DESC
-            LIMIT 3'''],
+            "is any supplier the cause? the highest shares": ['''100.0 * SUM(CASE WHEN n.never = 1 THEN d."UnitPrice" * d."Quantity" * (1 - d."Discount") ELSE 0 END)
+                                       / SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount"))'''],
+            "a window: each supplier's part of the whole": ['SUM(v) OVER ()'],
+            "the courier's word, per supplier: EXISTS, not a join": [
+                    'EXISTS (SELECT 1 FROM "CourierConfirmations" c WHERE c."OrderID" = n."OrderID")'],
             "predict: the fix, read before it runs": ['172', '164', '0'],
-            "ROLLUP: the money never invoiced, per year": ['''WITH never_invoiced AS (
-              SELECT o."OrderID", o."OrderDate"
-              FROM "Orders" o
-              WHERE o."Status" = 'Shipped'
-                AND NOT EXISTS (SELECT 1 FROM "Invoices" i WHERE i."OrderID" = o."OrderID")
-            )
-            SELECT EXTRACT(YEAR FROM n."OrderDate") AS "Year", COUNT(DISTINCT n."OrderID") AS "Orders",
-                   ROUND(SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")), 2) AS "Value"
-            FROM never_invoiced n
-            JOIN "Order Details" d ON d."OrderID" = n."OrderID"
-            GROUP BY ROLLUP (EXTRACT(YEAR FROM n."OrderDate"))
-            ORDER BY 1'''],
+            "ROLLUP: the money never invoiced, per year": ['ROLLUP (EXTRACT(YEAR FROM n."OrderDate"))'],
             "write the whole thing: the supplier report": ['''WITH never_invoiced AS (
               SELECT o."OrderID", o."CustomerID"
               FROM "Orders" o
@@ -1011,8 +927,8 @@ WHERE o."Status" = 'Shipped'
                           THEN 1 ELSE 0 END AS confirmed
               FROM never_invoiced n
               JOIN "Order Details" d ON d."OrderID" = n."OrderID"
-            JOIN "Products" p ON p."ProductID" = d."ProductID"
-            JOIN "Suppliers" s ON s."SupplierID" = p."SupplierID"
+              JOIN "Products" p ON p."ProductID" = d."ProductID"
+              JOIN "Suppliers" s ON s."SupplierID" = p."SupplierID"
             ), per_supplier AS (
               SELECT "CompanyName", COUNT(DISTINCT "OrderID") AS orders, SUM(v) AS v, SUM(confirmed * v) AS confirmed
               FROM lines
@@ -1033,7 +949,7 @@ WHERE o."Status" = 'Shipped'
                    (SELECT COUNT(DISTINCT n."CustomerID")
                     FROM never_invoiced n
                     JOIN "Order Details" d ON d."OrderID" = n."OrderID"
-            JOIN "Products" p ON p."ProductID" = d."ProductID"
-            JOIN "Suppliers" s ON s."SupplierID" = p."SupplierID") AS "After"'''],
+                    JOIN "Products" p ON p."ProductID" = d."ProductID"
+                    JOIN "Suppliers" s ON s."SupplierID" = p."SupplierID") AS "After"'''],
     ]
 }
