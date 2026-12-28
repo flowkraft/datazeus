@@ -1,0 +1,1119 @@
+---
+title: "PIVOT & UNPIVOT — Turn Rows into a Cross-Tab Report, the Portable Way"
+description: "Turn rows into a cross-tab report with CASE inside SUM, list the values before you write the columns, decide whether an empty cell is NULL or 0, read DuckDB's PIVOT as a GROUP BY turned sideways, pivot one value per cell on the latest row, and turn columns back into rows with UNION ALL without losing a NULL."
+topic: "learn-sql"
+tags: ["sql", "advanced", "pivot", "unpivot", "case", "cross-tab"]
+level: "advanced"
+module: "series3-advanced"
+order: 0
+date: "2026-12-28"
+published: false
+videoId: "learnsql-series3-00-pivot-and-unpivot"
+dataset: "northwind_co_s"
+---
+
+{/* HANDS-ON (from curriculum.yaml): koan:equivalent, koan:complete — the koans in
+    tests/src/koans/groovy/datazeus/learnsql/series3/_00/PivotAndUnpivotKoans.groovy.
+    CurriculumSpec requires a PLANNED lesson to name these; this comment can go when the episode is
+    published (curriculum status: published, front matter published: true). Invisible on the page. */}
+
+{/* dialogue:begin all */}
+
+{/* keep:intro */}
+<Point title="The data model">
+
+Two tables carry this lesson, and nothing in it writes. **Orders** has one row per order: 10,000 orders from 2020 to 2024, each with its sales channel (EDI, Phone, Sales rep or Web), its status (Shipped, Cancelled, or Open, a status that first appears in 2024) and three dates: the day it was ordered, the day it is required, and the day it shipped, empty on 468 of the orders. **CustomerChanges** has one row per change to a customer: which attribute changed (City, ContactName or Segment), the day it changed, and its new value. It holds 154 changes, for 101 customers.
+
+<DataModel tables={[{"name":"Orders","x":10,"y":20,"cols":["OrderID","OrderDate","RequiredDate","ShippedDate","Channel","Status"],"keys":["OrderID"]},{"name":"CustomerChanges","x":600,"y":20,"cols":["CustomerID","Attribute","ChangedDate","NewValue"]}]} links={[]} notes={[{"x":218,"y":96,"text":"Channel: EDI, Phone, Sales rep, Web."},{"x":218,"y":122,"text":"Status: Open first appears in 2024."},{"x":218,"y":148,"text":"ShippedDate: empty on 468 of 10,000."},{"x":600,"y":196,"text":"One row per change: 154 changes"},{"x":600,"y":218,"text":"for 101 customers."}]} label="Tables used in this lesson: Orders and CustomerChanges, each on its own: the lesson never joins them" />
+
+</Point>
+
+<Point title="The questions this lesson answers">
+
+- How do you turn rows into a cross-tab: one row per sales channel, one column per year?
+- How does CASE inside SUM make one column per value?
+- A spreadsheet's pivot table or SQL: when is each the right tool?
+- Why can a grid add up in every year but one, without an error?
+- How do you know which columns your grid needs?
+- An empty cell: NULL or 0?
+- Does any database write the column list for you?
+- How is PIVOT a GROUP BY, turned sideways?
+- Which databases have PIVOT, and where does FILTER fit?
+- How do you pivot a table with nothing to add up, only one value per cell?
+- Why can MAX give the old value, and how do you keep the latest?
+- How do you put two values in one cell?
+- How do you turn columns back into rows, on every database?
+- Why does DuckDB's UNPIVOT come out 468 rows short, and how do you keep the NULLs?
+- Are PIVOT and UNPIVOT only syntactic sugar?
+
+The pivot itself is a trick you have seen before: CASE inside SUM, from the CASE lesson. The lesson also borrows WITH from the CTEs lesson, ROW_NUMBER from the first window functions lesson, STRING_AGG from the string functions lesson and UNION ALL from the set operations lesson, and says again what each one does where it is used.
+
+Every query runs in CloudBeaver, on the Northwind Small connection (PostgreSQL), except the ones marked **DuckDB only**: DuckDB's PIVOT and UNPIVOT. Run those in the DuckDB CLI: open `datasets\northwind-co\northwind_co.duckdb` and type `USE northwind_co_s;` first, as [the Learn Data page](/docs/learn-data#duckdb-cli-optional) shows.
+
+</Point>
+{/* /keep */}
+
+<Beat title="One row per channel, one column per year" />
+
+*“One table: one row per sales channel, one column per year, the orders in each cell.”*
+
+|  | 2020 | 2021 | 2022 | 2023 | 2024 |
+| --- | --- | --- | --- | --- | --- |
+| EDI | ? | ? | ? | ? | ? |
+| Phone | ? | ? | ? | ? | ? |
+| Sales rep | ? | ? | ? | ? | ? |
+| Web | ? | ? | ? | ? | ? |
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, Series 3: harder questions, and making slow queries fast. Where do we start?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Leo, with a report the sales team asks for all the time. They want one table: one row per sales channel, one column per year from 2020 to 2024, and the number of orders in each cell.**
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**A table they can read across: each channel's five years on one line.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**That's a cross-tab, also called a pivot. Today: PIVOT, rows into columns, and UNPIVOT, columns back into rows.**
+
+</Say>
+
+<Beat title="The orders are stored one row each" />
+
+<Say who="mnemosyne" pose="talking">
+
+**The orders table keeps one row per order: 10,000 of them. Count them per channel and per year, and you get one row for each pair.**
+
+</Say>
+
+```sql ansi="EXTRACT"
+SELECT "Channel",
+       EXTRACT(YEAR FROM "OrderDate") AS "Year",
+       COUNT(*) AS "Orders"
+FROM "Orders"
+GROUP BY "Channel", EXTRACT(YEAR FROM "OrderDate")
+ORDER BY "Channel", "Year";
+```
+
+<ResultCard label={"the first 5 of 20 rows"} spec={{"columns":["Channel","Year","Orders"],"rows":[["EDI",2020,159],["EDI",2021,184],["EDI",2022,174],["EDI",2023,218],["EDI",2024,266]],"highlight":{"row":0,"rows":[0,1],"tone":"grey"}}} />
+
+{/* reword:the-rows:1 ccd15da6 */}
+<Say who="leo" pose="thinking">
+
+EXTRACT(YEAR FROM "OrderDate") takes the year out of the order date, and GROUP BY both columns makes one row per channel and year. **EDI comes first: 159 orders in 2020, 184 in 2021, 174 in 2022, 218 in 2023 and 266 in 2024.**
+
+</Say>
+{/* /reword */}
+
+<Say who="mnemosyne" pose="talking">
+
+**All the numbers sales asked for are here, 20 rows of them, but one under the other. Sales wants them across: five years on one line.**
+
+</Say>
+
+<Beat title="Each year gets its own column" />
+
+*Web: 5 rows*
+
+| Channel | Year | Orders |
+| --- | --- | --- |
+| Web | 2020 | 159 |
+| Web | 2021 | 323 |
+| Web | 2022 | 560 |
+| Web | 2023 | 738 |
+| Web | 2024 | 985 |
+
+{/* reword:the-turn:0 5592e1f5 */}
+<Say who="mnemosyne" pose="pointing-right">
+
+**Here's the turn, on the Web channel's five rows above: each row carries a year and a count.**
+
+</Say>
+{/* /reword */}
+
+{/* reword:the-turn:1 bf8ff3e0 */}
+<Say who="mnemosyne" pose="pointing-right">
+
+**Each count moves to its year's column: 159 under 2020, 323 under 2021, and so on, up to 985 under 2024.**
+
+</Say>
+{/* /reword */}
+
+*Web: 1 row, one column per year*
+
+| Channel | 2020 | 2021 | 2022 | 2023 | 2024 |
+| --- | --- | --- | --- | --- | --- |
+| Web | 159 | 323 | 560 | 738 | 985 |
+
+> **5 rows become 1 row**
+
+<Say who="leo" pose="excited">
+
+**So five rows become one, and the year stops being a value: it becomes a column's name.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Exactly: that's a pivot. And the SQL that does it is a trick you've seen before: CASE inside SUM.**
+
+</Say>
+
+<Beat title="CASE inside SUM: one column per year" />
+
+<Say who="mnemosyne" pose="talking">
+
+**Leo, CASE gives 1 when the order's year is 2020, and 0 when it's any other year. SUM adds up the ones: that's the number of 2020 orders.**
+
+</Say>
+
+```sql {2} ansi="CASE"
+SELECT "Channel",
+       SUM(CASE WHEN EXTRACT(YEAR FROM "OrderDate") = 2020 THEN 1 ELSE 0 END) AS "2020",
+       SUM(CASE WHEN EXTRACT(YEAR FROM "OrderDate") = 2021 THEN 1 ELSE 0 END) AS "2021",
+       SUM(CASE WHEN EXTRACT(YEAR FROM "OrderDate") = 2022 THEN 1 ELSE 0 END) AS "2022",
+       SUM(CASE WHEN EXTRACT(YEAR FROM "OrderDate") = 2023 THEN 1 ELSE 0 END) AS "2023",
+       SUM(CASE WHEN EXTRACT(YEAR FROM "OrderDate") = 2024 THEN 1 ELSE 0 END) AS "2024",
+       COUNT(*) AS "Total"
+FROM "Orders"
+GROUP BY "Channel"
+ORDER BY "Channel";
+```
+
+<Say who="leo" pose="excited">
+
+**And one SUM for each year gives one column for each year. In the CASE lesson we did this with one SUM for each status.**
+
+</Say>
+
+<ResultCard spec={{"columns":["Channel","2020","2021","2022","2023","2024","Total"],"rows":[["EDI",159,184,174,218,266,1001],["Phone",400,435,483,541,626,2485],["Sales rep",920,860,765,683,521,3749],["Web",159,323,560,738,985,2765]],"highlight":{"row":3,"rows":[2,3],"tone":"pick"}}} />
+
+<Say who="mnemosyne" pose="talking">
+
+**The same trick. GROUP BY "Channel" makes one row per channel, and COUNT(*) adds a Total column to check the grid against.**
+
+</Say>
+
+{/* reword:the-pivot:3 4bba959a */}
+<Say who="leo" pose="excited">
+
+**The four totals add up to 10,000: every order is in the grid, none lost.**
+
+</Say>
+{/* /reword */}
+
+> **1001 + 2485 + 3749 + 2765** = 10000
+
+<Say who="mnemosyne" pose="talking">
+
+**And now the grid shows what the 20 rows hid: Web grows from 159 orders in 2020 to 985 in 2024, while Sales rep falls from 920 to 521 in the same years.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**The trend is the report. Sales can read it in one look. And if they also want the shipping cost, the Freight column, in the same grid?**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**One more SUM for each year: the same CASE, with "Freight" in place of the 1. Each year then gets two columns, orders and freight: ten in all.**
+
+</Say>
+
+<Beat title="A pivot table, or SQL?" />
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, honestly: I'd have built this grid in a spreadsheet's pivot table, in a minute.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**For exploring, that's the right tool: drag a field across, drag it back, try another one.** Any pivot table does that, in a spreadsheet or a BI tool. But for a spreadsheet, you first export the orders from the database and import them. **The SQL you learn here runs right on your business database: no export, no import.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**The SQL grid is for the report that runs the same way every month, for a grid that feeds another query, or for one saved in a view, a query stored under a name.** In the cohorts lesson, a retention grid is built the same way: one column per month.
+
+</Say>
+
+<Beat title="A column list written in 2023" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Leo, now a grid by status, with the years down the side this time: GROUP BY the year, and one CASE per status.** It was written in 2023, when every order was either Shipped or Cancelled.
+
+</Say>
+
+```sql {2-3}
+SELECT EXTRACT(YEAR FROM "OrderDate") AS "Year",
+       SUM(CASE WHEN "Status" = 'Shipped' THEN 1 ELSE 0 END) AS "Shipped",
+       SUM(CASE WHEN "Status" = 'Cancelled' THEN 1 ELSE 0 END) AS "Cancelled",
+       COUNT(*) AS "All orders"
+FROM "Orders"
+GROUP BY EXTRACT(YEAR FROM "OrderDate")
+ORDER BY "Year";
+```
+
+<ResultCard spec={{"columns":["Year","Shipped","Cancelled","All orders"],"rows":[[2020,1610,28,1638],[2021,1765,37,1802],[2022,1952,30,1982],[2023,2140,40,2180],[2024,2253,40,2398]],"highlight":{"row":4,"tone":"fault"}}} />
+
+{/* reword:the-list:1 7fb044e4 */}
+<Say who="leo" pose="surprised">
+
+**2020 adds up: 1,610 Shipped plus 28 Cancelled is all its 1,638 orders. But in 2024 the two columns come to 2,293, 105 fewer than the 2,398 in All orders.**
+
+</Say>
+{/* /reword */}
+
+> **2253 + 40 = 2293** not 2398: 105 orders in no column
+
+<Say who="mnemosyne" pose="questioning">
+
+**Those 105 orders of 2024 are in no column. That year a new status appeared: Open, an order that isn't shipped yet.**
+
+</Say>
+
+{/* reword:the-list:3 1ab98cfa */}
+<Say who="leo" pose="surprised">
+
+**And the query gave no error: it ran, and simply left those 105 orders out.**
+
+</Say>
+{/* /reword */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**Right: the list of columns is fixed when the query is written. A value that turns up later is missing without a word. The All orders column is what caught it.**
+
+</Say>
+
+<Beat title="List the values first" />
+
+<Say who="leo" pose="thinking">
+
+**Then before I write the columns, I'll list the values with a query.** Here, three statuses: Cancelled, Open and Shipped.
+
+</Say>
+
+```sql
+SELECT "Status", COUNT(*) AS "Orders"
+FROM "Orders"
+GROUP BY "Status"
+ORDER BY "Status";
+```
+
+<ResultCard spec={{"columns":["Status","Orders"],"rows":[["Cancelled",175],["Open",105],["Shipped",9720]],"highlight":{"row":1,"tone":"pick"}}} />
+
+<Say who="leo" pose="thinking">
+
+**175 cancelled, 105 open, 9,720 shipped: the 10,000 orders. So my grid needs one more CASE, for Open.**
+
+</Say>
+
+> **175 + 105 + 9720** = 10000: every order
+
+<Say who="mnemosyne" pose="talking">
+
+**Yes, make that a habit. And keep the All orders column in the report: the day a fourth status appears, it shows.**
+
+</Say>
+
+<Beat title="An empty cell: NULL or 0?" />
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, I added the Open column, and I wrote it twice: once without ELSE, once with ELSE 0.**
+
+</Say>
+
+```sql
+SELECT EXTRACT(YEAR FROM "OrderDate") AS "Year",
+       SUM(CASE WHEN "Status" = 'Open' THEN 1 END) AS "Open, no ELSE",
+       SUM(CASE WHEN "Status" = 'Open' THEN 1 ELSE 0 END) AS "Open, ELSE 0"
+FROM "Orders"
+GROUP BY EXTRACT(YEAR FROM "OrderDate")
+ORDER BY "Year";
+```
+
+<ResultCard spec={{"columns":["Year","Open, no ELSE","Open, ELSE 0"],"rows":[[2020,"[NULL]",0],[2021,"[NULL]",0],[2022,"[NULL]",0],[2023,"[NULL]",0],[2024,105,105]],"highlight":{"row":0,"rows":[0,1,2,3],"tone":"grey"}}} />
+
+<Say who="mnemosyne" pose="talking">
+
+**Look at 2020 to 2023, years with no open order. Without ELSE, CASE gives NULL for every other order, and the SUM of nothing but NULLs is NULL.** With ELSE 0, the sum is 0.
+
+</Say>
+
+<Say who="leo" pose="questioning">
+
+**So the same empty cell can say NULL or 0. For a count of orders, 0 is the truth: there were none.**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Yes. Decide what an empty cell means in your report, and write it on purpose, as ELSE 0 does here.**
+
+</Say>
+
+<Beat title="DuckDB's PIVOT finds the columns" />
+
+**The query on the left:** Every database
+
+```sql ansi="CASE"
+SELECT EXTRACT(YEAR FROM "OrderDate") AS "Year",
+       SUM(CASE WHEN "Status" = 'Cancelled'
+           THEN 1 ELSE 0 END) AS "Cancelled",
+       SUM(CASE WHEN "Status" = 'Open'
+           THEN 1 ELSE 0 END) AS "Open",
+       SUM(CASE WHEN "Status" = 'Shipped'
+           THEN 1 ELSE 0 END) AS "Shipped"
+FROM "Orders"
+GROUP BY EXTRACT(YEAR FROM "OrderDate")
+ORDER BY "Year";
+```
+
+**The query on the right:** DuckDB only
+
+```sql {5} badge="DuckDB only" stamp="▶ Try it yourself in the DuckDB CLI!"
+PIVOT (SELECT EXTRACT(YEAR FROM "OrderDate")
+                AS "Year",
+              "Status"
+       FROM "Orders")
+ON "Status"
+USING COUNT(*)
+GROUP BY "Year"
+ORDER BY "Year";
+```
+
+<Say who="leo" pose="excited">
+
+**Does any database write the column list for me?**
+
+</Say>
+
+<ResultCard label={"the query on the left"} spec={{"columns":["Year","Cancelled","Open","Shipped"],"rows":[[2020,28,0,1610],[2021,37,0,1765],[2022,30,0,1952],[2023,40,0,2140],[2024,40,105,2253]]}} />
+
+{/* reword:duckdb-pivot:1 d862c9c3 */}
+<Say who="mnemosyne" pose="pointing-right">
+
+**DuckDB does. On the left, the CASE form; on the right, DuckDB's PIVOT, with no list at all: it reads the statuses from the data when the query runs.**
+
+</Say>
+{/* /reword */}
+
+<ResultCard label={"the query on the right"} spec={{"columns":["Year","Cancelled","Open","Shipped"],"rows":[[2020,28,0,1610],[2021,37,0,1765],[2022,30,0,1952],[2023,40,0,2140],[2024,40,105,2253]]}} />
+
+<Say who="leo" pose="excited">
+
+**The same grid, cell for cell. But that PIVOT has a GROUP BY in it: how do the two fit together?**
+
+</Say>
+
+<Beat title="PIVOT is a GROUP BY, turned sideways" />
+
+*`GROUP BY "Year", "Status"` · 2023 and 2024: 5 of its 11 rows*
+
+| Year | Status | Orders |
+| --- | --- | --- |
+| 2023 | Cancelled | 40 |
+| 2023 | Shipped | 2140 |
+| 2024 | Cancelled | 40 |
+| 2024 | Open | 105 |
+| 2024 | Shipped | 2253 |
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Leo, start with a plain GROUP BY on two columns, the year and the status, and COUNT(*): one row for each year and status. Here are 2023 and 2024: five rows.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**PIVOT runs that same GROUP BY, then turns one of the two columns sideways. The column after ON, the status, goes across the top: each status becomes one column.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**And the column after GROUP BY, the year, stays down the side: one row per year.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Right. And USING COUNT(*) puts each count in the cell where its year and its status meet.**
+
+</Say>
+
+- `ON "Status"`: its values become the columns
+- `GROUP BY "Year"`: one row per year
+- `USING COUNT(*)`: the count in each cell
+
+*PIVOT: the same counts, turned*
+
+| Year | Cancelled | Open | Shipped |
+| --- | --- | --- | --- |
+| 2023 | 40 | **0** | 2140 |
+| 2024 | 40 | 105 | 2253 |
+
+<Say who="leo" pose="excited">
+
+**The same five numbers, only moved. And 2023 has no Open row, so its Open cell is 0: there was nothing to count.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Exactly: COUNT(*) of no rows is 0, and USING SUM would leave it NULL. So PIVOT is a GROUP BY on two columns, with one of them turned into column names.**
+
+</Say>
+
+> **PIVOT = a GROUP BY on two columns, one of them turned into column names**
+
+<Beat title="In other databases" />
+
+<Say who="leo" pose="questioning">
+
+**And the other databases? Does PostgreSQL have PIVOT too?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**No. SUM with CASE, and UNION ALL, work on every SQL database. PIVOT and UNPIVOT are not standard SQL: the syntax you just saw is DuckDB's, and SQL Server and Oracle each write them their own way.** PostgreSQL has crosstab(), in an extension you install first, called tablefunc.
+
+</Say>
+
+*Rows into columns, columns into rows:* `SUM(CASE …)` · `UNION ALL` · `PIVOT` · `UNPIVOT`
+
+- **Every SQL database:** SUM(CASE …) and UNION ALL, as in this lesson
+- **SQL Server, Oracle, DuckDB:** PIVOT and UNPIVOT, each with its own syntax
+- **PostgreSQL:** crosstab(), from the tablefunc extension
+
+<Say who="leo" pose="questioning">
+
+**And MySQL, MariaDB and SQLite?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**No PIVOT keyword at all: there, CASE inside SUM is the way. But PostgreSQL, DuckDB and SQLite have another way to write that CASE: FILTER.** Unlike PIVOT, FILTER is in the SQL standard, though not every database has it.
+
+</Say>
+
+- **MySQL, MariaDB, SQLite:** no PIVOT keyword: CASE does it
+
+> PostgreSQL, DuckDB, SQLite: FILTER, standard SQL, another way to write CASE
+
+<Beat title="FILTER: the same CASE, another way" />
+
+**The query on the left:** Every database
+
+```sql {4-5} ansi="CASE"
+SELECT EXTRACT(YEAR FROM "OrderDate") AS "Year",
+       SUM(CASE WHEN "Status" = 'Cancelled'
+           THEN 1 ELSE 0 END) AS "Cancelled",
+       SUM(CASE WHEN "Status" = 'Open'
+           THEN 1 ELSE 0 END) AS "Open",
+       SUM(CASE WHEN "Status" = 'Shipped'
+           THEN 1 ELSE 0 END) AS "Shipped"
+FROM "Orders"
+GROUP BY EXTRACT(YEAR FROM "OrderDate")
+ORDER BY "Year";
+```
+
+**The query on the right:** PostgreSQL, DuckDB, SQLite
+
+```sql {4-5} badge="ANSI, optional: FILTER"
+SELECT EXTRACT(YEAR FROM "OrderDate") AS "Year",
+       COUNT(*) FILTER (WHERE "Status" = 'Cancelled')
+           AS "Cancelled",
+       COUNT(*) FILTER (WHERE "Status" = 'Open')
+           AS "Open",
+       COUNT(*) FILTER (WHERE "Status" = 'Shipped')
+           AS "Shipped"
+FROM "Orders"
+GROUP BY EXTRACT(YEAR FROM "OrderDate")
+ORDER BY "Year";
+```
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, what does FILTER look like, next to our CASE?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**On the left, CASE gives 1 for an Open order, 0 for any other, and SUM adds them. On the right, FILTER lets only the Open rows into COUNT(*).**
+
+</Say>
+
+<ResultCard label={"the query on the left"} spec={{"columns":["Year","Cancelled","Open","Shipped"],"rows":[[2020,28,0,1610],[2021,37,0,1765],[2022,30,0,1952],[2023,40,0,2140],[2024,40,105,2253]]}} />
+
+<ResultCard label={"the query on the right"} spec={{"columns":["Year","Cancelled","Open","Shipped"],"rows":[[2020,28,0,1610],[2021,37,0,1765],[2022,30,0,1952],[2023,40,0,2140],[2024,40,105,2253]]}} />
+
+<Say who="leo" pose="questioning">
+
+**Again the same grid, cell for cell. But what has FILTER to do with PIVOT?**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Everything: a pivot's Open column counts only the Open orders. CASE picks them inside SUM, FILTER before COUNT(*), and PIVOT does it for you.**
+
+</Say>
+
+{/* reword:count-filter:4 f11024ec */}
+<Say who="leo" pose="questioning">
+
+**Three ways to the same result is a bit much for me. CASE and FILTER come out almost the same length, and CASE runs on every database.**
+
+</Say>
+{/* /reword */}
+
+<Say who="leo" pose="questioning">
+
+**PIVOT is the clearest: you read it and know the statuses become columns. On DuckDB, SQL Server or Oracle, I'd use it for this report.**
+
+</Say>
+
+{/* reword:count-filter:6 e74449e9 */}
+<Say who="mnemosyne" pose="pointing-right">
+
+**Yes. FILTER is here for completeness: it is in the SQL standard, but few databases have adopted it.**
+
+</Say>
+{/* /reword */}
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Use CASE when the query must be standard and run anywhere. Use PIVOT when your database has it and you want the query easy to read.**
+
+</Say>
+
+<Beat title="One row per change" />
+
+<Say who="mnemosyne" pose="talking">
+
+**Leo, a different kind of table: CustomerChanges keeps one row for each change to a customer: which attribute changed, when, and its new value.**
+
+</Say>
+
+```sql
+SELECT "CustomerID", "Attribute", "ChangedDate", "NewValue"
+FROM "CustomerChanges"
+WHERE "CustomerID" IN ('KEST3', 'KEST4')
+ORDER BY "CustomerID", "ChangedDate";
+```
+
+<ResultCard spec={{"columns":["CustomerID","Attribute","ChangedDate","NewValue"],"rows":[["KEST3","City","2021-02-14","Rotterdam"],["KEST3","City","2023-12-27","Amsterdam"],["KEST4","ContactName","2023-06-25","Zoe Bauer"],["KEST4","ContactName","2024-08-11","Felix Schmidt"]],"highlight":{"row":1,"rows":[1,3],"tone":"pick"}}} />
+
+{/* reword:the-changes:1 236c3677 */}
+<Say who="leo" pose="thinking">
+
+**KEST3 moved to Rotterdam in February 2021, then back to Amsterdam in December 2023. KEST4's contact was Zoe Bauer from June 2023, then Felix Schmidt from August 2024.**
+
+</Say>
+{/* /reword */}
+
+<Say who="mnemosyne" pose="talking">
+
+**Customer service wants one row per customer, with the city and the contact as they are now.**
+
+</Say>
+
+<Say who="leo" pose="thinking">
+
+**A pivot again: one column per attribute. But there's nothing to add up, only one value per cell.**
+
+</Say>
+
+<Beat title="No pivot without an aggregate" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**A pivot needs an aggregate, even for one value. GROUP BY makes one row per customer, and each cell has to turn that customer's rows into one value.** MAX does it, and skips the NULLs.
+
+</Say>
+
+```sql {2-3}
+SELECT "CustomerID",
+       MAX(CASE WHEN "Attribute" = 'City' THEN "NewValue" END) AS "City",
+       MAX(CASE WHEN "Attribute" = 'ContactName' THEN "NewValue" END) AS "Contact"
+FROM "CustomerChanges"
+WHERE "CustomerID" IN ('KEST3', 'KEST4')
+GROUP BY "CustomerID"
+ORDER BY "CustomerID";
+```
+
+<ResultCard spec={{"columns":["CustomerID","City","Contact"],"rows":[["KEST3","Rotterdam","[NULL]"],["KEST4","[NULL]","Zoe Bauer"]],"highlight":{"row":0,"col":1,"tone":"fault"}}} />
+
+<Say who="leo" pose="surprised">
+
+**So MAX just returns the value. KEST3: Rotterdam. KEST4: Zoe Bauer.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**Look again. KEST3 moved back to Amsterdam in December 2023, and KEST4's contact is Felix Schmidt now.**
+
+</Say>
+
+{/* reword:max-picks:3 167b5286 */}
+<Say who="leo" pose="surprised">
+
+**MAX took the biggest text, not the latest: Rotterdam comes after Amsterdam in the alphabet, and Zoe after Felix.**
+
+</Say>
+{/* /reword */}
+
+{/* reword:max-picks:4 f92ad6da */}
+<Say who="mnemosyne" pose="questioning">
+
+**Exactly. In this table, 15 customer attributes changed twice, and for 7 of them MAX returns the old value.**
+
+</Say>
+{/* /reword */}
+
+> **15** attributes changed twice;
+>
+> **7** of them: MAX gives the old value
+
+<Say who="leo" pose="surprised">
+
+**So with MAX, any contact called Zoe keeps the job forever.**
+
+</Say>
+
+<Say who="mnemosyne" pose="questioning">
+
+**She would like that. Felix wouldn't.**
+
+</Say>
+
+<Beat title="The latest value first, then the pivot" />
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**So I need each attribute's latest change first, and the pivot after that. WITH gives that first step a name: latest.**
+
+</Say>
+
+```sql {3-4}
+WITH latest AS (
+  SELECT "CustomerID", "Attribute", "NewValue",
+         ROW_NUMBER() OVER (PARTITION BY "CustomerID", "Attribute"
+                            ORDER BY "ChangedDate" DESC) AS rn
+  FROM "CustomerChanges"
+)
+SELECT "CustomerID",
+       MAX(CASE WHEN "Attribute" = 'City' THEN "NewValue" END) AS "City",
+       MAX(CASE WHEN "Attribute" = 'ContactName' THEN "NewValue" END) AS "Contact"
+FROM latest
+WHERE rn = 1 AND "CustomerID" IN ('KEST3', 'KEST4')
+GROUP BY "CustomerID"
+ORDER BY "CustomerID";
+```
+
+<Say who="leo" pose="smiling-eyes-open">
+
+ROW_NUMBER() numbers the rows, PARTITION BY starts again at 1 for each customer and attribute, and ORDER BY "ChangedDate" DESC puts the newest first. **So rn = 1 is the latest change.**
+
+</Say>
+
+<ResultCard spec={{"columns":["CustomerID","City","Contact"],"rows":[["KEST3","Amsterdam","[NULL]"],["KEST4","[NULL]","Felix Schmidt"]],"highlight":{"row":0,"col":1,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="proud">
+
+**Yes. Then each cell has a single row left, and MAX can only return it: Amsterdam, and Felix Schmidt. The same values the Customers table holds today.**
+
+</Say>
+
+<Beat title="Both cities in one cell: STRING_AGG" />
+
+<Say who="leo" pose="questioning">
+
+**And if I wanted both cities in one cell, Rotterdam and Amsterdam?**
+
+</Say>
+
+```sql {2} badge="PostgreSQL, DuckDB"
+SELECT "CustomerID",
+       STRING_AGG("NewValue", ', ' ORDER BY "ChangedDate") AS "Cities"
+FROM "CustomerChanges"
+WHERE "CustomerID" = 'KEST3' AND "Attribute" = 'City'
+GROUP BY "CustomerID";
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**That's STRING_AGG, from the string functions lesson: it joins the text of many rows into one. Here it joins KEST3's two City changes, oldest first, with a comma and a space between.**
+
+</Say>
+
+<ResultCard spec={{"columns":["CustomerID","Cities"],"rows":[["KEST3","Rotterdam, Amsterdam"]],"highlight":{"row":0,"col":1,"tone":"good"}}} />
+
+<Say who="leo" pose="questioning">
+
+**Rotterdam, then Amsterdam: both moves in one cell, in the order they happened.**
+
+</Say>
+
+<Beat title="The other way: columns into rows" />
+
+<Say who="mnemosyne" pose="talking">
+
+**Leo, now the other way. An order keeps three dates in three columns: when it was placed, when it's required, and when it shipped.**
+
+</Say>
+
+```sql
+SELECT "OrderID", "OrderDate", "RequiredDate", "ShippedDate"
+FROM "Orders"
+WHERE "OrderID" = 7619;
+```
+
+<ResultCard spec={{"columns":["OrderID","OrderDate","RequiredDate","ShippedDate"],"rows":[[7619,"2024-01-03 00:00:00.000","2024-01-17 00:00:00.000","[NULL]"]],"highlight":{"row":0,"col":3,"tone":"pick"}}} />
+
+{/* reword:three-dates:1 5f325794 */}
+<Say who="leo" pose="thinking">
+
+**Order 7619 was placed on January 3, 2024, is required by January 17, and has no ship date: it's still open.**
+
+</Say>
+{/* /reword */}
+
+<Say who="mnemosyne" pose="talking">
+
+**Customer service wants each order as a timeline: one row per date. That's UNPIVOT: columns back into rows.**
+
+</Say>
+
+<Beat title="Each date gets its own row" />
+
+*Orders: order 7619, one row*
+
+| OrderID | OrderDate | RequiredDate | ShippedDate |
+| --- | --- | --- | --- |
+| 7619 | 2024-01-03 00:00:00.000 | 2024-01-17 00:00:00.000 | [NULL] |
+
+{/* reword:each-date-a-row:0 8cf95102 */}
+<Say who="mnemosyne" pose="pointing-right">
+
+**Now the turn back, on order 7619 above: its one row holds three dates side by side, each under its own column name.**
+
+</Say>
+{/* /reword */}
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Each date moves down into a row of its own, and its column's name goes with it, into a new column called Event: OrderDate, RequiredDate, then ShippedDate.**
+
+</Say>
+
+| OrderID | Event | Date |
+| --- | --- | --- |
+| 7619 | OrderDate | 2024-01-03 00:00:00.000 |
+| 7619 | RequiredDate | 2024-01-17 00:00:00.000 |
+| 7619 | ShippedDate | [NULL] |
+
+> **1 row becomes 3 rows**
+
+<Say who="leo" pose="excited">
+
+**So one row becomes three, and the column names stop being names: they become values.**
+
+</Say>
+
+<Say who="mnemosyne" pose="pointing-right">
+
+**Exactly: that's an unpivot, the pivot run backwards. And on every database, UNION ALL does it.**
+
+</Say>
+
+<Beat title="UNION ALL: one SELECT per column" />
+
+{/* reword:union-all:0 377d3cb0 */}
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Each SELECT takes one date column and writes that column's name beside it, as text: 'OrderDate', 'RequiredDate', 'ShippedDate'.**
+
+</Say>
+{/* /reword */}
+
+```sql {2} ansi="UNION ALL"
+WITH order_dates AS (
+  SELECT "OrderID", 'OrderDate' AS "Event", "OrderDate" AS "Date" FROM "Orders"
+  UNION ALL
+  SELECT "OrderID", 'RequiredDate', "RequiredDate" FROM "Orders"
+  UNION ALL
+  SELECT "OrderID", 'ShippedDate', "ShippedDate" FROM "Orders"
+)
+SELECT * FROM order_dates
+WHERE "OrderID" = 7619
+ORDER BY "Event";
+```
+
+<Say who="leo" pose="excited">
+
+**And UNION ALL stacks the three results into one, keeping every row.**
+
+</Say>
+
+<ResultCard spec={{"columns":["OrderID","Event","Date"],"rows":[[7619,"OrderDate","2024-01-03 00:00:00.000"],[7619,"RequiredDate","2024-01-17 00:00:00.000"],[7619,"ShippedDate","[NULL]"]],"highlight":{"row":2,"tone":"good"}}} />
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Yes. WITH gives the whole stack a name, order_dates, and the last SELECT keeps order 7619: three rows, one per date.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**And the ship date stays, as NULL: the timeline says plainly that it hasn't shipped.**
+
+</Say>
+
+<Beat title="DuckDB's UNPIVOT drops the NULL" />
+
+<Say who="leo" pose="surprised">
+
+**And DuckDB has UNPIVOT too: can I skip the three SELECTs?**
+
+</Say>
+
+```sql {3-4} badge="DuckDB only" stamp="▶ Try it yourself in the DuckDB CLI!"
+SELECT "OrderID", "Event", "Date"
+FROM (UNPIVOT "Orders"
+      ON "OrderDate", "RequiredDate", "ShippedDate"
+      INTO NAME "Event" VALUE "Date")
+WHERE "OrderID" = 7619
+ORDER BY "Event";
+```
+
+<Say who="mnemosyne" pose="questioning">
+
+**You can. The three date columns go after ON. INTO NAME "Event" VALUE "Date": Event gets each column's name, and Date gets its value.**
+
+</Say>
+
+<ResultCard spec={{"columns":["OrderID","Event","Date"],"rows":[[7619,"OrderDate","2024-01-03 00:00:00.000"],[7619,"RequiredDate","2024-01-17 00:00:00.000"]],"highlight":{"row":1,"tone":"fault"}}} />
+
+{/* reword:unpivot-drops:2 734d608b */}
+<Say who="leo" pose="surprised">
+
+**Order 7619 now has two rows: the ShippedDate row is gone.**
+
+</Say>
+{/* /reword */}
+
+<Say who="mnemosyne" pose="questioning">
+
+**UNPIVOT skips NULLs, and SQL Server's and Oracle's UNPIVOT do the same. The missing ship date vanishes from the timeline, instead of saying the order hasn't shipped.**
+
+</Say>
+
+<Beat title="468 rows short, on all the orders" />
+
+**The query on the left:** UNPIVOT table ON columns INTO NAME name VALUE value
+
+```sql badge="DuckDB only" stamp="▶ Try it yourself in the DuckDB CLI!"
+SELECT COUNT(*) AS "Rows"
+FROM (UNPIVOT "Orders"
+      ON "OrderDate",
+         "RequiredDate",
+         "ShippedDate"
+      INTO NAME "Event" VALUE "Date");
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**Now count the rows for all 10,000 orders. Three dates each would make 30,000 rows.**
+
+</Say>
+
+<ResultCard label={"the query on the left: 30000 - 29532 = 468: the orders with no ship date"} spec={{"columns":["Rows"],"rows":[[29532]],"highlight":{"row":0,"tone":"fault"}}} />
+
+<Say who="leo" pose="excited">
+
+**UNPIVOT comes out 468 rows short of 30,000. That's the 468 orders with no ship date.**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Right, Leo. To keep them, UNPIVOT takes two more words: INCLUDE NULLS.**
+
+</Say>
+
+{/* reword:the-468:3 b82fa78b */}
+<Say who="leo" pose="excited">
+
+**I add them to my query, right after UNPIVOT, and DuckDB answers with a syntax error.**
+
+</Say>
+{/* /reword */}
+
+**The query on the right:** INCLUDE NULLS in the short form?
+
+```sql fragment {2}#err
+SELECT COUNT(*) AS "Rows"
+FROM (UNPIVOT INCLUDE NULLS "Orders"
+      ON "OrderDate",
+         "RequiredDate",
+         "ShippedDate"
+      INTO NAME "Event" VALUE "Date");
+```
+
+```
+Parser Error: syntax error at or near ""Orders""
+```
+
+<Say who="mnemosyne" pose="talking">
+
+**Not in its short form. Only DuckDB's second form takes them, the form Oracle has too: the value column, FOR the name column, IN the list of columns.**
+
+</Say>
+
+**The query on the right:** UNPIVOT INCLUDE NULLS (value FOR name IN (columns))
+
+```sql {3}#good badge="DuckDB and Oracle" stamp="▶ Try it yourself in the DuckDB CLI!"
+SELECT COUNT(*) AS "Rows"
+FROM "Orders"
+UNPIVOT INCLUDE NULLS ("Date" FOR "Event"
+  IN ("OrderDate",
+      "RequiredDate",
+      "ShippedDate"));
+```
+
+<ResultCard label={"the query on the right: 10000 orders x 3 dates = 30000"} spec={{"columns":["Rows"],"rows":[[30000]],"highlight":{"row":0,"tone":"good"}}} />
+
+<Say who="leo" pose="excited">
+
+**30,000, all in. But the query changed shape, FOR and IN instead of ON and INTO, just to add two words. That's not consistent.**
+
+</Say>
+
+<Say who="mnemosyne" pose="talking">
+
+**Agreed: DuckDB's two forms don't match there. And UNION ALL keeps them on every database, without being asked.**
+
+</Say>
+
+<Beat title="Only a shorter way to write it?" />
+
+<Say who="leo" pose="questioning">
+
+**Mnemosyne, every PIVOT today had a CASE twin, and every UNPIVOT a UNION ALL twin. So are they only helpers for reports, syntactic sugar on top of plain SQL?**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Syntactic sugar, yes. Whatever PIVOT does, GROUP BY does too, with one CASE per value inside SUM, COUNT or MAX.**
+
+</Say>
+
+*Whatever they do, plain SQL does too:* `GROUP BY` · `CASE` · `UNION ALL`
+
+- **PIVOT** = GROUP BY + one CASE per value, in SUM, COUNT or MAX
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**And whatever UNPIVOT does, one SELECT per column does too, glued together with UNION ALL. Both work on any database.**
+
+</Say>
+
+- **UNPIVOT** = one SELECT per column, glued with UNION ALL
+
+<Say who="leo" pose="questioning">
+
+**So CASE and UNION ALL are the forms I must know, and PIVOT and UNPIVOT save typing where I have them.**
+
+</Say>
+
+<Say who="mnemosyne" pose="smiling-eyes-open">
+
+**Yes. One thing goes past syntactic sugar. With CASE, you type every value yourself. DuckDB's PIVOT can find them for you: it reads the values in the data first, then makes one column for each.**
+
+</Say>
+
+> With CASE you type every value; DuckDB's PIVOT finds them in the data
+
+<Beat title="Five rules for a cross-tab, and what is next" />
+
+<Say who="mnemosyne" pose="questioning">
+
+**Five rules.** Rows into columns: one CASE per value, inside SUM, COUNT or MAX. List the values first, because a new one goes missing without an error. An empty cell is NULL or 0, so decide. One value per cell still needs MAX: keep the latest row first. **And columns into rows: UNION ALL keeps the NULLs, UNPIVOT drops them.**
+
+</Say>
+
+<Say who="leo" pose="smiling-eyes-open">
+
+**The 105 open orders are what I'll remember: a grid that added up in every year but the one where something changed.**
+
+</Say>
+
+> Your turn, Leo.
+>
+> ▶ Walk the path to enlightenment.
+
+```powershell
+cd c:/DataPallas/db/datazeus
+.\zeus.bat koans learnsql series3 _00
+```
+
+- [x] equivalent: CASE inside SUM, and FILTER, the same grid
+- [x] complete: the column list, every status
+- [ ] the latest value first, then the pivot
+- [ ] …and more, ending on UNION ALL and its NULLs
+
+`…/learnsql/series3/_00/PivotAndUnpivotKoans.groovy`
+
+<Beat />
+
+<Say who="mnemosyne" pose="excited">
+
+**Leo, that was PIVOT and UNPIVOT. Next lesson: JSON in SQL.**
+
+</Say>
+
+<Say who="leo" pose="excited">
+
+**Good: data that doesn't come in neat columns.**
+
+</Say>
+
+**That's all, folks!**
+
+1. <span className="text-brand"><strong>PIVOT & UNPIVOT — rows into a cross-tab report</strong> (this lesson)</span>
+2. JSON in SQL — semi-structured data, in place
+3. Recursive CTEs — walk an org chart to the top
+4. Gaps & Islands — streaks, runs and missing periods
+5. Cohorts & Repeat-Purchase Analysis — who comes back
+6. EXPLAIN / EXPLAIN ANALYZE — why a query is slow
+7. Indexes — faster queries, and their cost
+8. Rewrites That Change the Plan — EXISTS and paging
+9. COUNT(DISTINCT) — the aggregate that will not split
+10. Query Tuning — make a slow query fast, and prove it
+
+{/* dialogue:end */}

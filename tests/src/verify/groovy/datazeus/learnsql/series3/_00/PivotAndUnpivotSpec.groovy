@@ -2,9 +2,11 @@ package datazeus.learnsql.series3._00
 
 import datazeus.support.NorthwindCoGateSpec
 import groovy.sql.Sql
+import org.codehaus.groovy.control.CompilerConfiguration
 import spock.lang.Unroll
 
 import java.sql.SQLException
+import java.util.regex.Pattern
 
 /**
  * VERIFIED spec = the PUBLISH GATE for Series 3 · lesson _00
@@ -12,8 +14,8 @@ import java.sql.SQLException
  *
  * Runs on NORTHWIND COMPANY S (schema northwind_co_s) on BOTH engines, each re-checksummed against
  * `_dataset_info` before any assertion (NorthwindCoGateSpec). Every figure the video's first draft (silent, 2026-12-27)
- * and its trailer put in front of a learner is asserted here; the article, the koans and the Short come after the
- * owner's Studio check and add their own sections then. The lesson's scripts, and the sections that run them:
+ * and its trailer put in front of a learner is asserted here; the article and the Short come after the owner's Studio
+ * check and add their own sections then. The lesson's scripts, and the sections that run them:
  *
  *    orders-per-channel-and-year                                   §1 the orders are one row each: 20 rows
  *    channel-by-year                                               §2 CASE inside SUM: the grid sales asked for
@@ -32,6 +34,11 @@ import java.sql.SQLException
  *    unpivot-include-nulls-row-count                               §8 UNPIVOT drops 468 rows; INCLUDE NULLS keeps them
  *
  * §9 asserts the trailer's numbers.
+ *
+ * §10 walks the koans file, src/koans/groovy/datazeus/learnsql/series3/_00/PivotAndUnpivotKoans.groovy (2026-12-28), as
+ * Series 2 · 58's spec walks its own: its comments' facts, every blank filled with its intended answer on both engines and,
+ * on DuckDB, compared exactly as KoanBase compares (the three DuckDB-only koans on DuckDB, refused by PostgreSQL), its
+ * CAREFUL notes, its compile, its Series 2 shape, and the video's do-koans slide.
  *
  * ── THE ENGINES DIFFER WHERE THE LESSON SAYS SO, AND NOWHERE ELSE ─────────────────────────────────────
  * PIVOT, UNPIVOT and UNPIVOT INCLUDE NULLS are DuckDB's: PostgreSQL 16 refuses all four DuckDB scripts (asserted), and
@@ -354,6 +361,153 @@ class PivotAndUnpivotSpec extends NorthwindCoGateSpec {
         engine << ENGINES
     }
 
+    // --- 10. THE KOANS ----------------------------------------------------------------------------------------------
+
+    @Unroll
+    def "[#engine] the koan comments' facts are true: the schema notes, and the figures each koan gives"() {
+        given:
+        def db = sqlFor(engine)
+        def seafood2024 = '''FROM "StockMovements" m JOIN "Products" p ON p."ProductID" = m."ProductID"
+                   WHERE m."MovementDate" >= DATE '2024-01-01' AND m."MovementDate" < DATE '2025-01-01' '''
+
+        expect: "the schema notes: the tables' rows, their values, Seafood is category 8, ten products in each, every order has a courier"
+        ['StockMovements': 29264, 'Orders': 10000, 'Shippers': 4, 'PriceChanges': 255, 'Products': 80, 'Categories': 8,
+         'Customers': 120, 'Invoices': 9532].every { t, n -> (cellsOf(db, "SELECT COUNT(*) FROM \"${t}\"".toString())[0] as int) == n }
+        norm(rowsOf(db, '''SELECT MIN(EXTRACT(YEAR FROM "MovementDate")), MAX(EXTRACT(YEAR FROM "MovementDate")) FROM "StockMovements"''')) == norm([[2020, 2024]])
+        rowsOf(db, 'SELECT DISTINCT "MovementType" FROM "StockMovements" ORDER BY 1').collect { it[0] } == ["Adjustment", "Receipt", "Return", "Sale"]
+        (cellsOf(db, '''SELECT MAX("Quantity") FROM "StockMovements" WHERE "MovementType" = 'Sale' ''')[0] as int) < 0
+        rowsOf(db, 'SELECT DISTINCT "Segment" FROM "Customers" ORDER BY 1').collect { it[0] } == ["Restaurant", "Retail", "Wholesale"]
+        (cellsOf(db, 'SELECT COUNT(*) FROM "PriceChanges" WHERE "NewPrice" * 100 <> ROUND("NewPrice" * 100)')[0] as int) == 0
+        cellsOf(db, 'SELECT "CategoryName" FROM "Categories" WHERE "CategoryID" = 8')[0] == "Seafood"
+        rowsOf(db, 'SELECT COUNT(*) FROM "Products" GROUP BY "CategoryID"').every { (it[0] as int) == 10 }
+        (cellsOf(db, 'SELECT COUNT(*) FROM "Orders" o JOIN "Shippers" s ON s."ShipperID" = o."ShipVia"')[0] as int) == 10000
+
+        and: "koan 1: receipts brought 183,777 units in, in 2022"
+        dec(cellsOf(db, '''SELECT SUM("Quantity") FROM "StockMovements"
+                   WHERE "MovementType" = 'Receipt' AND EXTRACT(YEAR FROM "MovementDate") = 2022''')[0]) == 183777G
+
+        and: "koan 2: three statuses, Cancelled, Open, Shipped; Speedy Express carries 7,513 orders"
+        rowsOf(db, 'SELECT DISTINCT "Status" FROM "Orders" ORDER BY 1').collect { it[0] } == ["Cancelled", "Open", "Shipped"]
+        (cellsOf(db, '''SELECT COUNT(*) FROM "Orders" o JOIN "Shippers" s ON s."ShipperID" = o."ShipVia"
+                   WHERE s."CompanyName" = 'Speedy Express' ''')[0] as int) == 7513
+
+        and: "koan 3: all ten Seafood products changed their price in 2022 or 2023; Stone Mussels in 2022: 40.33, 38.12, 39.4"
+        (cellsOf(db, '''SELECT COUNT(DISTINCT pc."ProductID") FROM "PriceChanges" pc JOIN "Products" p ON p."ProductID" = pc."ProductID"
+                   WHERE p."CategoryID" = 8 AND pc."ChangedDate" >= DATE '2022-01-01' AND pc."ChangedDate" < DATE '2024-01-01' ''')[0] as int) == 10
+        rowsOf(db, '''SELECT pc."ChangedDate", pc."NewPrice" FROM "PriceChanges" pc JOIN "Products" p ON p."ProductID" = pc."ProductID"
+                   WHERE p."ProductName" = 'Stone Mussels' AND EXTRACT(YEAR FROM pc."ChangedDate") = 2022 ORDER BY 1''')
+                .collect { [it[0].toString(), dec(it[1])] } == [["2022-04-20", 40.33G], ["2022-08-21", 38.12G], ["2022-10-05", 39.4G]]
+
+        and: "koan 4: Riverside Kelp had 47 stock movements in 2024, and not one return"
+        norm(rowsOf(db, '''SELECT COUNT(*), SUM(CASE WHEN m."MovementType" = 'Return' THEN 1 ELSE 0 END) ''' + seafood2024 +
+                ''' AND p."ProductName" = 'Riverside Kelp' ''')) == norm([[47, 0]])
+
+        and: "koan 5: in 2024, Riverside Kelp and Spiced Mussels had no return and no adjustment; Stone Mussels 2 returns, 1 adjustment"
+        rowsOf(db, '''SELECT p."ProductName" ''' + seafood2024 + ''' AND p."CategoryID" = 8 GROUP BY p."ProductName"
+                   HAVING SUM(CASE WHEN m."MovementType" IN ('Return', 'Adjustment') THEN 1 ELSE 0 END) = 0 ORDER BY 1''')
+                .collect { it[0] } == ["Riverside Kelp", "Spiced Mussels"]
+        norm(rowsOf(db, '''SELECT SUM(CASE WHEN m."MovementType" = 'Return' THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN m."MovementType" = 'Adjustment' THEN 1 ELSE 0 END) ''' + seafood2024 +
+                ''' AND p."ProductName" = 'Stone Mussels' ''')) == norm([[2, 1]])
+
+        and: "koan 6: the long form has 8 rows on 2023's orders and 12 on 2024's; all 4 couriers have orders in both years"
+        [2023: [8, 4], 2024: [12, 4]].every { y, n ->
+            norm(rowsOf(db, """SELECT COUNT(*), COUNT(DISTINCT c) FROM (SELECT s."CompanyName" AS c, o."Status" FROM "Orders" o
+                   JOIN "Shippers" s ON s."ShipperID" = o."ShipVia" WHERE EXTRACT(YEAR FROM o."OrderDate") = ${y} GROUP BY 1, 2) t""".toString())) == norm([n])
+        }
+
+        and: "koan 8: Germany has three customers in each segment; the Netherlands four restaurants, one wholesaler, no retailer"
+        norm(rowsOf(db, '''SELECT "Country", "Segment", COUNT(*) FROM "Customers" WHERE "Country" IN ('Germany', 'Netherlands')
+                   GROUP BY 1, 2 ORDER BY 1, 2''')) == norm([["Germany", "Restaurant", 3], ["Germany", "Retail", 3], ["Germany", "Wholesale", 3],
+                                                            ["Netherlands", "Restaurant", 4], ["Netherlands", "Wholesale", 1]])
+
+        and: "koans 9 and 10: 2,103 invoices are dated 2024 (none later), 281 of them not paid"
+        norm(rowsOf(db, '''SELECT COUNT(*), COUNT(*) - COUNT("PaidDate") FROM "Invoices" WHERE "InvoiceDate" >= DATE '2024-01-01' ''')) == norm([[2103, 281]])
+        cellsOf(db, 'SELECT MAX("InvoiceDate") FROM "Invoices"')[0].toString() == "2024-12-29"
+
+        where:
+        engine << ENGINES
+    }
+
+    @Unroll
+    def "[#engine] koan file, as written: all ten koans, in order, return exactly what they claim (the three DuckDB-only ones on DuckDB)"() {
+        expect:
+        walkKoans(engine, sqlFor(engine)) == []
+
+        where:
+        engine << ENGINES
+    }
+
+    def "[postgres] the DuckDB-only koans: PostgreSQL 16 refuses koan 6's and koan 9's queries, koan 7's, and the forms the CAREFUL notes of koans 3 and 10 name"() {
+        given:
+        def db = sqlFor("postgres")
+        def written = DUCKDB_ONLY.findAll { isPrediction(it) }.collectMany { t -> givenQueries(t) }
+
+        expect:
+        written.size() == 4
+        written.every { refused(db, it) }
+        refused(db, fill(checkSql(DUCKDB_ONLY[1]), ANSWERS[DUCKDB_ONLY[1]]))
+        refused(db, YEAR_IN_THE_WINDOW)
+        refused(db, UNPIVOT_TIMELINE)
+    }
+
+    def "[duckdb] the CAREFUL notes hold: koan 3 passes with \"Year\" in the window; INCLUDE NULLS in UNPIVOT's short form is a syntax error; UNPIVOT INCLUDE NULLS passes koan 10"() {
+        given:
+        def db = sqlFor("duckdb")
+
+        expect:
+        db.rows(YEAR_IN_THE_WINDOW).collect { r -> r.values().toList() } == expectedOf("the latest value first, then the pivot")
+        refused(db, '''SELECT COUNT(*) FROM (UNPIVOT INCLUDE NULLS (SELECT "InvoiceID", "InvoiceDate", "PaidDate" FROM "Invoices"
+                   WHERE "InvoiceDate" >= DATE '2024-01-01') ON "InvoiceDate", "PaidDate" INTO NAME "Event" VALUE "Date")''')
+        db.rows(UNPIVOT_TIMELINE).collect { r -> r.values().toList() } ==
+                expectedOf("write the whole thing: the invoice timeline, UNION ALL and its NULLs")
+    }
+
+    def "the koans file compiles, the way zeus koans compiles it"() {
+        given:
+        def config = new CompilerConfiguration()
+        config.classpathList = ["src/koans/groovy"]
+        def loader = new GroovyClassLoader(getClass().classLoader, config)
+
+        when:
+        def koans = loader.parseClass(koansSource(), "PivotAndUnpivotKoans.groovy")
+
+        then:
+        koans.name == "datazeus.learnsql.series3._00.PivotAndUnpivotKoans"
+        koans.superclass.name == "datazeus._internal.NorthwindCoKoanBase"
+
+        cleanup:
+        loader?.close()
+    }
+
+    def "the koans file matches the video's do-koans slide: its three names first, three predictions, UNION ALL and its NULLs last"() {
+        // koanChecks of the do-koans scene in learnsql-series3-00-pivot-and-unpivot/index.tsx: the first three names, as the
+        // runner prints them, then "…and more, ending on UNION ALL and its NULLs".
+        given:
+        def titles = (koansSource() =~ /(?m)^    def "(.+?)"\(\)/).collect { it[1] }
+
+        expect:
+        titles == (ANSWERS.keySet() as List)
+        titles.size() == 10
+        titles[0] == "equivalent: CASE inside SUM, and FILTER, the same grid"
+        titles[1] == "complete: the column list, every status"
+        titles[2] == "the latest value first, then the pivot"
+        titles[9].startsWith("write the whole thing:") && titles[9].endsWith("UNION ALL and its NULLs")
+        titles.findAll { isPrediction(it) } == [titles[3], titles[5], titles[8]]
+        checkSql(titles[9]).trim() == "___"
+
+        and: "the Series 2 shape: every other koan's query is written out around its blanks, and the file holds only its koans"
+        titles.take(9).findAll { !isPrediction(it) }.every { checkSql(it).trim() != "___" }
+        (koansSource() =~ /(?m)^    (def|private|protected|public|static)\b/).count == 10
+
+        and: "the three DuckDB-only koans are marked so, in the header's list and in their own comment"
+        DUCKDB_ONLY == [titles[5], titles[6], titles[8]]
+        DUCKDB_ONLY.every { t -> koansSource() =~ /(?m)^ \*\s+\d+\s+${Pattern.quote(t)}\s+\(DuckDB only\)$/ }
+        DUCKDB_ONLY.every { t -> koanComment(t).contains("DuckDB ONLY") }
+        koansSource().contains("extends NorthwindCoKoanBase")
+        koansSource().contains("SET search_path TO northwind_co_s;")
+    }
+
     // --- DATA -------------------------------------------------------------------------------------------------------
 
     private static final List<List> LONG_ROWS = [
@@ -408,6 +562,71 @@ class PivotAndUnpivotSpec extends NorthwindCoGateSpec {
           SELECT "OrderID", 'ShippedDate', "ShippedDate" FROM "Orders"
         ) u'''
 
+    /** The koans PostgreSQL has no answer to: no PIVOT, no UNPIVOT. */
+    private static final List<String> DUCKDB_ONLY = ["predict: the columns DuckDB's PIVOT finds",
+                                                     "DuckDB's PIVOT: koan 1's grid, the short way",
+                                                     "predict: UNPIVOT, INCLUDE NULLS, and the rows"]
+
+    /** Koan 3's CAREFUL: its blank filled with "Year", the name made in the same SELECT (DuckDB takes it, PostgreSQL does not). */
+    private static final String YEAR_IN_THE_WINDOW = '''
+        WITH latest AS (
+          SELECT p."ProductName", EXTRACT(YEAR FROM pc."ChangedDate") AS "Year", pc."NewPrice",
+                 ROW_NUMBER() OVER (PARTITION BY pc."ProductID", "Year" ORDER BY pc."ChangedDate" DESC) AS rn
+          FROM "PriceChanges" pc
+          JOIN "Products" p ON p."ProductID" = pc."ProductID"
+          WHERE p."CategoryID" = 8
+        )
+        SELECT "ProductName",
+               MAX(CASE WHEN "Year" = 2022 THEN "NewPrice" END) AS "2022",
+               MAX(CASE WHEN "Year" = 2023 THEN "NewPrice" END) AS "2023"
+        FROM latest
+        WHERE rn = 1 AND "Year" IN (2022, 2023)
+        GROUP BY "ProductName"
+        ORDER BY "ProductName"'''
+
+    /** Koan 10's CAREFUL: on DuckDB, UNPIVOT INCLUDE NULLS gives the timeline UNION ALL gives. */
+    private static final String UNPIVOT_TIMELINE = '''
+        WITH timeline AS (
+          SELECT * FROM (SELECT "InvoiceID", "InvoiceDate", "PaidDate" FROM "Invoices" WHERE "InvoiceDate" >= DATE '2024-01-01') i
+          UNPIVOT INCLUDE NULLS ("Date" FOR "Event" IN ("InvoiceDate", "PaidDate"))
+        )
+        SELECT "Event", COUNT(*) AS "Rows", COUNT("Date") AS "With a date" FROM timeline GROUP BY "Event" ORDER BY "Event"'''
+
+    /** THE INTENDED ANSWER FOR EACH BLANK, in koan order: what fills each `___` of a koan's query, or a prediction's
+     *  answers ("null" for an empty cell). The kit's fill script reads them out of this text, so each is a plain string. */
+    private static final Map<String, List<String>> ANSWERS = [
+            "equivalent: CASE inside SUM, and FILTER, the same grid": [
+                    'CASE WHEN EXTRACT(YEAR FROM "MovementDate") = 2023 THEN "Quantity" ELSE 0 END',
+                    'FILTER (WHERE EXTRACT(YEAR FROM "MovementDate") = 2024)'],
+            "complete: the column list, every status": ['''SUM(CASE WHEN o."Status" = 'Cancelled' THEN 1 ELSE 0 END) AS "Cancelled",
+                   SUM(CASE WHEN o."Status" = 'Open' THEN 1 ELSE 0 END) AS "Open",
+                   SUM(CASE WHEN o."Status" = 'Shipped' THEN 1 ELSE 0 END) AS "Shipped"'''],
+            "the latest value first, then the pivot": [
+                    'PARTITION BY pc."ProductID", EXTRACT(YEAR FROM pc."ChangedDate") ORDER BY pc."ChangedDate" DESC'],
+            "predict: an empty cell, NULL or 0": ["null", "0", "47"],
+            "an empty cell, decided: 0 where nothing happened": [
+                    '''SUM(CASE WHEN m."MovementType" = 'Return' THEN 1 ELSE 0 END)''',
+                    '''SUM(CASE WHEN m."MovementType" = 'Adjustment' THEN 1 ELSE 0 END)'''],
+            "predict: the columns DuckDB's PIVOT finds": ["3", "4"],
+            "DuckDB's PIVOT: koan 1's grid, the short way": ['"Year"', 'SUM("Quantity")'],
+            "STRING_AGG: every name in its cell": [
+                    '''STRING_AGG(CASE WHEN "Segment" = 'Restaurant' THEN "CompanyName" END, '; ' ORDER BY "CompanyName")''',
+                    '''STRING_AGG(CASE WHEN "Segment" = 'Retail' THEN "CompanyName" END, '; ' ORDER BY "CompanyName")''',
+                    '''STRING_AGG(CASE WHEN "Segment" = 'Wholesale' THEN "CompanyName" END, '; ' ORDER BY "CompanyName")'''],
+            "predict: UNPIVOT, INCLUDE NULLS, and the rows": ["3925", "4206"],
+            "write the whole thing: the invoice timeline, UNION ALL and its NULLs": ['''WITH timeline AS (
+              SELECT "InvoiceID", 'InvoiceDate' AS "Event", "InvoiceDate" AS "Date"
+              FROM "Invoices" WHERE "InvoiceDate" >= DATE '2024-01-01'
+              UNION ALL
+              SELECT "InvoiceID", 'PaidDate', "PaidDate"
+              FROM "Invoices" WHERE "InvoiceDate" >= DATE '2024-01-01'
+            )
+            SELECT "Event", COUNT(*) AS "Rows", COUNT("Date") AS "With a date"
+            FROM timeline
+            GROUP BY "Event"
+            ORDER BY "Event"'''],
+    ]
+
     // --- HELPERS ----------------------------------------------------------------------------------------------------
 
     private static String script(String name) {
@@ -443,5 +662,108 @@ class PivotAndUnpivotSpec extends NorthwindCoGateSpec {
         if (v instanceof java.time.LocalDateTime) return v.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
         if (v instanceof java.sql.Timestamp) return v.toString().take(19)
         v.toString()
+    }
+
+    private static BigDecimal dec(Object v) { new BigDecimal(v.toString()).stripTrailingZeros() }
+
+    // --- THE KOANS FILE, READ AND WALKED (as Series 2 · 58's spec reads its file) -----------------------------------
+
+    private static String koansSource() {
+        new File("src/koans/groovy/datazeus/learnsql/series3/_00/PivotAndUnpivotKoans.groovy").text
+    }
+
+    private static String koanBody(String title) {
+        def src = koansSource()
+        int at = src.indexOf('def "' + title + '"()')
+        assert at >= 0: "no koan titled '${title}' in the koans file — it was renamed or removed"
+        int next = src.indexOf('\n    def "', at + 1)
+        next < 0 ? src.substring(at) : src.substring(at, next)
+    }
+
+    /** The `//` comment right above a koan. */
+    private static String koanComment(String title) {
+        def src = koansSource()
+        int at = src.indexOf('    def "' + title + '"()')
+        assert at >= 0: "no koan titled '${title}' in the koans file"
+        (src.substring(0, at).split("\n") as List).reverse().takeWhile { it.trim().startsWith("//") }.reverse().join("\n")
+    }
+
+    private static boolean isPrediction(String title) { title.startsWith("predict: ") }
+
+    /** The SQL handed to shouldReturn — the one the learner fills. */
+    private static String checkSql(String title) {
+        def m = (koanBody(title) =~ /(?s)shouldReturn\(.*?,\s*'''(.*?)'''\)/)
+        assert m.find(): "koan '${title}' has no shouldReturn(…, '''…''')"
+        m.group(1)
+    }
+
+    /** The queries a koan runs for you, in order: rows('''…''') — a prediction's. */
+    private static List<String> givenQueries(String title) {
+        (koanBody(title) =~ /(?s)rows\('''(.*?)'''\)/).collect { it[1] }
+    }
+
+    /** Replace each blank outside a // comment line with the next answer. */
+    private static String fill(String text, List<String> answers) {
+        def out = new StringBuilder()
+        int k = 0
+        text.split("\n", -1).eachWithIndex { line, i ->
+            if (i) out << "\n"
+            if (line.trim().startsWith("//")) { out << line; return }
+            while (line.contains("___")) {
+                assert k < answers.size(): "more blanks than answers"
+                int at = line.indexOf("___")
+                line = line.substring(0, at) + answers[k++] + line.substring(at + 3)
+            }
+            out << line
+        }
+        assert k == answers.size(): "${answers.size()} answers for ${k} blanks"
+        out.toString()
+    }
+
+    /** The expected value shouldReturn declares: a row list, followed by the SQL. */
+    private static List expectedOf(String title) {
+        def m = (koanBody(title) =~ /(?s)shouldReturn\(\s*(\[.*?\])\s*,\s*'''/)
+        assert m.find(): "koan '${title}' declares no expected rows"
+        Eval.me(m.group(1)) as List
+    }
+
+    /** A prediction's values, blank by blank: each `x[i] == ___` or `x.size() == ___`, from its given queries' first rows. */
+    private static List predicted(Sql sql, String title) {
+        def body = koanBody(title)
+        Map<String, List> first = [:]
+        (body =~ /(?s)def (\w+) = rows\('''(.*?)'''\)\[0\]/).each { m -> first[m[1] as String] = rowsOf(sql, m[2] as String)[0] }
+        (body =~ /(?m)^\s+(\w+)(?:\[(\d+)\]|(\.size\(\))) == ___\s*$/).collect { m ->
+            List row = first[m[1] as String]
+            m[3] ? row.size() : row[m[2] as int]
+        }
+    }
+
+    /**
+     * Walk the ten koans in order, the way @Stepwise does. Returns the koans that did not return what they claim
+     * (empty = all green). A prediction's given queries run as written and each blank's value is compared with its
+     * answer; every other koan's blanks are filled and its rows compared with shouldReturn's, on DuckDB also exactly as
+     * KoanBase compares them (Groovy ==, in order). PostgreSQL skips the DuckDB-only koans (another test proves it refuses
+     * them).
+     */
+    private List<String> walkKoans(String engine, Sql sql) {
+        def failures = []
+        ANSWERS.each { String title, List<String> answers ->
+            if (engine == "postgres" && DUCKDB_ONLY.contains(title)) return
+            if (isPrediction(title)) {
+                List got = predicted(sql, title)
+                if (got.size() != answers.size()) { failures << "${title}: ${got.size()} blanks, ${answers.size()} answers".toString(); return }
+                answers.eachWithIndex { String a, int i ->
+                    boolean same = a == "null" ? got[i] == null : (got[i] != null && dec(got[i]) == dec(a))
+                    if (!same) failures << "${title} [${i}]: ${got[i]} vs ${a}".toString()
+                }
+                return
+            }
+            String filled = fill(checkSql(title), answers)
+            List expected = expectedOf(title)
+            List got = engine == "duckdb" ? sql.rows(filled).collect { r -> r.values().toList() } : rowsOf(sql, filled)
+            if (engine == "duckdb" && got != expected) failures << "${title} [KoanBase ==]: ${got} vs ${expected}".toString()
+            if (norm(got) != norm(expected)) failures << "${title}: ${norm(got)} vs ${norm(expected)}".toString()
+        }
+        failures
     }
 }

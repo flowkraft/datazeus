@@ -1,0 +1,190 @@
+# Flashcards for Learn SQL · Series 3 · 00 — PIVOT & UNPIVOT, Turn Rows into a Cross-Tab Report, the Portable Way
+#
+# OUR OWN minimal authoring format (NOT CrowdAnki); tools/build-anki.py turns it into a .apkg with
+# genanki. The .apkg is a BUILD ARTIFACT — gitignored, built in CI. Only this YAML is source.
+#
+# deck:  Anki deck name ("::" = sub-deck; keeps everything under DataZeus).
+# guid:  STABLE per-deck id so rebuilds UPDATE the same deck. Set once, from the slug, never changed.
+# cards: a list of either { basic: {front, back} } or { cloze: "… {{c1::…}} …" }.
+# tags:  applied to every card in the file.
+#
+# ── WHAT ANKI IS FOR ────────────────────────────────────────────────────────────────────────
+# Reviewed on a phone, weeks later, with no database open. EVERY CARD CARRIES ITS OWN PREMISE: where
+# a card needs a number (the 20 rows of channels and years; 105 orders in no column; 154 changes for
+# 101 customers; 15 attributes changed twice, 7 of them wrong with MAX; 30,000 rows expected, 29,532
+# returned) the FRONT states it, and the card tests the REASONING. No card asks for a figure from the
+# dataset.
+#
+# THE CARDS ARE THE VIDEO'S POINTS, AND ONLY THOSE: its queries, its traps, its numbers. Every number
+# is asserted in tests/src/verify/groovy/datazeus/learnsql/series3/_00/PivotAndUnpivotSpec.groovy, or
+# stated by the article's data model (154 changes, 101 customers). Every query printed here is the
+# lesson's own (scripts/), shortened where a card needs less; a query marked "DuckDB only" runs on
+# DuckDB, and every other one gives the same rows on DuckDB and PostgreSQL.
+#
+# FILE ORDER IS THE CURRICULUM, the video's order: the ask; one row per order, then per channel and
+# year; each year its own column; CASE inside SUM; the Total column and the trend; the Freight
+# columns; pivot table or SQL; the column list written in 2023; list the values first; NULL or 0, and
+# deciding; DuckDB's PIVOT finds the columns; PIVOT is a GROUP BY turned sideways; other databases;
+# FILTER; CASE or PIVOT; one row per change; no pivot without an aggregate; MAX picks by the
+# alphabet; the latest value first; STRING_AGG; columns into rows; UNION ALL; UNPIVOT drops the NULL;
+# 468 rows short; INCLUDE NULLS; only a shorter way to write it?; and last the five rules.
+#
+# WHAT THIS DECK OWNS, AND WHAT IT LEAVES ALONE:
+#   - It owns the cross-tab: rows into columns and back, the column list, the empty cell, one value
+#     per cell, and which database writes what.
+#   - CASE (Series 2 · 05), WITH (2 · 20), ROW_NUMBER (2 · 35), STRING_AGG (2 · 40) and UNION ALL
+#     (2 · 48) are known ground: the cards use them, and do not re-teach them.
+#   - The koans' three predictions (one Seafood product's empty cell, three ways; the columns PIVOT
+#     finds in 2023 and in 2024; the 2024 invoices' rows under UNPIVOT and INCLUDE NULLS) are not
+#     answered here, and no card holds a koan's query.
+
+deck: "DataZeus::Learn SQL::Series 3::00 PIVOT & UNPIVOT"
+guid: "datazeus-learn-sql-series3-00-pivot-and-unpivot"
+tags: ["datazeus", "learn-sql", "series-3", "sql"]
+
+cards:
+  # ── 1. THE ASK ──
+  - basic:
+      front: "Sales asks for one table: one row per sales channel, one column per year from 2020 to 2024, and the number of orders in each cell. What is that table called, and what are the two operations of this lesson?"
+      back: "A cross-tab, also called a pivot. PIVOT turns rows into columns; UNPIVOT turns columns back into rows."
+
+  # ── 2. ONE ROW EACH ──
+  - basic:
+      front: "The orders table keeps one row per order: 10,000 orders, 4 sales channels, 2020 to 2024. Count them with GROUP BY the channel and the year. How many rows come back, and why is that not yet what sales asked for?"
+      back: "20 rows, one per channel and year (4 × 5). Every number sales wants is there, but one under the other. Sales wants them across: each channel's five years on one line."
+
+  # ── 3. EACH YEAR ITS OWN COLUMN ──
+  - cloze: "In a pivot, each count moves to the column of its year: five rows become one, and the year stops being a value. {{c1::It becomes a column's name.}}"
+
+  # ── 4. CASE INSIDE SUM ──
+  - basic:
+      front: "How does this query build the 2020 column?<br><br><code>SELECT \"Channel\",<br>&nbsp;&nbsp;SUM(CASE WHEN EXTRACT(YEAR<br>&nbsp;&nbsp;&nbsp;&nbsp;FROM \"OrderDate\") = 2020<br>&nbsp;&nbsp;&nbsp;&nbsp;THEN 1 ELSE 0 END) AS \"2020\",<br>&nbsp;&nbsp;COUNT(*) AS \"Total\"<br>FROM \"Orders\"<br>GROUP BY \"Channel\"</code>"
+      back: "CASE gives 1 when the order's year is 2020, and 0 for any other year. SUM adds up the ones: the number of 2020 orders. One SUM per year gives one column per year, and GROUP BY \"Channel\" gives one row per channel."
+
+  # ── 5. THE TOTAL COLUMN, AND THE TREND ──
+  - basic:
+      front: "The channel grid ends with a Total column, COUNT(*), and its four totals add up to 10,000. What does that check prove?"
+      back: "That every order is in the grid: all 10,000, none lost."
+
+  - basic:
+      front: "In the channel grid, Web reads 159 orders in 2020 and 985 in 2024; Sales rep reads 920, then 521. The 20 rows of GROUP BY held the same numbers. So why build the grid?"
+      back: "The trend is the report: Web grows while Sales rep falls, and sales reads it in one look. One under the other, the 20 rows hid it."
+
+  # ── 6. THE FREIGHT COLUMNS ──
+  - basic:
+      front: "Sales also wants the shipping cost, the \"Freight\" column, per year, in the same channel grid. What do you add?"
+      back: "One more SUM per year: the same CASE, with \"Freight\" in place of the 1. Each year then has two columns, orders and freight: ten in all."
+
+  # ── 7. A PIVOT TABLE, OR SQL? ──
+  - basic:
+      front: "A spreadsheet's pivot table builds the channel grid in a minute. When is it the right tool, and when is the SQL grid?"
+      back: "For exploring, the pivot table: drag a field across, drag it back, try another (after exporting the orders from the database and importing them). The SQL grid runs right on the business database, with no export and no import: for the report that runs the same way every month, a grid that feeds another query, or one saved in a view."
+
+  # ── 8. A COLUMN LIST WRITTEN IN 2023 ──
+  - basic:
+      front: "A grid by status, years down the side, was written in 2023 with one CASE for Shipped and one for Cancelled. In 2020, Shipped + Cancelled = All orders. In 2024 the two columns come to 105 fewer than All orders. What happened, and why was there no error?"
+      back: "A new status appeared in 2024: Open, an order not shipped yet. Its 105 orders are in no column. The list of columns is fixed when the query is written, so a value that turns up later goes missing without a word. The All orders column is what caught it."
+
+  # ── 9. LIST THE VALUES FIRST ──
+  - basic:
+      front: "Before you write one CASE per value, what do you run first? And which column do you keep in the report, and why?"
+      back: "A query that lists the values (here three statuses: Cancelled 175, Open 105, Shipped 9,720, the 10,000 orders), then one CASE per value. And the All orders column: the day a fourth status appears, the grid stops adding up, and shows it."
+
+  # ── 10. AN EMPTY CELL: NULL OR 0 ──
+  - basic:
+      front: "The Open column of the status grid, in the years with no open order, written twice:<br><code>SUM(CASE WHEN \"Status\" = 'Open' THEN 1 END)</code><br><code>SUM(CASE WHEN \"Status\" = 'Open' THEN 1 ELSE 0 END)</code><br>What does each cell show, and why?"
+      back: "Without ELSE: NULL. CASE gives NULL for every other order, and the SUM of nothing but NULLs is NULL. With ELSE 0: 0."
+
+  - basic:
+      front: "The same empty cell can say NULL or 0. For a count of orders, which one is the truth, and what is the rule?"
+      back: "0: there were none. Decide what an empty cell means in your report, and write it on purpose, as ELSE 0 does."
+
+  # ── 11. DUCKDB'S PIVOT FINDS THE COLUMNS ──
+  - basic:
+      front: "DuckDB only. What does this PIVOT do that the CASE form cannot?<br><br><code>PIVOT (<br>&nbsp;&nbsp;SELECT EXTRACT(YEAR FROM<br>&nbsp;&nbsp;&nbsp;&nbsp;\"OrderDate\") AS \"Year\",<br>&nbsp;&nbsp;&nbsp;&nbsp;\"Status\"<br>&nbsp;&nbsp;FROM \"Orders\")<br>ON \"Status\"<br>USING COUNT(*)<br>GROUP BY \"Year\"</code>"
+      back: "It has no column list. It reads the statuses in the data when the query runs, and makes one column for each: the same grid as one CASE per status, cell for cell."
+
+  # ── 12. PIVOT IS A GROUP BY, TURNED SIDEWAYS ──
+  - basic:
+      front: "What does <code>PIVOT … ON \"Status\" USING COUNT(*) GROUP BY \"Year\"</code> run underneath, and what does it do with the result?"
+      back: "A plain GROUP BY on two columns, the year and the status, with COUNT(*): one row per year and status. Then it turns the status sideways: each status becomes a column, and each count lands in the cell where its year and its status meet."
+
+  - cloze: "In DuckDB's PIVOT, the column after {{c1::ON}} goes across the top, one column per value; the column after {{c2::GROUP BY}} stays down the side; and {{c3::USING}} says what goes in each cell."
+
+  - basic:
+      front: "2023 has no open orders, so the GROUP BY of year and status has no 2023 Open row. In <code>PIVOT … USING COUNT(*)</code>, what is 2023's Open cell? And with USING SUM?"
+      back: "0: COUNT(*) of no rows is 0, there was nothing to count. USING SUM would leave it NULL."
+
+  # ── 13. IN OTHER DATABASES ──
+  - basic:
+      front: "DuckDB, SQL Server, Oracle, PostgreSQL, MySQL, MariaDB, SQLite: which of them have a PIVOT keyword, and what do the others use?"
+      back: "DuckDB, SQL Server and Oracle, each with its own syntax: PIVOT and UNPIVOT are not standard SQL. PostgreSQL has crosstab(), in the tablefunc extension, installed first. MySQL, MariaDB and SQLite have no PIVOT keyword: CASE inside SUM. CASE and UNION ALL work on every SQL database."
+
+  # ── 14. FILTER ──
+  - basic:
+      front: "The Open column, written two ways:<br><code>SUM(CASE WHEN \"Status\" = 'Open' THEN 1 ELSE 0 END)</code><br><code>COUNT(*) FILTER (WHERE \"Status\" = 'Open')</code><br>What does FILTER do, and where does it run?"
+      back: "It lets only the Open rows into COUNT(*): the same cell as the CASE. FILTER is in the SQL standard, and PostgreSQL, DuckDB and SQLite have it; but few databases adopted it."
+
+  - basic:
+      front: "CASE, FILTER and PIVOT give the same grid, cell for cell. When do you write CASE, and when PIVOT?"
+      back: "CASE when the query must be standard and run anywhere. PIVOT when your database has it and you want the query easy to read: one look, and you know the statuses become columns."
+
+  # ── 15. ONE ROW PER CHANGE ──
+  - basic:
+      front: "CustomerChanges keeps one row per change to a customer: which attribute changed (City, ContactName or Segment), when, and its new value; 154 changes for 101 customers. Customer service wants one row per customer, with the city and the contact as they are now. What kind of query is that?"
+      back: "A pivot again: one row per customer, one column per attribute. Only, there is nothing to add up: one value per cell."
+
+  # ── 16. NO PIVOT WITHOUT AN AGGREGATE ──
+  - cloze: "A pivot needs {{c1::an aggregate}}, even for one value per cell: GROUP BY makes one row per customer, and each cell has to turn that customer's rows into one value. {{c2::MAX}} does it, and skips the NULLs."
+
+  - basic:
+      front: "KEST3 moved to Rotterdam in 2021, then back to Amsterdam in December 2023. In the pivot, which city does this cell show, and why?<br><code>MAX(CASE WHEN \"Attribute\" = 'City' THEN \"NewValue\" END)</code>"
+      back: "Rotterdam. MAX on text takes the last in alphabetical order, not the latest change, and Rotterdam comes after Amsterdam. With MAX, any contact called Zoe keeps the job forever."
+
+  - basic:
+      front: "In CustomerChanges, 15 times an attribute of a customer changed twice, and for 7 of them MAX returns the old value. What does that say about MAX in a pivot?"
+      back: "MAX returns the latest value only when one row is left in the cell. With two or more, it picks by the alphabet (or the biggest number), not by the date: here, the old value 7 times out of 15."
+
+  # ── 17. THE LATEST VALUE FIRST, THEN THE PIVOT ──
+  - basic:
+      front: "How do you show each customer's latest City and ContactName, and not the one MAX picks?"
+      back: "The latest change first, in a WITH, and the pivot after it:<br><code>WITH latest AS (<br>&nbsp;&nbsp;SELECT \"CustomerID\",<br>&nbsp;&nbsp;&nbsp;&nbsp;\"Attribute\", \"NewValue\",<br>&nbsp;&nbsp;&nbsp;&nbsp;ROW_NUMBER() OVER (<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;PARTITION BY \"CustomerID\",<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;\"Attribute\"<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;ORDER BY \"ChangedDate\" DESC<br>&nbsp;&nbsp;&nbsp;&nbsp;) AS rn<br>&nbsp;&nbsp;FROM \"CustomerChanges\"<br>)<br>SELECT \"CustomerID\",<br>&nbsp;&nbsp;MAX(CASE WHEN \"Attribute\" =<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;'City' THEN \"NewValue\" END)<br>&nbsp;&nbsp;&nbsp;&nbsp;AS \"City\",<br>&nbsp;&nbsp;MAX(CASE WHEN \"Attribute\" =<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;'ContactName'<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;THEN \"NewValue\" END)<br>&nbsp;&nbsp;&nbsp;&nbsp;AS \"Contact\"<br>FROM latest<br>WHERE rn = 1<br>GROUP BY \"CustomerID\"</code><br>Each cell has one row left, and MAX can only return it: KEST3 Amsterdam, KEST4 Felix Schmidt, what the Customers table holds today."
+
+  - cloze: "<code>ROW_NUMBER() OVER (PARTITION BY \"CustomerID\", \"Attribute\" ORDER BY \"ChangedDate\" {{c1::DESC}})</code>: the numbering starts again at 1 for {{c2::each customer and attribute}}, and {{c3::rn = 1}} is the latest change."
+
+  # ── 18. BOTH CITIES IN ONE CELL: STRING_AGG ──
+  - basic:
+      front: "KEST3 moved to Rotterdam, then back to Amsterdam. How do you get both cities in one cell, in the order they happened?"
+      back: "STRING_AGG joins the text of many rows into one, in the order you give it:<br><code>SELECT \"CustomerID\",<br>&nbsp;&nbsp;STRING_AGG(\"NewValue\", ', '<br>&nbsp;&nbsp;&nbsp;&nbsp;ORDER BY \"ChangedDate\")<br>&nbsp;&nbsp;&nbsp;&nbsp;AS \"Cities\"<br>FROM \"CustomerChanges\"<br>WHERE \"CustomerID\" = 'KEST3'<br>&nbsp;&nbsp;AND \"Attribute\" = 'City'<br>GROUP BY \"CustomerID\"</code><br>KEST3: Rotterdam, Amsterdam."
+
+  # ── 19. COLUMNS INTO ROWS ──
+  - basic:
+      front: "An order keeps three dates in three columns: when it was placed, when it is required, and when it shipped. Customer service wants each order as a timeline, one row per date. Which operation is that, and what happens to the column names?"
+      back: "UNPIVOT: columns back into rows, the pivot run backwards. One row becomes three, and each date takes its column's name with it, into a new column, Event: the names become values."
+
+  # ── 20. UNION ALL: ONE SELECT PER COLUMN ──
+  - basic:
+      front: "Order 7619 was placed on 3 January 2024, is required by 17 January, and has no ship date: it is still open. How does every SQL database turn its three dates into three rows?"
+      back: "One SELECT per date column, each writing its column's name beside the date as text, stacked with UNION ALL, which keeps every row:<br><code>WITH order_dates AS (<br>&nbsp;&nbsp;SELECT \"OrderID\",<br>&nbsp;&nbsp;&nbsp;&nbsp;'OrderDate' AS \"Event\",<br>&nbsp;&nbsp;&nbsp;&nbsp;\"OrderDate\" AS \"Date\"<br>&nbsp;&nbsp;FROM \"Orders\"<br>&nbsp;&nbsp;UNION ALL<br>&nbsp;&nbsp;SELECT \"OrderID\",<br>&nbsp;&nbsp;&nbsp;&nbsp;'RequiredDate', \"RequiredDate\"<br>&nbsp;&nbsp;FROM \"Orders\"<br>&nbsp;&nbsp;UNION ALL<br>&nbsp;&nbsp;SELECT \"OrderID\",<br>&nbsp;&nbsp;&nbsp;&nbsp;'ShippedDate', \"ShippedDate\"<br>&nbsp;&nbsp;FROM \"Orders\"<br>)<br>SELECT * FROM order_dates<br>WHERE \"OrderID\" = 7619</code><br>Three rows. The ShippedDate row stays, with NULL: the timeline says plainly that the order hasn't shipped."
+
+  # ── 21. DUCKDB'S UNPIVOT DROPS THE NULL ──
+  - basic:
+      front: "DuckDB only. Order 7619 has no ship date. How many rows does this give, and what does that do to the timeline?<br><br><code>SELECT \"OrderID\", \"Event\", \"Date\"<br>FROM (UNPIVOT \"Orders\"<br>&nbsp;&nbsp;ON \"OrderDate\", \"RequiredDate\",<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;\"ShippedDate\"<br>&nbsp;&nbsp;INTO NAME \"Event\" VALUE \"Date\")<br>WHERE \"OrderID\" = 7619</code>"
+      back: "Two: UNPIVOT skips NULLs, and SQL Server's and Oracle's UNPIVOT do the same. The missing ship date vanishes from the timeline, instead of saying that the order hasn't shipped."
+
+  # ── 22. 468 ROWS SHORT, AND INCLUDE NULLS ──
+  - basic:
+      front: "All 10,000 orders, three dates each: 30,000 rows. DuckDB's UNPIVOT returns 29,532. What are the 468 rows it is short?"
+      back: "The ShippedDate rows of the 468 orders with no ship date: UNPIVOT dropped their NULLs. UNION ALL returns all 30,000, on every database, without being asked."
+
+  - basic:
+      front: "DuckDB only. To keep the NULLs, UNPIVOT takes two more words, INCLUDE NULLS. Where do they go?"
+      back: "Only in DuckDB's second form, the one Oracle has too: the value column, FOR the name column, IN the list of columns.<br><code>SELECT COUNT(*) AS \"Rows\"<br>FROM \"Orders\"<br>UNPIVOT INCLUDE NULLS (<br>&nbsp;&nbsp;\"Date\" FOR \"Event\"<br>&nbsp;&nbsp;IN (\"OrderDate\",<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;\"RequiredDate\",<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;\"ShippedDate\"))</code><br>30,000 rows. Right after UNPIVOT in the short form (ON … INTO NAME … VALUE …), they are a syntax error."
+
+  # ── 23. ONLY A SHORTER WAY TO WRITE IT? ──
+  - basic:
+      front: "Every PIVOT in the lesson had a CASE twin, and every UNPIVOT a UNION ALL twin. So are PIVOT and UNPIVOT only syntactic sugar?"
+      back: "Yes. Whatever PIVOT does, GROUP BY does too, with one CASE per value inside SUM, COUNT or MAX; whatever UNPIVOT does, one SELECT per column glued with UNION ALL does too, on any database. One thing goes past sugar: DuckDB's PIVOT finds the values for you, reading the data first and making one column for each."
+
+  # ── 24. THE FIVE RULES ──
+  - cloze: "Five rules for a cross-tab. Rows into columns: {{c1::one CASE per value, inside SUM, COUNT or MAX}}. {{c2::List the values first}}, because a new one goes missing without an error. An empty cell is {{c3::NULL or 0, so decide}}. One value per cell still needs MAX: {{c4::keep the latest row first}}. And columns into rows: {{c5::UNION ALL keeps the NULLs, UNPIVOT drops them}}."
