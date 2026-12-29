@@ -14,30 +14,146 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: make several business processes comparable through shared dimensions.
-    MODELS: conformed and shrunken dimensions, bus matrix, drill-across, consolidated fact tables.
-    BUILDS ON: Series 3 · 05 (the processes named there) and 20 (the stock snapshot).
+    GOAL: make several business processes comparable by giving them the same dimensions, and
+    report across them without ever joining two facts to each other.
+    MODELS: conformed dimensions (the same keys and the same attribute values in every fact that
+    uses them); shrunken rollup dimensions (category from product, month from date); the
+    enterprise bus matrix; drill-across; the consolidated fact for budget against actual; the
+    value chain. All Kimball's words.
+    BUILDS ON: Series 3 · 05 (one fact table per business process), 20 (the month-end stock
+    snapshot, and a fact's grain decides what it can meet), 25 (one date dimension used in several
+    roles) and 42 (one customer and one product table, whatever system a row came from).
 
-    Draw the bus matrix for Northwind: orders, stock movements, targets across product, category,
-    date, customer, employee.
-    Reconciliation check: actual revenue per category per month from the order-line fact vs seed.sales_targets
-    — drill across at the month x category grain; the actuals must still total 58153.31.
-    Card: why joining fact_sales straight to the stock fact multiplies rows.
+    THREE PROCESSES, ONE PAGE (curriculum). Orders (the order-line fact), stock movements (with
+    20's month-end snapshot) and sales targets. Conformed product and date dimensions let them sit
+    on one page; the bus matrix says which process uses which dimension, before anything is built:
+    processes down the side, conformed dimensions across the top. Invoices is a fourth row the
+    learner may draw (invoice date, customer); it is not built here.
 
-    YOUR TURN: put orders, stock and targets on conformed dimensions, and draw Northwind's bus matrix.
-    CARDS: conformed and shrunken dimensions; drill-across; consolidated facts for budget vs actual.
+    DIFFERENT GRAINS NEED SHRUNKEN DIMENSIONS. Targets are one row per CATEGORY per MONTH, so they
+    cannot point at dim_product or dim_date: they point at a category dimension (the 8 categories of
+    dim_product, same keys, same names) and a month dimension (dim_date rolled up). Kimball calls
+    them shrunken rollup dimensions; they are conformed because their rows and values are a subset
+    of the big ones. (3 · 32 pointed here: this category table is not a snowflake.)
+
+    DRILL-ACROSS, NEVER A JOIN OF TWO FACTS. Query each fact at the common grain (category x month),
+    then join the RESULTS. Joining order lines straight to stock movements on product and month
+    repeats every line once per movement: the revenue comes out 13.3 times too big. And the join of
+    the results is a FULL join, because targets exist with no sales: the 8 January 2025 targets
+    vanish from an inner join, and with them 348,700.00 of budget.
+
+    THE SAME ROLE ON BOTH SIDES (checklist 10). Units sold by the order process and units out by
+    the stock process should meet at product x month. By ORDER date they differ on most cells;
+    by SHIP date on 239, and every one of those comes from the 188 orders marked Shipped whose
+    ShippedDate is missing: the stock process dated their movements, the order process lost the
+    date. The conformed date dimension is one table; which role a drill-across uses is a decision
+    (25 owns roles; one line here).
+
+    THE CONSOLIDATED FACT. Budget against actual is common enough to store: one row per category
+    per month with the target and the actual side by side, built from the drill-across. Which
+    revenue counts as "actual" is 57's definition; here, every order line by order date, said as
+    that.
+
+    Boundary: Data Warehousing loads, queries and runs these facts at scale; this lesson designs
+    them. 3 · 42 recognised the same customer across systems; this one uses that map and does
+    not rebuild it.
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star): the order-line fact and
+    dim_product from their Series 1 views over northwind_co_s, the stock facts from Company S's
+    StockMovements (built at 20), the targets from SalesTargets with Categories, and one dim_date
+    that must reach January 2025. northwind_co_s is read, never changed.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - SalesTargets: 488 rows, one per category per month (8 x 61), January 2020 to January 2025,
+        each dated the first of its month; 15,726,700.00 in all. Every target category is a
+        category of the products.
+      - Order lines by category x order month: 480 cells, January 2020 to December 2024. Drilled
+        across: 480 rows with an inner join, 488 with a full join. The 8 January 2025 targets
+        (348,700.00) have no sales; no sales cell is without a target.
+      - Show first: Beverages, December 2024, target 39,100.00, actual 40,475.49; January 2025,
+        target 29,700.00, no sales.
+      - Actual against target by year (every order line, by order date): 2020 90.0%, 2021 99.3%,
+        2022 96.0%, 2023 101.9%, 2024 99.8%.
+      - Order lines joined straight to StockMovements on product and month: 199,839,074.20 instead
+        of 15,017,031.15, 13.3 times.
+      - StockMovements: 29,264 rows (Receipt 4,222, Sale 24,536, Return 306, Adjustment 200); every
+        Sale and Return carries its OrderID. Units sold at product x month, 3,869 cells with sales
+        movements: 2,748 differ from the order lines by order date, 239 by ship date, all of them
+        from the 188 orders marked Shipped with no ShippedDate (460 movements, 17,194 units).
+      - Invoices, the fourth row of the matrix: 9,532.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally,
+    never as a quiz.
+      - Several facts in a BI tool's model — 37,720 views over 15 questions.
+          "Handling multiple fact tables in Qlikview" (22,893)
+          "Multiple Fact Tables in BusinessObjects Universe - Modelling Data and Business Layer"
+            (4,818)
+          "SSAS Tabular Model - Multiple Fact tables" (1,602)
+        HERE, one line: each tool's "several facts" setting is drill-across on conformed
+        dimensions; the lesson names no tool.
+      - Reporting across two facts: join them, or drill across? — 36,392 views over 9 questions.
+          "joining across multiple fact tables with a dimension in between" (16,908)
+          "Reporting Queries: Best Way to Join Multiple Fact Tables?" (11,656)
+          "Modelling and querying multiple fact tables" (3,828)
+        HERE, the core: 13.3 times on a direct join; each fact at category x month, then a full
+        join of the results.
+      - One fact table or several, and may they share a dimension? — 22,111 views over 8
+        questions.
+          "One or multiple fact tables?" (11,160)
+          "Can the same dimension table be related to multiple fact tables?" (2,155)
+        HERE: one fact per process, and sharing the dimension is the point: the bus matrix.
+      - Facts at different grains — 3,309 views over 3 questions.
+          "Should I use multiple fact tables for each grain or just aggregate from lowest grain?"
+            (1,516)
+          "Join one dimension to multiple fact tables with different grain" (1,370)
+        HERE: targets per category per month, and the shrunken dimensions they need.
+      - What makes a dimension conformed — 2,727 views over 7 questions.
+          "Generic vs Conformed dimensions" (791)
+          "Role Playing dimension among multiple fact tables" (524)
+        HERE: the same keys and values in every fact; the role is chosen per question.
+      About 102,000 views in all, a third of them in one tool's words: answer the modelling
+      question, not the tool's.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate 05 (one fact table per process) and 25 (one date dimension, several roles) in a
+        line each.
+      3: one category-month first, Beverages in December 2024; then January 2025; then all 488.
+      7: the direct join and the drill-across part on every row; the inner and the full join on
+        the 8 January 2025 targets; the order date and the ship date on 2,748 against 239 cells.
+      10: "why do units sold and units out of stock differ on 239 product-months?" must survive:
+        the 188 orders marked Shipped with no ship date, one row shown.
+      74: the surprise: joined straight to the stock movements, revenue becomes 199,839,074.20.
+        Its own moment: predict, run, then the drill-across.
+      78: the request in business words: "are we on target this month, category by category?"
+      K: 42 built the one customer and product table, 45 uses it; 32 pointed here for the
+        category table; 20 owns the stock snapshot and semi-additivity; 57 decides which revenue
+        counts against a target.
+
+    YOUR TURN: write Northwind Company's bus matrix in star.sql (processes down the side, conformed
+    dimensions across the top), add the shrunken category and month dimensions, and build the
+    budget-against-actual consolidated fact by drilling across at category x month with a full
+    join, so that every target and every sale is in it once and the check passes.
+    CARDS: conformed and shrunken dimensions; the bus matrix; drill-across against joining two
+    facts; why the full join; the consolidated fact. Scenarios both ways.
+    CHECKS this episode adds to series3.sql, in words: actuals in the consolidated fact add up to
+    the order lines' revenue; all 488 targets are in it, the 8 without sales included; every target
+    category exists in the product dimension under the same name; the month-end stock still ends at
+    Products.UnitsInStock (20's check, kept green).
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:reconciles
       build:star
       cards
       dataset: northwind:star
-      check suite: series3/StarChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

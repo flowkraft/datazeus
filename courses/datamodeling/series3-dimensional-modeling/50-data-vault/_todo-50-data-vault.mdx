@@ -14,22 +14,132 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: judge whether hubs, links and satellites are worth their machinery.
-    MODELS: hub, link, satellite; auditability; the star built on top of a vault.
-    BUILDS ON: the whole standard method — you cannot judge the alternative without it.
+    GOAL: judge whether hubs, links and satellites are worth their machinery for a given business,
+    by modelling a slice of Northwind Company as a vault beside the learner's own reconciled star.
+    MODELS: the hub (a business key and nothing else), the link (a relationship between hubs, as
+    a table of its own), the satellite (the descriptive attributes of a hub or a link, their
+    history, one per source); hash keys, load date and record source; the information mart, a star
+    built on top of a vault. The raw and the business vault, and the same-as link, named only.
+    BUILDS ON: the whole standard method, 10 to 45, and above all 35 (Type 2: history kept in the
+    dimension) and 42 (one business in several systems, and the key map). The alternative cannot
+    be judged without them; that is why it comes after them.
 
-    Model Northwind's customers and orders as hubs, links and satellites on paper, next to the star.
-    Scenario card: three situations (one stable source; ten sources that change weekly; a regulator
-    asking what the data said last April) and which shape each deserves.
-    Standard disclaimer line from the credits rules goes in the article.
+    NOT KIMBALL: say whose method this is, out loud. Data Vault is Dan Linstedt's. The article
+    reads as "here is Linstedt's method" and never as anything we are licensed or certified to
+    deliver: he asserts a mark on "Data Vault 2.0" and runs a certification programme. Check the
+    current position before publishing, and paste the credits rules' disclaimer line (curriculum).
 
-    YOUR TURN: sketch customers and orders as hubs, links and satellites next to your star.
-    CARDS: hubs, links and satellites; the situations that justify a vault and the ones that do not.
+    THE COMPARISON IS THE LEARNER'S OWN RECONCILED STAR, never their_star: that one is 25 and 30's
+    anti-example, built to be judged. The vault slice is customers, orders, order lines and
+    products, with the customers' city history from CustomerChanges.
+
+    WHAT EACH SHAPE IS FOR. The star is shaped for the questions: "revenue by city at the time"
+    reads 2 tables with 1 join. The vault is shaped for the sources: every business key once, every
+    relationship as a link, every source's attributes in a satellite of their own, nothing updated,
+    every load kept. The same question on the slice reads 7 tables, with 5 joins and an as-of pick
+    of the satellite row, and gives the same answer on every city. That is why a vault is rarely
+    queried directly: an information mart, a star, is built on top of it.
+
+    THREE SITUATIONS, the decision (from the old brief, kept): one stable source (Northwind Company
+    today, one ERP: a star fed straight from it); several sources that change often (add 42's CRM:
+    a second satellite on the same customer hub, and the same-as link holding what 42's key map
+    holds); an auditor asking what the data said on a past date (the vault keeps every load, as
+    loaded). Say plainly that the last one is system time, not business time: Type 2 answers "where
+    was the customer on that date", a vault "what did we know on that date". Series 2 · 25 and 30
+    drew that line.
+
+    THE ORDER IS A HUB, ITS LINE A LINK. OrderID is a business key the company uses, so the order
+    is a hub; the order line is a link between order and product, with quantity, price and discount
+    in its satellite. OrderStatusHistory is a natural satellite of the order hub: every status, as
+    loaded; the star keeps the same thing as 20's accumulating snapshot.
+
+    HASH KEYS (tried on PostgreSQL 16.2). md5(text) returns 32 hexadecimal characters and casts to
+    uuid; sha256() exists and returns bytea. The business key is cleaned before it is hashed
+    (md5(upper(trim(' alfki '))) equals md5('ALFKI')), or one customer gets two hub rows. One line
+    each: hashing is what lets sources load in parallel, which is a loading concern.
+
+    Small code lists (Categories, Shippers) stay reference tables beside the hubs, one line.
+
+    Boundary: loading a vault (hash keys in staging, hash diffs, deletes, effectivity satellites)
+    is ETL & Data Pipelines, and dbt packages build vaults (Transforming Data with dbt). This
+    lesson decides whether to have one.
+
+    THE DATA — WHICH, AND HOW. The learner's reconciled star (schema star), built from their
+    Series 1 views over northwind_co_s, and the vault slice drawn beside it in the ER Diagram tab
+    from the same rows: Customers, Orders, Order Details, Products, CustomerChanges and
+    PriceChanges. The lesson may build the slice on screen (a few CREATE TABLE ... AS over
+    northwind_co_s, the way 25 and 30 build their_star) to run the city question both ways; the
+    learner draws it. northwind_co_s is read, never changed.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy and the CRM
+    export by academy-crm-export-install.groovy, at scale S, the way DataPallas seeds them. A lesson
+    quotes a figure only once its spec asserts it (checklist 36, 82).
+      - Hubs: 120 customers, 80 products, 10,000 orders. Links: order to customer 10,000, order to
+        product (the order lines) 25,233. Satellites: the customers' city, 162 rows (120 plus 42
+        moves); the orders' date, 10,000; the order lines, 25,233. 8 tables for the slice.
+      - "Revenue by city at the order date": the star reads 2 tables (1 join), the vault 7 tables
+        (5 joins and an as-of pick). Same revenue on every city, 15,017,031.15 in all.
+      - Show first: JUNIP, one hub row, two city rows in its satellite (Portland, then Seattle from
+        2023-10-18).
+      - History the sources already hold: 154 CustomerChanges, 255 PriceChanges, and 19,897
+        OrderStatusHistory rows (every order has 1 to 4: 105 one, 9,894 two, 1 four).
+      - A second source of the same customers, for the second satellite: the CRM export, 135
+        records (42 maps them).
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally,
+    never as a quiz.
+      - A vault or a star: the difference, and when the vault is worth it — 22,483 views over 8
+        questions.
+          "Differences between Data Vault and Dimensional modeling?" (12,213)
+          "Datavault - hard rules (rawvault) vs soft rules (businessvault)" (4,147)
+          "When is the Data Vault model the right model for a data-warehouse?" (1,762)
+        HERE, the core: the same city answer from 2 tables or 7, and the three situations; the
+        raw vault (as loaded) against the business vault (rules applied), one line.
+      - Hub or link: a sale, links between links, foreign keys — 18,528 views over 10 questions.
+          "In data vault 2.0 can we connect a link and a hub through another link?" (3,768)
+          "Is Sales Transaction modeled as Hub or a Link in Data Vault 2.0" (2,374)
+          "Transaction Data in Data Vault Model" (2,362)
+        HERE: the order is a hub because OrderID is a business key; the order line is a link.
+      - Hubs and business keys: which key, hash or surrogate, one hub fed by several sources —
+        15,413 views over 6 questions.
+          "Data Vault: difference between business, surrogate, retained keys" (4,729)
+          "Data Vault - How to select business keys?" (3,616)
+          "Data Vault Hubs from different sources" (2,421)
+        HERE: CustomerID, ProductID, OrderID; the CRM's own key feeds the same hub through 42's map.
+      - Reference and lookup tables in a vault — 9,113 views over 6 questions.
+          "Reference table to HUB in DataVault 2.p" (2,465)
+          "Data Vault, Links between hubs and lookup tables" (2,393)
+        HERE, one line: Categories and Shippers stay reference tables.
+      Left out: loading a vault (hash keys in staging, hash diffs, deletes, effectivity
+      satellites, MERGE), 22,892 views over 11 questions: ETL & Data Pipelines, and Transforming
+      Data with dbt for dbtvault. A small topic, about 65,500 views in all: keep the lesson short.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate the star (10) and Type 2 (35) in two lines: the vault is judged against them.
+      3: one customer first, JUNIP: one hub row, two satellite rows, his orders through two links;
+        then the slice.
+      7: the star and the vault agree on every city; they part on what it takes to ask (2 tables
+        against 7) and on what each can still tell later (every load, every source apart).
+      72: no vault for its own sake: only the slice the comparison needs, drawn, and built on
+        screen at most.
+      78-79: the request in business words, "should our warehouse be a data vault?"; the honest
+        answer for one ERP is the star, and the lesson names the situations that change it.
+      K: their_star (25, 30) is not the comparison; 42 owns the key map, 35 Type 2, and Series 2 ·
+        25 and 30 business time against system time.
+
+    YOUR TURN: in the ER Diagram tab, draw customers, orders, order lines and products as hubs,
+    links and satellites next to their own star, and write one paragraph in star.sql: which of the
+    three situations Northwind Company is in today, which shape it gets, and what would make them
+    change their answer.
+    CARDS: hub, link, satellite, and what each keeps; hash key, load date, record source; the
+    information mart on top; the three situations and which shape each deserves; whose method it
+    is. Scenarios both ways.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       tab:er-diagram

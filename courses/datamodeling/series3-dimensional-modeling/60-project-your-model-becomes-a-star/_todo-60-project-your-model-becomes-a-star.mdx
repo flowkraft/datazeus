@@ -14,24 +14,135 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: the Series 3 project — reshape your own Northwind model into stars that reconcile.
-    MODELS: nothing new: the whole method, applied without help.
-    BUILDS ON: Series 1 · 60 (the source), Series 3 · 10-45.
+    GOAL: the Series 3 project. Reshape the learner's own Series 1 model, through its views, into
+    the stars Northwind Company needs, prove every one reconciles with the source, and only then
+    compare the result with a star somebody else designed for the same company.
+    MODELS: nothing new: Kimball's four-step method once, without help, graded by reconciliation
+    (his own test for a dimensional model, curriculum credits); grain assertions; reading another
+    designer's star for choices, not for answers.
+    BUILDS ON: Series 1 · 60 (the model and its views) and Series 3 · 05 to 57.
 
-    Deliverables: the bus matrix, the ER diagram of the stars, star.sql, and the reconciliation queries.
-    Reconciliation checks: revenue 58153.31 and 193 lines; 79 orders in the accumulating snapshot with the
-    one late shipment identified; month-end stock ending at Products.UnitsInStock; targets and actuals
-    side by side per category per month.
-    Checks: grain assertions — one row per order line, per order, per product per month.
-    Say at the end that these assertions are dbt tests waiting to be written.
+    THE DELIVERABLES (curriculum). On conformed dimensions, with at least one Type 2 dimension:
+    the order-line star (10), the accumulating snapshot, one row per order (20), the month-end stock
+    snapshot (20), and budget against actual (45); the territory bridge (40) with its allocation.
+    The bus matrix and every build in star.sql, the stars drawn in the er-diagram tab.
 
-    YOUR TURN: all the stars, every reconciliation query and the grain assertions, in one run.
-    CARDS: the Series 3 review deck: every design decision from 00 to 55 as a report request.
+    GRADED BY RECONCILES (curriculum): revenue against Company S's order lines, stock against
+    Products.UnitsInStock, the snapshot against the order count; plus grain assertions, one row per
+    order line, per order, per product per month, per category per month. Say at the end that
+    these assertions are what dbt's unique and not_null tests do: the bridge into Transforming Data
+    with dbt (Analytics Engineering).
+
+    THE SHIPPED STAR, AFTER THE COMMIT (curriculum, 2026-12-29). northwind_co_dw_s is Data
+    Warehousing's finished star, in the same install. No earlier episode opens it; here it is
+    opened once the learner's star is committed and its checks are green, never as the answer
+    key: Series 3 reconciles with northwind_co_s, never with it. The comparison sorts what it
+    finds into three piles:
+      WHERE THE TWO AGREE (expected): the order-line grain; the order number on the fact with no
+      table of its own; channel and status as columns on the fact; freight only at the order
+      (fact_order), never on the lines; Type 2 customers on City and Segment, ContactName Type 1;
+      every fact row pointing at the customer version valid on its order date; Unknown and Not
+      applicable rows instead of empty keys (20's rule); bridge weights that add up to one per
+      employee; month-end stock that ends at UnitsInStock; the targets at category x month.
+      WHERE THEY DIFFER BY CHOICE (the lesson's point, checklist 7): a load cutoff (the 12 orders
+      keyed after it are not there); amounts rounded to the cent per line; list price kept Type 2
+      in dim_product; which unknown row a missing ship date gets (-1 for a Shipped order with no
+      ship date, 0 for an order never shipped); a fiscal year that starts in July; the target
+      month as its first day's date key, not a month dimension; the manager's name flattened onto
+      the employee row instead of 40's hierarchy bridge; territory and region names on the bridge
+      with no territory dimension; the stock snapshot keyed by product VERSION; fact_order holding
+      the three dates and no lag columns. The learner may have chosen the other way on each; the
+      write-up says why.
+      WHERE ONE IS WRONG: the unknown product row carries category key 0, and dim_category has no
+      row 0. No fact points at the unknown product today, so no total moves; a check that every
+      category key on dim_product exists in dim_category refuses it. Finding a flaw in a
+      professional's star, by a rule the learner learnt here, is the ending.
+
+    WHY THE TOTALS DIFFER, explained to the cent (checklist 7): the shipped fact holds 9,988
+    orders, not 10,000, because the 12 Open orders of 2024-12-30 and 31 were keyed after its
+    load cutoff; and it rounds each line to the cent, which on the same 9,988 orders adds 5.80.
+    Both are said as choices of a warehouse that loads at a time. 57 met "yet another figure"
+    from fact_order; this is where it is explained.
+
+    Boundary: Data Warehousing builds, loads and queries northwind_co_dw_s; ETL & Data Pipelines
+    owns the load cutoff and incremental loads; Transforming Data with dbt writes the grain
+    assertions as tests. This project designs and proves.
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star), built from their Series 1 views
+    over northwind_co_s plus StockMovements, SalesTargets, EmployeeTerritories, CustomerChanges and
+    PriceChanges; everything reconciles with northwind_co_s, read, never changed. After the
+    commit, northwind_co_dw_s, read only, for the comparison.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S and its finished star installed by DataZeus's own
+    academy-northwind-co-install.groovy and academy-northwind-co-dw-install.groovy at scale S, the
+    way DataPallas seeds them. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - What the learner's star must reconcile with: revenue 15,017,031.15 on 25,233 lines; 10,000
+        orders, 193 shipped late (lags of 2 to 24 days), 468 with no ship date; month-end stock
+        ending at UnitsInStock on all 80 products (5,015 units), over 60 months of movements; 488
+        targets, 15,726,700.00.
+      - northwind_co_dw_s: fact_order_line 25,190, fact_order 9,988, fact_inventory_monthly 4,800
+        (80 products x 60 month ends), fact_sales_target 488, dim_customer 232, dim_product 336,
+        dim_date 2,194, dim_employee 29, dim_category 8, dim_shipper 4, the bridge 45, and a
+        _load_audit row (cutoff 2024-12-31 02:00, 9,988 orders loaded).
+      - The totals: fact_order_line 14,992,196.79 net; the same 9,988 orders in the source
+        14,992,190.99 exact, 14,992,196.79 rounded per line; the 12 orders left out, 43 lines, make
+        the rest of the 15,017,031.15.
+      - Versions: dim_customer 232 rows, 121 customers with the Unknown row, 42 City and 69
+        Segment changes, ContactName overwritten with today's (59 of 59 rows); JUNIP two rows,
+        Portland to 2023-10-18 and Seattle from 2023-10-18 (half-open); 25,190 of 25,190 lines
+        point at the version valid on the order date.
+        dim_product 336 rows (81 products with the Unknown row, plus 255 price changes); every
+        line's price is its version's price.
+      - Unknown and not applicable: ship date -1 on the 188 Shipped orders with no ship date, 0
+        on 175 Cancelled and 93 Open. dim_date: 2,192 days, 2020-01-01 to 2025-12-31, plus those
+        two rows; fiscal year from July; 51 UK holidays. Targets keyed by the first day of each
+        month (20200101 to 20250101). Unknown product: category key 0, absent from dim_category;
+        no fact row points at it.
+      - Smaller choices: bridge weights 0.2000 on all 45 rows; the stock snapshot uses 330 product
+        version keys; 28 of 29 employees carry their manager's name.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6).
+      None of its own. The project re-uses the groups of 05 to 57: grain and additivity (15), the
+      accumulating and periodic snapshots (20), the date dimension and its roles (25), the order
+      number (30), Type 2 (35), the bridge (40), drill-across and the bus matrix (45); answered
+      there (checklist K).
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: a reader who starts here gets one paragraph per deliverable, and the series' rule: the
+        star is proved by reconciling it with the source.
+      3: one order first through everything: JUNIP's order 5 (2020-01-01, Portland, 2 lines) in
+        the line fact, the order snapshot, its products' stock that month and their categories'
+        targets for January 2020; then all of it.
+      7: the learner's star and the shipped one agree on grain and on versions; they part on the
+        cutoff (12 orders), the rounding (5.80) and price history. Each difference is a finding to
+        explain, not a failure.
+      36/82: every figure the lesson quotes is asserted by the checks, the shipped star's figures
+        included.
+      78: the request in business words: "can we trust these numbers, and why does the warehouse
+        team's report say 14,992,196.79?"
+      K: no new concept, nothing taught twice; northwind_co_dw_s only after the commit, never the
+        answer key.
+
+    YOUR TURN: build all the stars in star.sql, every reconciliation and grain assertion with them,
+    the bus matrix on top and the stars drawn in the er-diagram tab, until every check is green;
+    commit. Then open northwind_co_dw_s and write, in star.sql, where it agrees with their star,
+    where it differs, and for each difference whether it is a choice or a mistake, and why.
+    CARDS: the Series 3 review deck: every design decision from 00 to 57 as a report request;
+    the comparison's three piles. Scenarios both ways.
+    CHECKS this episode adds to series3.sql, in words: grain assertions on every fact (no two rows
+    share an order line, an order, a product-month or a category-month, and none of those keys is
+    empty), each refusing a duplicated row and still accepting the same product on two orders;
+    every fact key has a dimension row, unknown members included; the whole reconciliation once
+    more: revenue 15,017,031.15, 10,000 orders in the snapshot with 193 late, stock ending at
+    UnitsInStock on all 80 products, all 488 targets, the bridge's allocated revenue equal to the
+    revenue. ANSWERS: the business questions of the series give the same answers from the stars
+    as from the Series 1 views.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       tab:er-diagram
@@ -40,7 +151,7 @@ published: false
       build:star
       cards
       dataset: northwind:star
-      check suite: series3/StarChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
       NAME THE TAB IN THE PROSE — "er-diagram".
    ========================================================================== */}

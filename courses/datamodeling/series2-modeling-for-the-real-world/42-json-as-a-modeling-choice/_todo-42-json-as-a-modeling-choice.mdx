@@ -14,29 +14,145 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: decide when to stop modelling and store a document.
-    MODELS: JSON / JSONB columns, the filter-join-aggregate-constrain rule.
-    BUILDS ON: Series 1 · 52 — forty nullable columns is that failure arriving from another direction.
+    GOAL: take the spreadsheet's notes column apart and decide, kind by kind, what becomes a
+    column, a row in a related table, a rule, plain text, or a key inside a jsonb document; and
+    say for each which of the librarian's questions it can then answer.
+    MODELS: the rule from the curriculum, model it if you will FILTER, JOIN or AGGREGATE on it or
+    it must be CONSTRAINED, store a document if it is shapeless, varies per row, or is only read
+    whole; json, jsonb and text, in a line; what a key inside a document can and cannot be held to.
+    BUILDS ON: Series 1 · 52 (an empty cell: a nullable column, a missing row or a separate table)
+    and Series 1 · 57 (entity-attribute-value judged fairly in a schema someone else built). Goes
+    past both: 1 · 52 decided one optional value, and here one column holds eight kinds of fact;
+    1 · 57 judged the generic design from outside, and here the learner chooses a document, or
+    not, on their own model. The third answer to "how far do you model", after 35's "far enough"
+    and 40's "give some back": stop, and store the document.
 
-    Material: the `notes` column — translator, original language, large print, board book, series
-    position, reference only. Different for nearly every book that has one.
-    Scenario card: model it all as columns, as JSON, or split — and which of the librarian's
-    questions each version can answer. "Reference only" is a rule (27), so it must NOT hide in JSON.
+    THE DECISION IS MADE PER KIND OF NOTE, never for the column as a whole. On the brief's rows,
+    each kind and where it goes:
+      - "no ISBN; reference only - do not lend" (The Illustrated Riverside): a RULE. The database
+        must refuse a loan of that copy, so it cannot hide in a document; where the rule lives is
+        27's call. Priya borrowed it anyway, the row 05 set aside (brief/README.md).
+      - "no ISBN - donated": says what the isbn column already says. In the full log every copy
+        noted "no ISBN" has no ISBN (58 of 58), and 43 more have none and no note: a stored copy
+        of a fact the model already holds, and an incomplete one (Series 1 · 32).
+      - "large print" (Where the Wild Things Are), "board book": a format the library will filter
+        on ("which large-print books do we have?"): a column, or a small lookup (32).
+      - "2nd in series" (Dune Messiah): a relation to a series, a JOIN and an ORDER BY. Neither the
+        brief nor the full log names the series (6 texts, "1st in series" and so on, on 30 copies):
+        the model needs a fact the library has not written down, a question to ask (00), not a key
+        to invent.
+      - "orig. Hebrew; trans. Harari + Purcell" (Sapiens), "trans. from the German" (The Silk
+        Roads): attributes that differ from book to book (one names a translator, the other only
+        a language) and are read whole on a book's page. The honest candidate for jsonb, until
+        someone asks "what have we got translated from Arabic?" (then the language is a column).
+      - "pages loose", "spine repaired", "fragile spine": the copy's condition, a sentence a person
+        reads. Plain text. Turning a sentence into JSON gains nothing.
+      - "ages 0-3 really" (The Very Hungry Caterpillar): an age band, 20's second axis, not a note.
+      - Edition or copy: "2021 film tie-in reprint", "20th anniversary ed." describe the edition
+        (10 and 35 placed it); "fragile spine" describes one copy. 36 of the 353 ISBNs with several
+        copies carry different notes on their copies, so notes are not all edition facts.
+    The alternatives are the lesson: every kind as a column (eight sparse columns, Series 1 · 52's
+    failure from another direction); everything in one document (the reference-only rule and the
+    large-print filter lost inside it); and the split above. Name all three.
 
-    YOUR TURN: decide what in `notes` becomes columns and what stays a document.
-    CARDS: model it if you filter, join, aggregate or constrain it — otherwise a document may be right.
+    WHAT A KEY INSIDE A DOCUMENT CAN BE HELD TO, run on 16.2 in scratch (checklist 10-11): a
+    FOREIGN KEY on attrs->>'lang' is a syntax error; with no rule, a document whose language
+    nobody listed is accepted. A CHECK on the key refuses an unlisted language but accepts a
+    document that leaves the key out. Lifted into a stored generated column, the key can carry a
+    FOREIGN KEY, which refuses an unlisted language: by then it is a column, and the rule says so.
+    json and jsonb in a line: json keeps the text as typed (a key twice, the order, the spaces);
+    jsonb keeps the last of a duplicated key and its own order. A note that is not JSON, cast to
+    jsonb, is refused. Boundary: Learn SQL, Series 3 queries JSON once it is there (operators,
+    paths, GIN indexes); Series 4 · 00 designs a whole document. This lesson decides whether one
+    part of a relational model should be a document at all.
+
+    THE CHECKS this episode adds to series2.sql (check:answers), on the brief's 26 rows, read
+    through the learner's views: every one of the 11 notes is still there to read after the split,
+    in a column, a table, plain text or a document (11 of 11, none lost); "which large-print
+    books?" answers Where the Wild Things Are; "which copy is reference only?" answers The
+    Illustrated Riverside's "fragile - ref only" copy; "which books are translations?" answers
+    Sapiens and The Silk Roads, whichever home the learner chose for that kind.
+
+    THE DATA — WHICH, AND HOW. The learner's own library schema in practice.*, loaded from the
+    brief's lending-log.csv as in 05: its 11 notes are the material and the check fixture. The
+    full log, library_s.lending_log_full, installed from DataPallas's Seed Data tab and read, never
+    changed, shows how the kinds spread across the library's copies.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    the Riverside Library installed by DataZeus's own academy-library-install.groovy at scale S, the
+    way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist 36,
+    82).
+      - The brief's 26 rows: 11 carry a note, 11 different notes.
+      - The full log, per copy (title and copy_note): 3,506 copies, 446 with a note, 79 different
+        notes. By kind: no note 3,060 (87.3%); which edition 175 (5.0%, 15 texts); condition or
+        history 97 (2.8%, 19 texts); no ISBN 57 (1.6%); translation 52 (1.5%, 32 texts, the most
+        varied); series position 30 (0.9%); large print 26 (0.7%); board book or lift-the-flap 8;
+        reference only 1.
+      - Loans of those copies: translations 174, large print 115, series 89.
+      - One copy's note changed between loans: Riverside: A Local History, "donated 1998", noted
+        "no ISBN - donated" on six loans and "no ISBN - donated; fragile spine" on Marcus
+        Lindqvist's of 2026-04-11. A condition changes; the spreadsheet wrote it on the loan.
+      - PostgreSQL 16.2 in scratch: the json and jsonb results and the four rules on a key above.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - JSON in a column, or a column per key — 496,076 views over 4 questions.
+          "Storing JSON in database vs. having a new column for each key" (293,816)
+          "When can I save JSON or XML data in an SQL table?" (119,362)
+          "Native JSON support in MYSQL 5.7 : what are the pros and cons of JSON data type in
+            MYSQL?" (81,791)
+        HERE, the core: the notes taken apart kind by kind, with the question each home answers.
+      - json, jsonb or text — 420,226 views over 4 questions.
+          "Explanation of JSONB introduced by PostgreSQL" (273,012)
+          "Difference between JSON and JSONB in Postgres" (70,674)
+          "What data type to choose json or jsonb or text" (44,467)
+        HERE: one line each, measured; text for the condition sentence, jsonb for the translation
+        attributes.
+      - A key inside the document that is filtered and indexed all day — 163,345 views over 3
+        questions.
+          "PostgreSQL Index on JSON" (82,091)
+          "How to create index on json column in MySQL?" (43,709)
+          "Query on json / jsonb column super slow. Can I use an index?" (37,545)
+        HERE: the design answer, not the index: a key filtered all day is a column; the generated
+        column shows the step. How to index inside a document is Learn SQL, Series 3.
+      Left out: reading and changing JSON ("How to perform update operations on columns of type
+      JSONB", 386,096; "PostgreSQL: Remove attribute from JSON column", 162,841), Learn SQL,
+      Series 3; mapping JSON columns in ORMs (JPA, Hibernate, Laravel), no tool; designing a whole
+      document, Series 4 · 00. The 2-42 key is mostly those querying questions; the design
+      questions above sit first under the 1-25 and 1-05 keys.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate in a line each 1 · 52's three homes for an empty cell and 1 · 57's verdict on
+        entity-attribute-value.
+      3: the 11 notes on the brief first; the full log only to show how the kinds spread.
+      7: the three designs hold the same 11 notes; they part on "which large-print books?" and on
+        the loan of the reference-only copy. Show it on those rows.
+      10-11: the four rules on a key inside a document and the json/jsonb line, all run on 16.2.
+      74: the "no ISBN" note, its own moment: it agrees with the empty isbn on all 58 copies
+        that carry it, and 43 more copies have no ISBN and no note. A copied fact, and still short.
+      K: Learn SQL, Series 3 queries JSON; Series 4 · 00 designs the document ("42 stored one
+        shapeless part as JSON" is how it names this one); 20 owns the age band; 32 owns a format
+        lookup; 27 owns where the reference-only rule lives.
+
+    YOUR TURN: sort the 11 notes by kind, give each kind its home (column, related table, rule,
+    plain text, or a jsonb document), and write beside each the librarian's question it can now
+    answer, and the one it can no longer answer if it went into the document.
+    CARDS: the filter, join, aggregate, constrain rule; json, jsonb and text in one line each;
+    what a key in a document cannot carry, and the generated column that lifts it out; a note on
+    the edition or on the copy; scenarios both ways ("they now ask for every Arabic translation",
+    "only the book's page ever shows the translator").
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:answers
       build:library
       cards
       dataset: library
-      check suite: series2/LibraryChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series2.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

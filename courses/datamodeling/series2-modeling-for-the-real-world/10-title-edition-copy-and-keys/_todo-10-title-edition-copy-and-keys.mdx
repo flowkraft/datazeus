@@ -14,32 +14,141 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: find the entity a natural key really belongs to, then choose surrogate or natural keys with that in mind.
-    MODELS: title / edition / copy, natural key, surrogate key, identity columns, the durable key.
-    BUILDS ON: Series 1 · 15 — the first look at natural vs surrogate, now on a key that betrays you.
+    GOAL: find the thing a natural key really identifies, then choose natural or surrogate keys with
+    that in mind, on the learner's own library schema.
+    MODELS: title, edition and copy; ISBN as the key of an edition; the library's own copy number;
+    surrogate keys (identity or uuid); the durable business key Kimball names.
+    BUILDS ON: Series 1 · 15, grain and keys. There the row was given (one row per order line) and the
+    key followed from it. Here a natural key is on offer and it is a real one, the ISBN, but it is
+    the key of something the learner's table may not be about. Asking "the key of WHAT?" before
+    choosing one is how it goes past Series 1 · 15.
 
-    The detonation, on the learner's own 05 model: "how many copies of Dune do we own?" and "who has
-    copy #3?" cannot both be answered by one book table.
-    The three ISBN cases in the data: two editions (different books), one reprint (same book), and
-    two titles with no ISBN at all (the donated local histories).
-    Scenario card: three models (one book table; title + copy; title + edition + copy), and the
-    librarian's questions — each model survives a different set. Title + edition + copy is not
-    automatically right; say when two levels are enough.
+    THE BILL FROM 05 COMES DUE, on the learner's own schema. Two questions the librarian asks in the
+    same breath: "how many copies of Dune do we own?" and "who has copy 3?". One book table keyed by
+    ISBN answers neither. Run it: book (isbn PRIMARY KEY) refuses the load at the first title with no
+    ISBN; loaded without those rows it holds two books called Dune and two called The Pragmatic
+    Programmer, and no copy 3 anywhere. The learner who already split title from copy at 05 still
+    meets the edition question below, so the episode works for both.
 
-    YOUR TURN: make "how many copies of Dune?" and "who has copy #3?" answerable, and decide whether edition earns its own table.
-    CARDS: a natural key identifies something — which thing?; ISBN as an edition's key; surrogate vs natural.
+    THE THREE ISBN CASES, ALL IN THE 26 ROWS:
+      Two editions, two different books. The Pragmatic Programmer, 1st edition on ISBN-10 020161622X
+        ("superseded by the 2nd ed."), 2nd edition on 9780135957059 ("20th anniversary ed."), and
+        both out at once (Marcus Lindqvist the 2nd from 06-18, Priya Nair the 1st from 06-20).
+      One reprint, the same book. Dune copy 5 is the 2021 film tie-in, "different ISBN, same book":
+        a reader who asks for Dune takes any of the five.
+      No ISBN at all: Riverside: A Local History (donated 1998) and The Illustrated Riverside.
+    So the ISBN is not a bad key: it is the key of an EDITION. A natural key identifies something;
+    make sure it is the thing the table is about. Surrogate or natural follows from that.
+
+    THE COPY'S OWN KEY: the library numbers its copies per TITLE, not per ISBN: Dune copies 1 to 4
+    are on one ISBN and copy 5 on the other. (title, copy number) is the key the librarian says out
+    loud and the one that survives a reprint: Kimball's durable key, in a library. Most titles in the
+    full log are never numbered at all, so the sheet cannot tell their copies apart. That is a
+    question for the librarian, not a guess (00's list), and the learner writes it down.
+
+    THE SURROGATE, AND WHICH: a surrogate (an identity column) is what the loans point at; it never
+    replaces the natural key, which keeps its UNIQUE. Identity bigint against uuid: one line each,
+    on size and on where ids are made (a uuid when rows are created in more than one place before they
+    meet). GENERATED ALWAYS refuses an id typed by hand; gen_random_uuid() is built into PostgreSQL,
+    no extension.
+
+    THE ISBN AS A VALUE: text, never a number. Cast to bigint, an ISBN-10 loses its leading zero
+    and one ending in X is refused. A CHECK on its shape is Series 1 · 40's domain, on a new column;
+    the check digit is the application's. PostgreSQL ships an isn extension with ISBN types: available
+    in stock 16.2, not installed, and the course does not use it. Say so in one line.
+
+    TWO LEVELS OR THREE: title and copy, with the ISBN on the copy, answers every question the brief
+    asks. Edition earns a table of its own when something is true per edition and shared by its
+    copies (the year, the publisher, "superseded by"): today the sheet records only the ISBN and a
+    note. Do not crown title + edition + copy as right. Say when two levels are enough.
+
+    FORWARD, ONE LINE EACH: the durable key comes back in Series 3 · 35, where a Type 2 change
+    gives one customer several rows, and in Series 3 · 42, where several systems each bring their
+    own key.
+
+    THE CHECKS IT ADDS to courses/datamodeling/checks/series2.sql, in words (ANSWERS):
+      "a copy is counted once, whatever its ISBN": the library owns 5 copies of Dune.
+      "a copy has the number the library gave it": copy 3 of Dune is on the shelf on 2026-07-21; its
+        last borrower was Danny O'Shea (05-30 to 06-21).
+      "two editions are two books": on 2026-06-20 both editions of The Pragmatic Programmer are out.
+      "a book with no ISBN is still a copy": Riverside: A Local History, lent twice.
+    They read the title and copy views, so a two-level and a three-level schema both pass. The copy
+    view must carry the library's copy number for the second check (see K).
+
+    THE DATA — WHICH, AND HOW. library_s.lending_log, the brief's 26 rows, for the four cases above;
+    library_s.lending_log_full, read only, for how far they go. The learner reloads their own schema
+    in practice.* with INSERT ... SELECT. We ship no normalised library tables. Never Northwind.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with the
+    Riverside Library installed by DataZeus's own datasets/scripts/academy-library-install.groovy at
+    scale S, the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - book (isbn PRIMARY KEY) refuses the 26 rows (null value in column "isbn", 23502). Without
+        the no-ISBN rows it loads 10 books: 2 called Dune, 2 called The Pragmatic Programmer.
+      - Dune: 8 loans over 5 copies and 2 ISBNs, copies 1-4 on 9780441013593, copy 5 on
+        9780593099322. On 2026-07-21 copies 1, 2, 4 and 5 are out and copy 3 is in.
+      - '0585965056'::bigint gives 585965056; '020161622X'::bigint is refused (22P02). An identity
+        bigint takes 8 bytes, a uuid 16; typing an id into GENERATED ALWAYS is refused (428C9).
+      - Full log: of 2,832 titles, 102 have two ISBNs; the notes call 42 a new or revised edition,
+        32 a reprint of the same book, and 28 say nothing. No ISBN is on two titles. 84 titles (402
+        loans) have no ISBN. 221 ISBN-10s, all starting with 0, and 2,633 ISBN-13s; 20 end in X.
+      - Copy numbers, full log: 473 titles number their copies (1,144 numbered copies, up to 5 per
+        title); in 101 of the 102 two-ISBN titles the numbers run across both ISBNs, as with Dune.
+        2,356 titles are never numbered.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - UUID or integer as the surrogate — 169,692 views over 10 questions.
+          "PostgreSQL using UUID vs Text as primary key" (54,477)
+          "The differences between INT and UUID in MySQL" (48,238)
+          "What is the performance hit of using a string type vs a uuid type for a UUID primary
+            key?" (28,425)
+        HERE: one line each, on the copy table; uuid as a type, never as text; the choice matters
+        less than keeping the natural key UNIQUE beside it.
+      - ISBN-10 against ISBN-13, the X, checking it before storing — 22,616 views over 3 questions.
+          "Is there a way to check if an ISBN number is a valid number before storing into the
+            database" (10,611)
+          "regex differentiating between ISBN-10 and ISBN-13" (8,111)
+          "Can a valid 13-digit ISBN have 'x as one of characters?" (3,894)
+        HERE: 020161622X and the bigint cast; text with a shape CHECK, the check digit elsewhere.
+      - The ISBN as the key of a book; the book against its copies — 19,303 views over 3 questions.
+          "ORM: OneToOne mapping on Non Primary-Key Join column - Book and Inventory mapped by ISBN"
+            (14,823)
+          "correct way to model isbn number in j2ee app" (2,704)
+          "Books database. ISBN or serial number as primary key" (1,776)
+        HERE, the core: the ISBN identifies an edition; a copy is a thing on a shelf.
+      Left out: ORM mapping and framework annotations, and UUID performance benchmarks on other
+      engines: not this decision.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate Series 1 · 15 in two lines (one row per what, then what makes it unique), because
+        this episode reverses the order of the question.
+      3: one row through the model first: Danny O'Shea's Dune, copy 3, 05-30 to 06-21. Which title,
+        which edition, which copy, and which key finds it.
+      7: a two-level and a three-level model agree on Dune copies 1 to 4 and part on copy 5 and
+        The Pragmatic Programmer: show both.
+      10-11: "how can one book have two ISBNs?" is answered by the sheet's own notes (a reprint,
+        an edition); the bigint cast and GENERATED ALWAYS are run on 16.2, not assumed.
+      36/82: every figure above is asserted by the spec before the prose quotes it.
+      K: copy numbers are 10's; the loan's own key is 15's; the second branch is 60's.
+
+    YOUR TURN: make "how many copies of Dune?" and "who has copy 3?" both answerable on your own
+    schema, decide whether edition earns its own table, and write down the question for the
+    librarian about copies with no number.
+    CARDS: a natural key identifies something: which thing?; the ISBN as an edition's key; the
+    durable key against the surrogate; identity against uuid; why an ISBN is text.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:answers
       build:library
       cards
       dataset: library
-      check suite: series2/LibraryChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series2.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

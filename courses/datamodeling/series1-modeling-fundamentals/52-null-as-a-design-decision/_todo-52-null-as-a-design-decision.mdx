@@ -14,30 +14,171 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: decide what an empty cell is supposed to mean, before declaring it.
-    MODELS: nullable column vs missing row vs separate table; state encoded as absence.
+    GOAL: decide what an empty cell is supposed to mean before declaring it, and give each meaning
+    its shape: a nullable column, a row that does not exist yet, or a table of its own.
+    MODELS: the meanings of an empty cell (an optional value; a fact not there yet; a fact that
+    does not apply to this kind of row; a value that exists but was not recorded); nullable column
+    vs missing row vs separate table; a rule that says which rows may leave the cell empty; a
+    stand-in value (0, an empty string) used instead of NULL.
+    BUILDS ON: Series 1 · 10 (the circle at the end of a line: an optional relationship, drawn; here
+    it becomes a column or a row) and 50 (NOT NULL where the business requires a value; this asks
+    what the cells left nullable mean). Restate in one line what Learn SQL, Series 1 · 45 taught: in a
+    query a NULL is unknown, so "= NULL" never matches. That is what NULL does to a query; this
+    episode is whether the column should allow it at all. Each lesson names the other.
 
-    Northwind material, measured:
-      - ShippedDate NULL means NOT SHIPPED YET — a state, encoded as absence.
-      - Fax is NULL for 7 customers: genuinely optional.
-      - Customers.Email is NULL for ALL 25: a column nobody fills. Should it exist at all?
-      - ReportsTo NULL marks the top of the hierarchy.
-    COST beat: every nullable column is a branch in every query that ever touches it.
+    ONE EMPTY COLUMN, THREE MEANINGS. Orders.ShippedDate is empty on 468 orders: 105 Open (not
+    shipped yet), 175 Cancelled (it never will be: the date does not apply), and 188 marked Shipped.
+    For those 188 the shipment happened (every one has a Shipped change in OrderStatusHistory and a
+    Sale stock movement), but the date was not recorded. Same cell, three meanings, and the cell alone
+    cannot tell them apart. Here Status already says which, so the model's job is a rule that makes
+    the empty cell agree with the status.
 
-    YOUR TURN: for every nullable column, one comment: optional value, fact not there yet, or a different kind of thing.
-    CARDS: the three meanings of an empty cell; state hidden as absence (ShippedDate).
+    THE RULE THAT SAYS WHEN THE CELL MAY BE EMPTY. "An order that has not shipped has no ship date"
+    (CHECK ("Status" = 'Shipped' OR "ShippedDate" IS NULL)) loads all 10,000 real orders. The
+    stricter "a shipped order has a ship date" refuses the load at order 268. In Series 1 the
+    business's history loads whole (FITS): the model keeps the rule reality agrees with and writes
+    down that 188 dates are unknown, rather than inventing them. Series 2 · 05 meets the other case,
+    rows set aside so a correct rule can stand; one line here.
+
+    DOES NOT APPLY: A DIFFERENT KIND OF ROW. StockMovements.OrderID is empty on exactly the 4,222
+    receipts and 200 adjustments, and filled on every sale and return. Two shapes: one table, with a
+    CHECK saying the order is there exactly for sales and returns (it loads all 29,264 movements, and
+    refuses a receipt with an order and a sale without one), or a separate table for the movements
+    that belong to an order, Series 1 · 35's subtype, said in a line. One table keeps one rule; two
+    tables make stock on hand (32) read both.
+
+    A ZERO THAT MEANS "DOES NOT APPLY". Employees.CommissionRate is never NULL: 16 employees, from the
+    chief executive to the warehouse operatives, carry 0.0000, and none of them has ever taken an
+    order. A zero is a value, and every figure counts it: the average rate is 0.0107 over all 29
+    employees and 0.0238 over the 13 on commission. NULL would stop the zero pretending; a table of
+    commission terms for the staff they apply to removes the question (35 again). The same for an
+    empty string: Company S never stores one (not in any of its 66 text columns); missing is NULL.
+
+    THE MISSING ROW. The same 468 orders have no row in Invoices: an invoice is a row that exists once
+    there is something to invoice, not a nullable invoice date and amount on Orders. Invoices.PaidDate
+    is empty on 281 invoices, not paid yet: a nullable date on the invoice, or a payments table (a
+    missing row) if one invoice can be paid in parts. The business question decides, and the lesson
+    says which question.
+
+    THE OPTIONAL VALUE, AND THE COLUMN NOBODY FILLS. Customers.Region is empty on 105 of 120
+    customers because only Brazil, Canada and the USA use one: optional, and 50 already refused NOT
+    NULL on it, so one line here. Customers.Fax is empty on all 120, and four more columns of Company
+    S are empty on every row. A column with no business sentence behind it does not go into the
+    learner's model at all; judging the shipped one is 57's.
+
+    KEYS ARE NEVER EMPTY; A FOREIGN KEY MAY BE. A primary key column is NOT NULL, part of a composite
+    key included; if part of a key can be unknown, it is not the key. A foreign key column may be
+    empty and then needs no parent: the honest form of "zero or one" (10's circle).
+    Employees.ReportsTo is empty on one row, the chief executive, the top of the tree. The alternative
+    is a table of reporting lines with one row per employee who has a manager: the missing row.
+    Declaring the foreign key itself was 45's.
+
+    THE COST (beat 4). A nullable column leaves every later reader asking "empty means what?", and
+    every query that touches it must answer; a separate table answers it once and costs a join on
+    every read; a stand-in zero costs nothing until somebody averages it.
+
+    THE CHECKS THIS EPISODE ADDS to courses/datamodeling/checks/series1.sql (FITS only), each named
+    after the business rule and read through the learner's views:
+      - Every order loads, shipped or not: 10,000, the 468 with no ship date included.
+      - Every stock movement loads, with or without an order: 29,264.
+      - Every invoice loads, paid or not: 9,532, 281 of them unpaid.
+      - Every employee loads, the one who reports to nobody included: 29.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: Orders, OrderStatusHistory,
+    Invoices, StockMovements, Employees, Customers. The decisions are in the learner's model in
+    practice.*, loaded from it with INSERT ... SELECT; every real row must still fit.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - Orders: 10,000. ShippedDate is empty on 468: all 105 Open, all 175 Cancelled, and 188 of the
+        9,720 Shipped. The same 468 orders have no invoice; the other 9,532 have one each.
+      - The four rows to show first: order 7619, Open, ordered 2024-01-03 (the oldest open one);
+        order 46, Cancelled, 2020-01-11; order 268, Shipped with no date, 2020-03-01; order 1, ordered
+        2020-01-01 and shipped 2020-01-05.
+      - The 188 run from 2020-03-01 to 2024-10-29; each has a Shipped row in OrderStatusHistory and a
+        Sale stock movement.
+      - CHECK ("Status" = 'Shipped' OR "ShippedDate" IS NULL) loads all 10,000 orders. CHECK
+        (("Status" = 'Shipped') = ("ShippedDate" IS NOT NULL)) refuses the load at order 268 and loads
+        nothing.
+      - StockMovements: 29,264. OrderID is empty on 4,422: all 4,222 Receipts and all 200
+        Adjustments; filled on all 24,536 Sales and 306 Returns. The CHECK tying the order to the
+        type loads all 29,264, refuses a Receipt with an order and a Sale without one.
+      - Employees: 29; ReportsTo empty on 1 (the chief executive). CommissionRate is never empty: 13
+        above zero (0.03 or 0.01), 16 at 0.0000, none of whom takes an order. Average 0.0107 over 29,
+        0.0238 over the 13.
+      - Invoices.PaidDate empty on 281 of 9,532 (the oldest unpaid dated 2024-05-15).
+        Customers.Region empty on 105 of 120. Of the 61 nullable columns, 13 hold a NULL and 5 are
+        NULL on every row. No empty string in any of the 66 text columns.
+      - CHECKED ON POSTGRESQL 16.2 (scratch tables, dropped): a composite PRIMARY KEY refuses (1, NULL)
+        and marks both columns NOT NULL; a nullable foreign key takes NULL with no parent and refuses
+        99, which has none.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Can a foreign key be NULL, and is a nullable one bad practice? — 239,091 views over 3
+        questions.
+          "Nullable Foreign Key bad practice?" (94,787)
+          "Can Foreign Key be null?" (80,027)
+          "how to pass a null value to a foreign key field?" (64,277)
+        HERE: yes, and it needs no parent. Then the real question on two columns: ReportsTo's empty
+        cell means "nobody" (fine as it is); StockMovements.OrderID's means "another kind of row",
+        the one that may want a rule or its own table.
+      - Can part of a primary key be NULL? — 278,432 views over 3 questions.
+          "What's wrong with nullable columns in composite primary keys?" (148,585)
+          "Can't insert null into primary key field" (77,594)
+          "NULL permitted in Primary Key - why and in which DBMS?" (52,253)
+        HERE, one line: never on PostgreSQL, composite keys included; an order line whose product is
+        not known yet is not yet an order line.
+      - NULL, or a stand-in value such as 0 or "Unknown"? — 100,404 views over 2 questions.
+          "What are the pros and cons of using NULL values in SQL as opposed to default values?"
+            (60,271)
+          "C# Enums: Nullable or 'Unknown' Value?" (40,133)
+        HERE: CommissionRate's 0.0000 on 16 employees, and the two averages it produces.
+      Left out: changing an existing column's nullability (2,509,081 views over 7 questions, e.g.
+      "Altering a column to be nullable" (837,582)): the ALTER TABLE syntax is Learn SQL, Series 2's,
+      and changing a live table is Series 2 · 50's. UNIQUE with NULLs ("Create unique constraint with
+      null columns" (277,144), "How can I allow NULL in a UNIQUE column in PostgreSQL?" (113,690)):
+      Series 1 · 50 answers it. NULL in a query: Learn SQL, Series 1 · 45. Most of this key's list
+      is about nullable types in programming languages (C#, TypeScript, Java, Kotlin): off-topic,
+      dropped.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate in a line 10's circle (an optional end) and Learn SQL 1 · 45's one fact (a NULL
+        compared with anything is unknown), because the decision stands on both.
+      3: four orders first (7619, 46, 268, 1), one per meaning; then the 10,000.
+      7: the strict and the loose ship-date rules agree on 9,812 orders and part on 188, order 268
+        first. The zero and the NULL part on the average commission: 0.0107 against 0.0238.
+      10-11: a key column never NULL, a nullable foreign key, a CHECK on whether a cell is empty:
+        each run on 16.2 before the lesson says it.
+      74: the surprise, told forward: "Shipped", with no ship date, 188 times. The setup (the status
+        says shipped), what the strict rule will do and why, the run refused at order 268, then the
+        honest model.
+      K: NOT NULL on Region is 50's decision, the circle is 10's, the separate table for "does not
+        apply" is 35's subtype, the foreign key's declaration is 45's: each restated in a line,
+        none taught again.
+
+    YOUR TURN: for every nullable column of the learner's model, a comment naming what its empty
+    cell means (optional, not yet, does not apply, or not recorded); for each "does not apply",
+    either a CHECK that says which rows may leave it empty or a separate table for the rows it applies
+    to; then rebuild schema.sql and reload: every real row still fits.
+    CARDS: the meanings of an empty cell; nullable column, missing row or separate table, and the
+    question that picks one; a zero or an empty string pretending to be a value; why a key is never
+    NULL and a foreign key may be. Scenarios both ways: "an employee with no manager", "a product
+    with no supplier yet", "an invoice not paid yet".
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:fits
       build:schema.sql
       cards
       dataset: northwind:model
-      check suite: series1/NorthwindModelChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series1.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

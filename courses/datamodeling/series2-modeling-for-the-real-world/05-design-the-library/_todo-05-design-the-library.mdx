@@ -14,24 +14,130 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: produce a first schema from nothing but a brief and a spreadsheet, and load the spreadsheet into it.
-    MODELS: everything from Series 1, applied with no answer key; set-aside rows.
-    BUILDS ON: all of Series 1; Series 1 · 50 for the opposite of this episode's rule-vs-data case.
+    GOAL: produce a first library schema from nothing but the brief, 00's three lists and the
+    spreadsheet; load the spreadsheet into it; and set aside, for a person, the row that breaks a
+    rule that is right.
+    MODELS: everything from Series 1, applied with no answer key; the views of fixed name and shape
+    as the model's interface; the load as the test; set-aside rows; commit before reveal.
+    BUILDS ON: all of Series 1, and 00's lists. Series 1 · 50 met the opposite case: a rule the real
+    rows refused (NOT NULL on Region, which 105 of 120 customers lack) was the rule's fault, so the
+    rule changed. Here the rule is right and the data is wrong, so the row goes and the rule stays.
+    Series 1 modelled a business whose tables already existed; this is the first model with nothing
+    behind it. That is how it goes past it.
 
-    The acceptance suite (series2/LibraryChecks.groovy) grades through views the learner
-    writes, never through their table names. Any model that passes is correct.
-    FITS: all 26 rows of lending-log.csv must land. One cannot land honestly: "The Illustrated
-    Riverside" is "reference only — do not lend", yet Priya borrowed it (2026-05-05 to 05-12).
-    In Series 1 · 50 the RULE was wrong and changed; here the rule is right and the DATA is wrong —
-    so the row is set aside for a person, and the rule stays. Name that contrast out loud.
+    THE FIRST CUT, DELIBERATELY EARLY, so the rest of the series attacks the learner's own model
+    while they remember making it. Draw first, in the ER Diagram tab (PlantUML, authored as text),
+    then the DDL of their library schema in practice.*, then the load: INSERT ... SELECT from
+    library_s.lending_log, the spreadsheet's 26 rows, so the load is the test (FITS).
 
-    YOUR TURN: draw and build your first library schema, add the four views, load the spreadsheet — and set aside the lent reference-only book.
-    CARDS: wrong rule vs wrong data: which one you change, with examples of each.
+    DO NOT RESCUE THEM. Nearly everyone ships one book table here. Let them: 10 is where that bill
+    comes due, on their own schema. The views below already ask for a title and a physical copy
+    separately; that is the strongest hint in the series and is meant to be. The lesson does not
+    explain it.
+
+    THE ROW THAT CANNOT LAND HONESTLY: The Illustrated Riverside, "no ISBN; reference only - do not
+    lend", which Priya Nair borrowed from 2026-05-05 to 05-12. The rule is right (the librarian says
+    so, and the book is fragile); the row is wrong. So it is set aside, kept with its reason for a
+    person to look at, and the rule stays. Say the contrast with Series 1 · 50 out loud. At 05 the
+    rule may live in the load (the INSERT ... SELECT skips the row and records it); where a rule like
+    this should live is 27's decision.
+
+    THE INTERFACE: VIEWS OF FIXED NAME AND SHAPE. The checks never read the learner's tables. They
+    read views the learner writes at the end of their schema: one row per title, per physical copy,
+    per member and per loan, for instance v_title (title_id, title), v_copy (copy_id, title_id,
+    isbn), v_member (member_id, email) and v_loan (loan_id, copy_id, member_id, borrowed,
+    returned). checks/series2.sql, not yet written, fixes the final names and shapes (10's "who has
+    copy 3?" needs the library's own copy number on the copy view). Two very different
+    schemas can both pass. It is also the first time the learner meets a model with an interface
+    apart from its tables: say so; it pays off in Series 3, where the star is loaded through views.
+
+    COMMIT BEFORE REVEAL: the learner commits their diagram and DDL, then sees three decisions we
+    made differently. Show them as excerpts, not our whole diagram, so the title-and-copy question
+    still bites at 10. Three the data argues for: the member's identity (the sheet has no member
+    number; email is unique per member, 10 of 10 here and 574 of 574 in the full log); the second
+    author as a row of its own rather than a column author2 (the next book may have three); and the
+    set-aside row, rather than a rule weakened to let it in.
+
+    WHAT 05 DOES NOT TAKE: two loans of one copy that overlap in time (27, with the rule that
+    refuses them), the shape of notes (42), a loan's states (17), member_status "left" (30).
+    Boundary: ETL & Data Pipelines owns loading in production (pipelines, reruns, backfills); here
+    the load is one INSERT ... SELECT, and it is the test.
+
+    THE CHECKS IT ADDS to courses/datamodeling/checks/series2.sql, in words:
+      FITS: all 26 rows are accounted for, 25 in the model and 1 set aside with its reason (the
+        reference-only loan); the 10 members and every loan come back through the views.
+      REFUSES, each with its pair: a loan by a member who does not exist / a member with no loans
+        still loads; a loan of a copy that does not exist / a copy never lent still loads; two
+        members with one email / one member with several loans still loads.
+      ACCEPTS, from the data: one member with two books out at once; a copy lent again after it came
+        back; a title with no ISBN; a loan with no return date; a title with two authors, and room
+        for a third.
+      ANSWERS: which titles are entirely out today; what has this member borrowed, ever.
+
+    THE DATA — WHICH, AND HOW. library_s.lending_log, the brief's 26 rows, installed into DataPallas's
+    PostgreSQL by datasets/scripts/academy-library-install.groovy from the Seed Data tab, read only.
+    The learner's library schema is their own, in practice.*, loaded from it with INSERT ... SELECT.
+    We ship no normalised library tables: they would be the answer key. Never Northwind.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with the
+    Riverside Library installed by DataZeus's own datasets/scripts/academy-library-install.groovy at
+    scale S, the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - 26 rows: 25 land, 1 is set aside: Priya Nair's loan of The Illustrated Riverside, 2026-05-05
+        to 05-12, the only loan of a reference-only book (in the full log too).
+      - Members: 10 names and 10 emails, none shared, nobody with two (574 and 574 in the full log,
+        none shared): email is the identity the sheet offers.
+      - The sheet tells 15 copies apart by title, ISBN and copy_note: Dune 5, The Pragmatic
+        Programmer 2, every other title 1.
+      - The accepts are in the data. On 2026-07-21 four members hold two books each (Aisha Rahman,
+        Elena Fischer, Rosa Delgado, Tom Béres); Dune copies 1, 2 and 3 and Riverside: A Local History
+        were each lent twice, one loan after the other; 11 loans are open; 2 titles have no ISBN; 3
+        have a second author.
+      - The answers on 2026-07-21: 7 titles are entirely out (Dune Messiah, Good Omens, Riverside: A
+        Local History, Sapiens, The Silk Roads, The Very Hungry Caterpillar, Where the Wild Things
+        Are), counting a title with no copy number as one copy; Dune has 4 of its 5 out. Sarah
+        Okonkwo borrowed 3 books in the 26 rows (41 in the full log).
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - A library's database, designed from nothing — 34,982 views over 10 questions.
+          "Database schema for a library" (15,247)
+          "ER-Diagram and SQL DDL for a library database" (5,500)
+          "Database design of a full-featured personal library system, linking titles, authors,
+            serieses, notes, and tags" (3,885)
+        HERE, the core: the learner's own answer, loaded and checked, instead of a schema handed
+        over.
+      - From one spreadsheet to tables — 14,733 views over 9 questions.
+          "Create MySQL table from xls spreadsheet" (4,696)
+          "Database : best way to model a spreadsheet" (4,390)
+          "Store spreadsheet kind of data in SQL Database" (3,343)
+        HERE: one table per sheet is the move not to make; the sheet's rows are the FITS proof,
+        loaded into the model with INSERT ... SELECT.
+      Left out: Excel, Access and PowerPivot mechanics, and the design of a music collection: not
+      this decision. A small topic on Stack Overflow, about 50,000 views in all: keep the lesson on
+      the learner's own design.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate Series 1 · 50 in two lines (a rule the real rows refuse may be the rule's fault),
+        because the set-aside row is its mirror.
+      3: one row through the whole model first (Sarah Okonkwo's Dune, copy 1, 2026-06-02 to 06-20):
+        which tables it lands in. Then all 26.
+      7: a model where "reference only" is only a note and one where it is a rule agree on 25 rows
+        and part on Priya's loan.
+      74: the set-aside row, its own moment, told forward: the load is about to refuse one row, here
+        is why, run it, then decide who is wrong, the rule or the row.
+      K: overlapping loans of one copy are 27's, title against copy is 10's: 05 takes neither.
+
+    YOUR TURN: draw and build the first library schema, write the four views, load the 26 rows with
+    INSERT ... SELECT from library_s.lending_log, and set aside the lent reference-only book with its
+    reason. Commit before the reveal.
+    CARDS: wrong rule or wrong data, and which one you change (Series 1 · 50's Region, Priya's loan);
+    what a set-aside row keeps; a model's interface against its tables. Scenarios both ways.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       tab:er-diagram
@@ -41,7 +147,7 @@ published: false
       build:library
       cards
       dataset: library
-      check suite: series2/LibraryChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series2.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
       NAME THE TAB IN THE PROSE — "er-diagram".
    ========================================================================== */}

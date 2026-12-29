@@ -14,32 +14,171 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: enforce rules that span several rows, and decide where each rule should live.
-    MODELS: partial unique index, reshaping for enforceability, rules in the model vs in the application.
-    BUILDS ON: Series 1 · 50 — single-row constraints; these are the rules they cannot express.
+    GOAL: decide where a rule that spans rows or tables should live, and see what each place
+    really guarantees, on the library's own rules.
+    MODELS: a partial unique index; an exclusion constraint on a date range; reshaping the model so
+    a plain foreign key holds a rule; why a CHECK cannot look at other rows, and the function that
+    pretends to; a trigger and its race; the application, said out loud.
+    BUILDS ON: Series 1 · 45 and 50, where every rule sat on one row (NOT NULL, CHECK) or one line
+    between two tables (a foreign key). The brief's rules do not: "a copy can be out only once at a
+    time" compares a row with the other rows of its copy. Rules across rows are how it goes past
+    them. Uses 15 (a loan is an event with a period) and 25 (half-open periods).
 
-    Checks: two open loans on one copy; a loan of a reference-only book; a second renewal
-    while someone is waiting — each with its paired accept.
-    "One open loan per copy" three ways: UNIQUE(copy) WHERE returned IS NULL (PostgreSQL), a separate
-    current-loans table with a plain UNIQUE, and an application check. Say what each costs.
-    The honest ending: some rules belong in the application, and the model's job is to make that
-    decision visible, not to pretend every rule is a constraint.
+    THE BUSINESS RULES, IN THE BRIEF'S WORDS AND THE LIBRARIAN'S (78-79): a copy is out with one
+    member at a time; reference-only books are never lent; "they can renew once if nobody else is
+    waiting"; and 00's open question, "Can one member hold two copies of the same title at once?",
+    answered here.
 
-    YOUR TURN: enforce "one open loan per copy", and write down where that rule lives and why.
-    CARDS: where a rule should live: reshape the model, a partial unique index, a cross-table check, or the application.
+    THE PLAIN FORM FIRST (3): "one OPEN loan per copy". A unique index on the copy, only where the
+    loan is not returned. It loads the 26 rows, refuses a second open loan of Dune copy 4 (Elena
+    Fischer has it) and accepts one of copy 3 (on the shelf). 17 already used one (one return per
+    loan) and left "where a rule that spans rows lives" to this episode: restate the tool in a
+    line, and teach the choice of place here. 30 restates it again for soft deletes.
+
+    THE TWO READINGS PART ON TWO ROWS (7). "One open loan" looks only at now. "No two loans of one
+    copy overlap in time" looks at all of it. On the brief's 26 rows they part on exactly two:
+    The Silk Roads (Sarah Okonkwo 07-01 to 07-19, Aisha Rahman from 07-08) and Good Omens (Danny
+    O'Shea 07-02 to 07-20, Sarah Okonkwo from 07-16). Neither title has a copy number. The open-loan
+    index accepts both, because the first loan of each is back now; the overlap rule refuses both.
+    So which is it: one copy lent twice at once (the rows are wrong, set aside as at 05), or two
+    copies the sheet never told apart (then they are copies 1 and 2)? A question for the librarian,
+    10's question about unnumbered copies coming back. Either answer keeps the rule; the data
+    alone cannot choose. These two rows were not planted: say so, it is what real data does.
+
+    THE OVERLAP RULE ON POSTGRESQL 16.2, run before it is said (10-11): an exclusion constraint,
+    EXCLUDE USING gist (copy WITH =, period WITH &&), with the period a daterange from borrowed to
+    returned, open while the book is out, half-open as 25 chose. Without the btree_gist extension
+    PostgreSQL refuses it: an integer has no gist operator class. btree_gist ships with stock
+    16.2 and is marked trusted, which in PostgreSQL lets a role with CREATE on the database install
+    it; the read-only role used for these figures could not, so that form was not run here (see
+    K). The form that needs no extension, int4range(copy, copy, '[]') WITH =, was run: it loads 24
+    of the 26, refuses the two overlaps, and accepts a copy lent again on the day it came back
+    (half-open). Pick ONE for the lesson (72): the btree_gist form if DataPallas's learner can
+    install it, the other if not.
+
+    REFERENCE-ONLY, FOUR PLACES, each run:
+      A CHECK with a subquery: PostgreSQL refuses to create it (17 met that refusal; one line).
+      A CHECK that calls a function: it refuses Priya Nair's loan of The Illustrated Riverside, then
+        says nothing when Sapiens is made reference-only with its two loans already in: a CHECK is
+        checked on the row being written, never again. It looks like a rule and is not one.
+      RESHAPE: the copy carries "lendable", the loan carries it too with a CHECK that it is true, and
+        a composite foreign key (copy, lendable) ties them: a plain constraint now holds the rule.
+        It refuses the loan, and refuses making a lent Sapiens reference-only. That second refusal
+        is the cost (beat 4): the rule as written does not know time; was "reference only" true
+        then, or is it true now? 25's question, on a rule.
+      THE APPLICATION, said out loud: the honest place for a rule the database cannot see.
+
+    THE TRIGGER AND ITS RACE, ITS OWN MOMENT, told forward (74): a trigger that looks for an open
+    loan of the copy refuses a second one in one session. Two librarians at two desks, at the same
+    moment: both loans commit, and one copy is out twice. Run it with two sessions. Then the same
+    with the partial unique index: the second desk waits for the first to commit and is refused.
+    A constraint or an index holds under concurrency; a trigger that reads other rows does not,
+    unless it locks the copy first (named, not run here).
+
+    "TWO COPIES OF ONE TITLE AT ONCE?" The data never shows it (no member ever held two loans of
+    one title at once, in 13,993 loans). If the librarian says no, the title is not on the loan,
+    so the rule spans two tables: carry the title onto the loan under a composite foreign key (copy,
+    title), then exclude (member, title, period). Run: a second copy of the same title to the same
+    member is refused, another member is accepted, a loan naming the wrong title for its copy is
+    refused. If she says yes, there is nothing to build. The lesson takes the answer the owner
+    fixes when it is written.
+
+    "RENEW ONCE IF NOBODY IS WAITING": there are no rows for "waiting" yet. Said out loud: the
+    application's, until 60's reservations make waiting rows; then it is a rule across tables like
+    the ones above. The second renewal itself is 17's.
+
+    Boundary: Data Ops owns running constraints on a live database (adding one to a table already
+    full of rows, locks); this course designs where the rule lives. Writing the queries is Learn
+    SQL's.
+
+    THE CHECKS IT ADDS to courses/datamodeling/checks/series2.sql, in words (REFUSES, each paired):
+      "a copy is out with one member at a time": a second open loan of Dune copy 4 is refused; an
+        open loan of Dune copy 3 still loads.
+      "two loans of one copy never overlap": a loan of a copy inside another loan's period is
+        refused; the same copy lent again on the day it came back still loads.
+      "a reference-only book is never lent": a loan of The Illustrated Riverside is refused; a loan
+        of a lendable copy still loads.
+      "one member holds one copy of a title at a time", only if the lesson's librarian says so: a
+        second copy of Dune to the same member is refused; another member still gets one.
+    They read the copy and loan views; no check names a table, an index or a constraint.
+
+    THE DATA — WHICH, AND HOW. library_s.lending_log, the brief's 26 rows, loaded into the learner's
+    own schema in practice.* as at 05; library_s.lending_log_full, read only, to show the two
+    overlaps are the only ones. The race needs two sessions, each holding its transaction open.
+    Never Northwind.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with the
+    Riverside Library installed by DataZeus's own datasets/scripts/academy-library-install.groovy at
+    scale S, the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - Overlaps, counting a title with no copy number as one copy: 2 in the 26 rows (The Silk
+        Roads, Good Omens). Full log: none on the 473 titles that number their copies, and those 2
+        are the only ones on the 2,356 that never do. No member ever had two loans of one title at
+        once. The reference-only book was lent once, in both logs.
+      - Partial unique index on open loans: 26 of 26 load; a second open loan of Dune copy 4 is
+        refused (23505); an open loan of Dune copy 3 is accepted.
+      - EXCLUDE (copy WITH =, period WITH &&) without btree_gist: refused, "data type integer has no
+        default operator class for access method "gist"" (42704). btree_gist 1.7 ships, trusted,
+        not installed; CREATE EXTENSION refused for the read-only role (42501). The int4range form:
+        24 of 26 load, the 2 overlaps refused (23P01).
+      - CHECK with a subquery: "cannot use subquery in check constraint" (0A000). Function CHECK:
+        refuses Priya's loan (23514), then 2 Sapiens loans break it unnoticed. Composite foreign
+        key: refuses the loan (23503) and the change to Sapiens (23503; with ON UPDATE CASCADE,
+        23514).
+      - Trigger: refuses in one session (P0001); two sessions at once both commit an open loan of
+        one copy. Partial unique index: the second session waits, then is refused (23505).
+      - Title carried on the loan: a second copy of the same title to the same member refused
+        (23P01), another member accepted, a wrong title for the copy refused (23503).
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Stop two date ranges of one thing overlapping — 72,187 views over 9 questions.
+          "What does exclusion constraint `EXCLUDE USING gist (c WITH &&)` mean?" (45,390)
+          "SQL CHECK constraint to prevent date overlap" (8,335)
+          "Postgres check for timestamp range overlap in table rows" (3,907)
+        HERE, the core: one copy, two loans, one exclusion constraint; why a CHECK cannot do it.
+      - Unique among some rows only — 10,359 views over 3 questions.
+          "Add constraint to make column unique per group of rows" (6,923)
+          "Exclusion constraint for unique constraint, is there a difference?" (2,847)
+          "Hibernate Unique Indices with condition" (589)
+        HERE: one open loan per copy, the partial unique index, and where it and the exclusion
+        constraint part (the two rows).
+      - Constraint or trigger, and a rule across two tables — 2,523 views over 3 questions.
+          "Postgres trigger to check date overlap with already existing records" (907)
+          "Prevent INSERT if time overlap in PgSQL without trigger" (898)
+          "Exclusion constraint across two tables" (718)
+        HERE: the race, and the title carried onto the loan. A small group on Stack Overflow: the
+        lesson leads with the overlap, not with this.
+      Left out: Django and Hibernate mappings, SQL Server equivalents: not this decision.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      3: one open loan per copy first, on Dune copy 4; then overlaps over time.
+      7: "one open loan" and "no overlap" part on The Silk Roads and Good Omens: show both rows.
+      10-11: every refusal above was run on 16.2, including the one that needs an extension; the
+        btree_gist form must be run by the spec where the learner's role can install it.
+      74: the race: two sessions, a trigger, one copy out twice. Its own moment, told forward.
+      K: the second renewal is 17's, and 17 already used a partial unique index and met the
+        CHECK-subquery refusal: restate both, do not re-teach them. Overlapping membership periods
+        use this tool (25 pointed here); 30 restates the index; reservations are 60's.
+
+    YOUR TURN: put each of the brief's rules where you decide it lives in your schema: one loan per
+    copy at a time (open-only or over time, after you decide what the two overlapping rows mean),
+    reference-only never lent, and one copy of a title per member if your librarian says so. Run
+    the race against your choice.
+    CARDS: which place holds which rule (index, exclusion, reshaped key, trigger, application); why
+    a CHECK cannot see other rows; the trigger race; open-only against over-time. Scenarios both ways.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
-      cloudbeaver
       check:refuses
       build:library
       cards
       dataset: library
-      check suite: series2/LibraryChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series2.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

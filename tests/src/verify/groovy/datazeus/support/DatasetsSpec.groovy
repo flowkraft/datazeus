@@ -84,7 +84,21 @@ class DatasetsSpec extends Specification {
 
     static final List<String> TRACKS = ["learnsql", "datamodeling", "datawarehousing", "etlpipelines", "dbt"]
 
-    /** Series that run on classic Northwind, and nothing else. */
+    /**
+     * Series that run on classic Northwind, and nothing else.
+     *
+     * CHANGED 2026-12-11 (owner): Data Modeling Series 1 is no longer here; it runs on Northwind
+     * Company S. It was here for the classic file's missing keys and empty tables, but measured
+     * side by side the classic file could not carry several of its episodes: 3 employees and one
+     * manager (1 · 10), an empty EmployeeTerritories (1 · 20), every order line at the product's
+     * current price (1 · 30, whose own minimum is a price change after an order), no history, and
+     * 2 to 5 orders per customer, so the load proofs caught almost nothing. Company S has all of
+     * them, Learn SQL Series 2 teaches it, and Data Modeling Series 3 already ran on it, so the
+     * learner's Series 1 model and Series 3 star now stand on the same rows. Company S declares its
+     * primary keys (no foreign key, UNIQUE or CHECK), so 1 · 57 judges a schema that declares its
+     * keys but not its relationships, and each key decision is committed before its DDL is opened.
+     * The full reasoning: courses/datamodeling/curriculum.yaml, "THE DATA".
+     */
     static final Map<String, String> CLASSIC_SERIES = [
         "learnsql/series1":
             "Learn SQL Series 1 is for beginners, and it is small enough to see every row: 25 customers, " +
@@ -94,11 +108,6 @@ class DatasetsSpec extends Specification {
             "Learn SQL Series 4 compares database engines on the SAME rows. DataPallas already installs " +
             "classic Northwind identically on every engine it supports (that is what NorthwindDataGenerator " +
             "was built for). Northwind Company installs on PostgreSQL, DuckDB and ClickHouse only.",
-        "datamodeling/series1":
-            "Data Modeling Series 1 is built on classic Northwind declaring NO keys or constraints and " +
-            "having empty tables (Territories, Region, demographics): the learner designs the keys, and " +
-            "1 · 57 reverse-engineers a schema that declares nothing. Northwind Company already declares " +
-            "its primary keys and checks, so the design work would be done before the learner starts.",
     ]
 
     /**
@@ -106,16 +115,31 @@ class DatasetsSpec extends Specification {
      * may use from it, and why. Anything else outside CLASSIC_SERIES is Northwind Company only.
      */
     static final Map<String, Map> CLASSIC_EPISODES = [
-        "datamodeling/series3 · 25": [sources: ["generated"], why:
-            "The random star in the classic file is judged here as 'a star somebody else built': its " +
-            "dim_time stops at day 28 of every month. The series itself runs on Northwind Company."],
-        "datamodeling/series3 · 30": [sources: ["generated"], why:
-            "The random star in the classic file is judged here: its fact_sales has no order number, " +
-            "which is what degenerate dimensions are about. The series itself runs on Northwind Company."],
         "datawarehousing/series2 · 25": [sources: ["northwind_tiny"], why:
             "TEMPORARY. The five sample cubes this episode reads ship with DataPallas on the classic file. " +
             "The plan is academy copies of those cubes on Northwind Company; when they exist, switch the " +
             "episode to them and delete this entry."],
+    ]
+    // "datamodeling/series3 · 25" and "· 30" were excused here until 2026-12-29: they judged the random star in
+    // the classic file as "a star somebody else built". They now judge their_star, which the lesson builds in
+    // plain sight from Northwind Company S on PostgreSQL (owner, 2026-12-29; curriculum.yaml, Series 3).
+
+    /**
+     * TEMPORARY. Test code written for a series BEFORE the series moved to Northwind Company, and
+     * not rewritten yet: CHECK 2 lets each path below open the classic file. The curriculum already
+     * says where the series runs; this list only says which code has not followed yet. An entry
+     * under which nothing opens the classic file any more fails, so it is deleted the day the
+     * rewrite lands.
+     */
+    static final Map<String, String> CLASSIC_CODE_TO_REWRITE = [
+        "src/verify/groovy/datazeus/datamodeling/series1/":
+            "Data Modeling Series 1 moved to Northwind Company S on 2026-12-11 (owner). The specs of its " +
+            "five draft lessons (00 to 20, all published: false) were written on classic Northwind, and " +
+            "are rewritten on Company S with those lessons.",
+        "src/koans/groovy/datazeus/datamodeling/series1/":
+            "Data Modeling Series 1 moved to Northwind Company S on 2026-12-11 (owner). Its check suite, " +
+            "NorthwindModelChecks, was written on classic Northwind, and is rewritten on Company S with " +
+            "the series' lessons.",
     ]
 
     /** The curriculum's `data.source` values that mean "the classic file". */
@@ -303,6 +327,7 @@ class DatasetsSpec extends Specification {
         def doc = CurriculumSpec.load(new File(CurriculumSpec.COURSES, track))
         def parents = classParents()
         def problems = []
+        def rewritesPending = [] as Set
 
         doc.series.each { s ->
             def key = seriesKey(track, s)
@@ -333,7 +358,9 @@ class DatasetsSpec extends Specification {
                             "  USE: KoanBase (or SchemaKoanBase) for koans, GateSpec for lesson specs."
                     } else if (!excusedFolders.any { rel.contains("/${it}/") }) {
                         def named = CLASSIC_NAMES.find { text =~ it }
-                        if (opens == "classic" || named) problems <<
+                        def toRewrite = CLASSIC_CODE_TO_REWRITE.keySet().find { rel.startsWith(it) }
+                        if ((opens == "classic" || named) && toRewrite) rewritesPending << toRewrite
+                        else if (opens == "classic" || named) problems <<
                             "${rel} opens the classic Northwind file (${opens == 'classic' ? chain : named}), but " +
                             "${key} is not one of the places it stays.\n" +
                             "  WHY: classic Northwind stays only where being tiny, keyless or installed on every " +
@@ -345,6 +372,10 @@ class DatasetsSpec extends Specification {
                     }
                 }
             }
+        }
+        CLASSIC_CODE_TO_REWRITE.keySet().findAll { it.contains("/${track}/") && !(it in rewritesPending) }.each {
+            problems << "CLASSIC_CODE_TO_REWRITE lists ${it}, but nothing there opens the classic file any " +
+                    "more. Good: the rewrite landed, so delete the entry from DatasetsSpec."
         }
 
         when:
@@ -371,15 +402,8 @@ class DatasetsSpec extends Specification {
         def count = { String sql -> db.firstRow(sql)[0] as long }
         def problems = []
 
-        // Data Modeling Series 1: nothing declared, and the empty tables stay empty.
-        def constraints = count("SELECT count(*) FROM information_schema.table_constraints WHERE table_schema = 'main'")
-        if (constraints) problems <<
-            "main.* now declares ${constraints} constraint(s). ${CLASSIC_SERIES['datamodeling/series1']}"
-        ["Territories", "EmployeeTerritories", "Region", "CustomerDemographics", "CustomerCustomerDemo"].each { t ->
-            def rows = count("SELECT count(*) FROM main.\"${t}\"")
-            if (rows) problems << "main.\"${t}\" now has ${rows} rows; Data Modeling Series 1 is built on it being " +
-                    "empty. ${CLASSIC_SERIES['datamodeling/series1']}"
-        }
+        // (Data Modeling Series 1's checks, no declared keys and the empty tables staying empty, were
+        // here until 2026-12-11, when the series moved to Northwind Company S. See CLASSIC_SERIES.)
 
         // Learn SQL Series 1: the published numbers.
         [Customers: 25, Orders: 79, "Order Details": 193, Products: 20].each { t, want ->
@@ -387,14 +411,8 @@ class DatasetsSpec extends Specification {
             if (rows != want) problems << "main.\"${t}\" has ${rows} rows, not ${want}. ${CLASSIC_SERIES['learnsql/series1']}"
         }
 
-        // Data Modeling Series 3 · 25 and · 30: the two flaws of the star they judge.
-        def maxDay = count("SELECT max(day(date_key)) FROM main.dim_time")
-        if (maxDay != 28) problems << "main.dim_time now reaches day ${maxDay}, not 28. " +
-                "${CLASSIC_EPISODES['datamodeling/series3 · 25'].why}"
-        def orderCols = count("SELECT count(*) FROM information_schema.columns WHERE table_name = 'fact_sales' " +
-                "AND lower(column_name) LIKE '%order%'")
-        if (orderCols) problems << "main.fact_sales now has an order-number column. " +
-                "${CLASSIC_EPISODES['datamodeling/series3 · 30'].why}"
+        // (Data Modeling Series 3 · 25 and · 30 judged this file's random star, its 28-day dim_time and its
+        // fact_sales with no order number, until 2026-12-29. They now judge their_star, built from Company S.)
 
         when:
         failWithReasons(problems.collect { "The classic Northwind file changed: " + it } + (problems ? [

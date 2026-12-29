@@ -14,22 +14,130 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: recognise a BCNF violation, and defend a stopping point.
-    MODELS: determinant, BCNF, the practical stopping point.
-    BUILDS ON: Series 1 · 25 — 3NF; this is the step past it and the decision to stop.
+    GOAL: recognise a determinant that is not a key on the learner's own model, and decide where
+    to stop: split the table to reach BCNF, or stay at 3NF and guard the fact it repeats, and say
+    which in a review in one sentence.
+    MODELS: determinant; two candidate keys that overlap; BCNF against 3NF; a lossless split that
+    loses a rule (dependency preservation); the guarded repetition (a composite foreign key); 4NF,
+    named in one line.
+    BUILDS ON: Series 1 · 25 (functional dependencies, 1NF to 3NF, the update that goes
+    half-wrong) and goes past it: one form further, and the judgement to stop. Uses Series 2 · 10
+    (title, edition, copy; an ISBN is the key of an edition).
 
-    OPEN, decided with the owner: find a real BCNF-but-not-3NF case in the library domain (the brief
-    or the spreadsheet). Do not import a textbook example — that is the academic reflex this track
-    avoids. If none exists naturally, merge this episode into 40.
-    Scenario card: three models at different normal forms, and one question each breaks.
+    THE CASE IS IN THE LIBRARY'S OWN DATA, so no textbook example is imported. Copy numbers run per
+    title: Dune's copies 1 to 4 carry ISBN 9780441013593, and copy 5 is the 2021 film tie-in,
+    9780593099322. A copy is "Dune copy 5", and its ISBN decides its title. Two dependencies:
+    (title, copy_no) decides isbn, and isbn decides title. Two candidate keys, overlapping:
+    (title, copy_no) and (isbn, copy_no), both unique in the full log. Every column belongs to a
+    key, so a copy table holding all three is in 3NF; isbn decides something without being a key,
+    so it is not in BCNF. Any model that keeps the title (or title_id) beside the edition on a copy,
+    to hold "copy numbers are unique within a title", has this table.
 
-    YOUR TURN: find one determinant in your model that is not a key — or write why there is none.
-    CARDS: BCNF in one sentence; saying "far enough" in a review and defending it.
+    3NF BUT NOT BCNF, never the other way round. The library installer's own comment
+    (datasets/scripts/academy-library-install.groovy, the PLANTED S2 · 35 line) calls this case
+    "BCNF-but-not-3NF", which is backwards: BCNF is the stricter form, and every BCNF table is in
+    3NF. The lesson never repeats that wording; the comment is reported for fixing.
+
+    THREE DESIGNS, run on PostgreSQL 16.2 (checklist 10-11):
+      - Stay at 3NF, unguarded: copy(title, copy_no, isbn), key (title, copy_no). Copy 6 typed
+        with the tie-in's ISBN and the title "Dune (film tie-in)" is accepted, and one ISBN now
+        names two titles. 1 · 25's half-wrong update, one form up.
+      - Split to BCNF: edition(isbn, title) and copy(isbn, copy_no). No row is lost, but the rule
+        is: a second "copy 1" of Dune, on the tie-in edition, is accepted, so "who has Dune copy
+        1?" has two answers, and UNIQUE (title, copy_no) cannot be declared because title now lives
+        in the other table.
+      - Stay at 3NF and guard it: the copy keeps its title, and a composite foreign key ties
+        (isbn, title) to the edition's (isbn, title). It refuses the wrong title, refuses the
+        second copy 1, and still accepts copy 6 on the tie-in. The same shape with surrogate keys,
+        (edition_id, title_id) against the edition, holds too, with an edition that has no ISBN at
+        all: that is the form a model from 10 will have.
+
+    THE QUESTION THAT DECIDES IT is the librarian's, not the textbook's: how is a copy labelled on
+    its spine? If copies are numbered per title, as the data shows, the guarded 3NF table is the
+    better design and the split loses a rule. If they were numbered per edition (the tie-in's first
+    copy as its copy 1), the dependency would not exist and the split would lose nothing. Ask, as
+    00 taught. Normal forms follow from the business's rules, never the other way round.
+
+    "FAR ENOUGH", the sentence for a review: this table is in 3NF and not in BCNF on purpose;
+    isbn decides title, we keep the title here so copy numbers stay unique per title, and a
+    composite foreign key stops the two from disagreeing. A decision episode: the learner leaves
+    able to say that, and to say when they would split instead.
+
+    4NF, ONE LINE: two independent lists of one title (its authors, its classifications) on one
+    row repeat each other; kept in tables of their own, as 00 (author2) and 20 (the second axis)
+    led the learner to, there is nothing to fix. Named, not taught.
+
+    NO CHECK FOR THIS EPISODE, by the curriculum: the right answer depends on how the library
+    numbers its copies, which the learner asks rather than guesses. It is practised in the working
+    file (the review sentence written beside the copy table), the diagram and the cards.
+
+    THE DATA — WHICH, AND HOW. The learner's own library schema in practice.*, loaded from the
+    brief's lending-log.csv as in 05: Dune's five copies and The Pragmatic Programmer's two
+    editions are in its 26 rows. The other titles on two editions are in library_s.lending_log_full,
+    installed from DataPallas's Seed Data tab and read, never changed. The three designs run on a
+    throwaway copy of Dune's five copies.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    the Riverside Library installed by DataZeus's own academy-library-install.groovy at scale S, the
+    way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist 36,
+    82).
+      - The brief's 26 rows: Dune copies 1 to 4 on 9780441013593, copy 5 on 9780593099322; The
+        Pragmatic Programmer's copies named "1st edition" (020161622X) and "2nd edition"
+        (9780135957059).
+      - The full log: 3,506 copies lent at least once (title and copy_note), 2,832 titles, 2,854
+        ISBNs, 101 copies with no ISBN. No ISBN names two titles; no copy carries two ISBNs; 353
+        ISBNs sit on two or more copies (up to 5), so isbn is not a key of a copy; (isbn, copy_note)
+        is unique, the second candidate key.
+      - 102 titles have copies of two editions; in 101 of them the copies are numbered "copy N"
+        straight across both editions (All the Bitter Signals: copy 1 on one ISBN, copies 2 to 5
+        on another). Their copies were lent 1,203 times, each loan row repeating the pair.
+      - PostgreSQL 16.2 in scratch: the results of the three designs above, with a surrogate-key
+        version of the third.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - What BCNF adds to 3NF, and a real case of it — 388,628 views over 8 questions.
+          "Difference between 3NF and BCNF in simple terms (must be able to explain to an 8-year
+            old)" (227,401)
+          "What is the difference between 3NF and BCNF?" (82,360)
+          "Finding a relation in 3NF but not in BCNF" (26,276)
+        HERE, the core: Dune's five copies, an ISBN that decides a title without being a key.
+      - Getting to BCNF, and the rule the split loses — 173,405 views over 10 questions.
+          "Decomposing a relation into BCNF" (110,429)
+          "BCNF Decompositions and Lossless joins for Databases" (16,660)
+          "Decomposition that does not preserve functional dependency" (10,766)
+        HERE: one split, on the library, and the UNIQUE it can no longer declare; the guarded 3NF
+        table as the answer to "BCNF -- Impossible to achieve?". The decomposition algorithm on
+        letters is a textbook's exercise, not this lesson's.
+      Left out: functional dependencies themselves ("Functional dependency and normalization",
+      62,681; "Non trivial functional dependency in DBMS", 39,464), which are Series 1 · 25's;
+      dependency theory (closures, minimal covers, Armstrong's rules), a database theory course;
+      the denormalization questions under this key, Series 2 · 40's. Most questions above were
+      found under the 1-25 key as well as this one; BCNF is this episode's.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate in two lines what 1 · 25 taught (a functional dependency; 3NF) and what 10 found
+        (an ISBN is an edition's key).
+      3: Dune's five copies first, three columns; then the 102 titles in the full log.
+      7: the three designs agree on Dune's five copies; they part on copy 6 typed with the wrong
+        title and on a second copy 1 on the tie-in. Show it on those two rows.
+      10-11: every accepted and refused row above was run on 16.2; the spec asserts each.
+      72: the composite foreign key appears because this dependency needs it, and nowhere else.
+      74: a table that passes every rule of 1 · 25 and still lets one ISBN name two titles: its own
+        moment, told forward.
+      K: title, edition and copy are 10's and are not re-taught; duplication for speed is 40's.
+
+    YOUR TURN: find the determinant that is not a key in the learner's copy table (or show that
+    there is none, because the library numbers copies per edition), decide between the split and
+    the guarded 3NF table, and write the one-sentence review answer beside it.
+    CARDS: BCNF in one sentence; 3NF but not BCNF, and why never the other way; three models at
+    different normal forms and the one question each breaks; what a lossless split can still lose;
+    scenarios both ways ("copies are numbered per title" and "copies are numbered per edition").
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       build:library

@@ -14,28 +14,151 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: turn the diagram into tables that exist, with names a colleague can read without you.
-    MODELS: CREATE TABLE, constraint placement, naming conventions, a glossary.
+    GOAL: turn the diagram and the decisions of 15 to 52 into one DDL file that rebuilds the model
+    from the top and reloads every real row, with names a colleague can read without you.
+    MODELS: the order of a DDL file (parents, children, then the loads); the file that rebuilds
+    rather than alters; where each constraint is written, and its name; naming conventions (singular
+    or plural, quoted mixed case or unquoted snake_case, role names on foreign keys, abbreviations);
+    a glossary kept beside the database.
+    BUILDS ON: Series 1 · 10 and 20 (the diagram, written as PlantUML text) and every decision from
+    15 to 52 (keys, types, rules, what an empty cell means), now in one file. CREATE TABLE itself is
+    recalled in one line where a statement is needed: the learner wrote it in Learn SQL, Series 2,
+    which this course lists in its prerequisites.
 
-    THE SYNTAX IS NOT TAUGHT HERE (2026-12-27). Learn SQL, Series 2 teaches CREATE TABLE, ALTER TABLE
-    and DROP TABLE with every constraint, on a scratch table, and this course lists it in its
-    prerequisites. Start from a learner who can write the statement: this episode turns the decisions
-    of 15 to 52 into the model's DDL, puts each constraint where it belongs and names things well.
-    Recall a statement in one line where it is needed, never as a lesson.
+    THE SYNTAX IS NOT TAUGHT HERE (2026-12-27). Learn SQL, Series 2 teaches CREATE TABLE, ALTER
+    TABLE and DROP TABLE with every constraint, on a scratch table. Start from a learner who can
+    write the statement: this episode turns the model's decisions into its DDL, puts each constraint
+    where it belongs and names things well. CREATE TABLE arrives late on purpose, as the OUTPUT of
+    the decisions, not as the first lesson.
 
-    The learner's schema.sql is now complete enough to regenerate the diagram from it and DIFF it
-    against the one they drew at 10 and 20 — PlantUML is text, so the diff is real.
-    Naming decisions, each with its trade: singular vs plural, quoted identifiers vs snake_case,
-    role names on foreign keys, abbreviations. Northwind supplies a counter-example for most of them.
-    Write the glossary entries for the business words the model uses (Ubiquitous Language tab).
+    THE FILE THAT REBUILDS. practice/schema.sql starts with DROP SCHEMA practice CASCADE, creates
+    every table parents first (a foreign key to a table not created yet fails, checked), then loads
+    each one from northwind_co_s with INSERT ... SELECT in the same order. It can be run from the top
+    at any moment; changing a live schema with ALTER TABLE is what Series 2 · 50's migrations teach.
+    With 10,000 orders and 25,233 lines a refused load names one row and keeps none: the rows behind
+    it are found with a query, never by eye (NOT NULL on Customers.Region: the load names one
+    customer, a query finds all 105).
 
-    YOUR TURN: regenerate the diagram from your DDL, diff it against the one you drew, and write five glossary entries.
-    CARDS: naming decisions and their trade-offs: plural or singular, quoted or snake_case, role names.
+    THE ROUND TRIP: diagram (logical), DDL (physical), load (proof), and the diagram again. The
+    diagram drawn at 10 and 20 is PlantUML text. Write the PlantUML of what schema.sql now declares,
+    every foreign key a line, and diff the two: a line drawn but never declared, or declared but
+    never drawn, is a decision made twice or not at all. Company S itself declares no foreign key, so
+    a diagram read from its catalog has not a single line to draw. What the ER Diagram tab can
+    generate from a schema, and in what form, is checked in DataPallas before the lesson says it
+    (checklist 11).
+
+    NAMES, EACH A TRADE, Company S supplying the counter-example:
+      - Quoted mixed case, or unquoted snake_case. PostgreSQL folds an unquoted name to lower case:
+        FROM northwind_co_s.orders fails, and an unquoted ShippedDate becomes shippeddate. All 19 of
+        Company S's tables need quotes forever; "Order Details" has a space too, which even its key's
+        name carries ("Order Details_pkey"). The learner's tables so far copied those names
+        (practice."Categories", practice."Order Details"): keep them and quote everything, or switch
+        to snake_case and map every column in every load. Decide once, at the top of the file.
+      - Singular or plural. 17 of the 19 tables are plural; Region and OrderStatusHistory are not.
+        Either works; mixing does not. Singular snake_case meets reserved words: practice.order
+        works only because it is qualified; FROM order is a syntax error (checked).
+      - Role names. ShipVia holds ShipperIDs and ReportsTo holds EmployeeIDs: the name says the role
+        in the relationship, not the table pointed at. A foreign key gets a role name when a table
+        points at itself or at the same table twice.
+      - One word, two meanings: the Ubiquitous Language tab's job. "UnitPrice" is the price charged on
+        an order line and the product's price today, and the two differ on most lines (30). "Region"
+        is a sales region (the Region table) and a customer's state or province. Freight has two
+        scales and Quantity two types. The glossary settles each word once, for the model.
+      - Constraint names. Left unnamed, PostgreSQL calls them table_column_key, _check, _pkey (all
+        checked). A constraint named for its rule makes the refusal say the rule. A name longer than
+        63 bytes is cut with only a NOTICE (checked): keep them short.
+
+    NO CHECK, ON PURPOSE. Names have more than one right answer, and the checks never read the
+    learner's table names: they read views of fixed name and shape. So renaming every table breaks
+    no check, as long as the views are rewritten over the new names; the views' own names are the
+    checks file's, the one place the course fixes names. The practice is the file that rebuilds and
+    reloads, the diagram diff, and the glossary.
+
+    THE COST (beat 4). Quoted names cost quotes in every query for the life of the schema; renamed
+    names cost a mapping from source to model in every load; a glossary costs upkeep, and a stale one
+    misleads. Saying which one the team pays is the decision.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: its names are the
+    counter-examples and its rows the load. The DDL is the learner's practice/schema.sql, building
+    practice.*; the glossary goes in the Ubiquitous Language tab, the diagram in the ER Diagram tab.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - 19 tables, all 19 with capitals (so quoted), one with a space ("Order Details"); 17 plural,
+        Region and OrderStatusHistory not.
+      - The rows a full rebuild reloads: Categories 8, Customers 120, Employees 29,
+        EmployeeTerritories 45, Orders 10,000, "Order Details" 25,233, Products 80, Region 4, Shippers
+        4, Suppliers 20, Territories 30, Invoices 9,532.
+      - 18 column names (not counting the ID columns) appear in more than one table; Freight
+        (numeric(19,4) on Orders, (19,2) on Invoices) and Quantity (smallint on order lines, integer
+        on stock movements) change type on the way. "UnitPrice" differs between order line and
+        product on 17,356 of 25,233 lines.
+      - "Region": the 4 sales regions Northern, Southern, Western, Eastern, and 6 customer state codes
+        BC, MA, OR, QC, RJ, WA.
+      - Role names hold: every ShipVia is a ShipperID and every ReportsTo an EmployeeID. Foreign keys
+        declared: 0.
+      - CHECKED ON POSTGRESQL 16.2 (scratch tables, dropped): FROM northwind_co_s.orders, "relation
+        does not exist"; an unquoted ShippedDate, "column shippeddate does not exist" with the hint
+        "Perhaps you meant to reference the column "Orders.ShippedDate""; a 71-character constraint
+        name cut to 63 with a NOTICE; default names c_products_pkey, c_products_ProductName_key,
+        c_products_UnitPrice_check, and "c_Order Lines_pkey" with its space; a foreign key to a
+        table not yet created, "relation does not exist"; create table order, a syntax error.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Naming conventions for tables and columns in general — 1,069,043 views over 5 questions.
+          "Database, Table and Column Naming Conventions?" (803,326)
+          "Relational table naming convention" (143,131)
+          "Naming of boolean column in database table" (63,104)
+        HERE: Company S's own names as the counter-examples, case folding shown once, and the
+        quoted-or-snake_case decision written at the top of schema.sql.
+      - Singular or plural table names — 714,951 views over 3 questions.
+          "Table Naming Dilemma: Singular vs. Plural Names" (653,172)
+          "Singular or plural database table names?" (47,419)
+          "Database tables naming, plural or singular" (14,360)
+        HERE: 17 plural and 2 not; pick one and say why, and the reserved word singular meets.
+      - Key, foreign key and constraint names — 283,719 views over 4 questions.
+          "Naming convention for unique constraint" (111,431)
+          "Primary key/foreign Key naming convention" (82,514)
+          "PostgreSQL: default constraint names" (80,915)
+        HERE: the names PostgreSQL gives when none is written, a rule named so its refusal reads,
+        and ShipVia as a role name. (The third question was found under 1 · 50's search.)
+      - Names for a junction table — 110,805 views over 2 questions.
+          "What are proper table-naming conventions for many-to-many intersect tables?" (55,872)
+          "SQL Join Table Naming Convention" (54,933)
+        HERE, one line: name it for what it is to the business, an order line, not two table names
+        glued together; 20's "Product Suppliers" likewise.
+      Left out: REST resources, enums and framework pluralisation (Rails, Laravel, Entity Framework):
+      not database naming. "What is your naming convention for stored procedures?" (100,681): this
+      course writes none. Many of this key's questions are about plural words in general: dropped.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: recall CREATE TABLE in a line where it is needed, and 45's rule that a parent exists before
+        its child, because the file's order stands on it.
+      3: one table end to end first (the order lines: drawn, declared, loaded, named); then the whole
+        file rebuilt from the top.
+      10-11: case folding, the 63-byte cut, default constraint names, reserved words: each run on
+        16.2. What the ER Diagram tab generates from a schema: checked in DataPallas first.
+      72: no naming scheme for its own sake: each convention is chosen for a reader's trouble it
+        saves, shown on a Company S name that causes it.
+      K: renaming must not break the checks of 00 to 52 (they read views); the two meanings of
+        UnitPrice are 30's decision, only named here; constraint names belong here, not in 50.
+
+    YOUR TURN: rebuild practice/schema.sql so it runs from the top (DROP SCHEMA practice CASCADE,
+    every table parents first, every load), with one naming decision written at its top and every
+    constraint named for its rule; then write the PlantUML of what it declares and diff it against
+    the diagram drawn at 10 and 20, and write five glossary entries in the Ubiquitous Language tab,
+    "UnitPrice" and "Region" among them.
+    CARDS: quoted mixed case or snake_case, and what each costs; singular or plural; role names on
+    foreign keys; a constraint named for its rule; the file that rebuilds against the file that
+    alters; one word, one meaning, kept in a glossary.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       tab:er-diagram

@@ -14,25 +14,155 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: infer an undeclared model, then review it: what each choice solved, cost, and how to live with it.
-    MODELS: reverse-engineering, schema smells, EAV, God table, comma-separated lists in a column, polymorphic FK.
+    GOAL: recover the model a schema never declared, then review it fairly: for each finding, what
+    it solved, what it costs, and what you do when you inherit it and cannot rewrite it.
+    MODELS: reverse-engineering from the catalog and from the data (declared keys, inferred
+    relationships, orphans); subject areas; the named anti-patterns (entity-attribute-value, a list
+    or a document in a column, the polymorphic link); the fair review.
+    BUILDS ON: everything from 00 to 55: judging needs the whole toolkit, and you cannot see that a
+    design hides its grain until you know what grain is. Restate in a line, where a finding uses it,
+    grain (15), the foreign key (45) and a stored value beside its source (32).
 
-    Reverse-engineer Northwind itself: it declares NO keys, so every relationship is inferred from
-    names and data (the ER Diagram tab's AI inference will get some wrong — finding which is the task).
-    Then judge it, using what is measurably there:
-      - Territories, EmployeeTerritories, Region and CustomerDemographics hold 0 rows in our copy.
-      - Customers.Email is never filled; Discontinued is a boolean that may want to be a status;
-        QuantityPerUnit packs three facts; "Order Details" needs quoting forever.
-    Then the named anti-patterns (EAV, God table, comma-separated lists, polymorphic FK) as a short,
-    fair catalogue — none of them is in Northwind, so show each on a tiny given schema.
+    THE SCHEMA IS NORTHWIND COMPANY S ITSELF, the one the learner has loaded from all series long.
+    It declares 19 primary keys (three of them composite: "Order Details", EmployeeTerritories,
+    SalesTargets) and 74 NOT NULLs, and no foreign key, UNIQUE, CHECK or DEFAULT. So every
+    relationship is inferred, and the lesson can judge it without inventing a schema to judge.
 
-    YOUR TURN: review Northwind's shipped schema: three findings, each with what it solved, what it costs and what you would do if you could not rewrite it.
-    CARDS: EAV, the God table, comma-separated lists, the polymorphic foreign key — what each solved and what it costs.
+    READ IT FROM THE CATALOG, AND KNOW WHICH CATALOG. pg_constraint lists the 19 primary keys.
+    information_schema.table_constraints, asked by a role that can only SELECT, lists nothing at
+    all: it shows only constraints on tables the role owns or holds a privilege other than SELECT
+    on. information_schema.columns does show all 135 columns and their 74 NOT NULLs, and
+    key_column_usage the 22 key columns. Same question, two answers: the surprise of the episode.
+    Which role DataPallas's SQL editor connects as is checked before the lesson says which answer the
+    learner will see.
+
+    INFER, THEN TEST. Each relationship is read from a name (CustomerID in Orders points at
+    Customers; ShipVia and ReportsTo by their role) and then tested on the data for orphans: 21
+    inferred relationships, no orphan on any. The data can show there is no orphan today; it cannot
+    show the relationship is a rule. That is 50's lesson again, from the reader's side.
+
+    SUBJECT AREAS FIRST (added 2026-12-28). Group the tables before judging any one of them: sales
+    (Orders, "Order Details", Invoices, OrderStatusHistory, WebOrders, SalesTargets), catalogue and
+    stock (Products, Categories, Suppliers, PriceChanges, StockMovements), customers (Customers,
+    CustomerChanges), people and territories (Employees, EmployeeTerritories, Territories, Region),
+    shipping (Shippers, CourierConfirmations). That is the lesson's grouping, not the only one. A
+    200-table schema needs more than this, and real ones of that size are Schema Teardowns, Series
+    1's field work.
+
+    JUDGE WHAT IS MEASURABLY THERE, FAIRLY. Every smell was a reasonable decision under some
+    pressure. For each: what it solved, what it costs, what you do when you cannot rewrite it.
+      - CustomerChanges is ENTITY-ATTRIBUTE-VALUE in the data: one row per change, the changed
+        attribute's name in a column (Segment, ContactName, City) and the old and new values as
+        varchar(40), whatever their type. It solved "keep the history of any attribute, add one
+        without a new column"; it costs a type, a foreign key and a rule per attribute, and "where
+        was this customer on a given date" means turning rows back into columns. Inherited: a view
+        per attribute, and the rest of the model reads the views. Its history is modelled properly
+        in Series 3 · 35.
+      - WebOrders.Payload is a document in a varchar(2000): 2 of the 2,765 are not JSON at all,
+        because a text column checks nothing, and the very first one holds a price as the text
+        "19,96". It solved "keep the order exactly as the shop sent it". Whether a document belongs
+        in a column is Series 2 · 42's, its design Series 4 · 00's: one finding, one line.
+      - Five columns are empty on every row (Customers.Fax among them): a field nobody fills, kept
+        because dropping it might break something nobody remembers. Document it; 52 kept such
+        columns out of the learner's own model.
+      - A surrogate key over a repeated fact: CourierConfirmations holds 189 confirmations for 172
+        orders (order 8000's is there twice, received two days apart). 15's "a number that means
+        nothing cannot stop a duplicate", found in the wild.
+      - A reporting loop: employees 28 and 29, both Interim Sales Managers, each report to the
+        other. Every row would pass a foreign key; no constraint of one row can refuse a cycle.
+      - Packed text (QuantityPerUnit, 05), a stored stock beside its movements (32), names that need
+        quotes forever (55): one line each, pointing back.
+    THE NAMED ANTI-PATTERNS NOT IN THE DATA, short and fair: a list in a column (JAYWALKING; 20
+    showed why, and the payload's items array is its document cousin), the polymorphic link (35
+    shows it failing its foreign key), the God table. None is taught twice.
+
+    NO CHECK, ON PURPOSE. A review has more than one right answer. The practice is the diagram (the
+    inferred lines, the subject areas), three written findings, and the cards.
+
+    Boundary: Data Model Patterns, Series 3 argues the fully generic model (entity-attribute-value
+    taken all the way) properly; point at it. Schema Teardowns reads real schemas of 200 tables.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: its catalog (pg_constraint,
+    information_schema) and its rows, all 19 tables. Nothing is built; the findings go in the
+    working file as comments, the diagram in the ER Diagram tab.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it, read as a role that can only SELECT. A lesson quotes a figure only
+    once its spec asserts it (checklist 36, 82).
+      - Declared: 19 PRIMARY KEYs (3 composite) and 74 NOT NULLs among 135 columns; no FOREIGN KEY,
+        UNIQUE, CHECK or DEFAULT.
+      - Asked as the SELECT-only role: pg_constraint 19 rows; information_schema.table_constraints 0
+        rows; information_schema.columns 135 columns, 74 of them NOT NULL; key_column_usage 22 key
+        columns.
+      - 21 relationships inferred from names, no orphan on any (Orders.CustomerID over 10,000 orders,
+        "Order Details".ProductID over 25,233 lines, StockMovements.OrderID over its 24,842 filled
+        rows among 29,264).
+      - Biggest tables: StockMovements 29,264, "Order Details" 25,233, OrderStatusHistory 19,897,
+        Orders 10,000, Invoices 9,532, WebOrders 2,765; smallest: Region and Shippers, 4 each.
+      - CustomerChanges: 154 changes to 101 customers, Segment 69, ContactName 43, City 42.
+      - WebOrders: 2,765 payloads, 2,763 JSON objects, 2 not JSON (PostgreSQL 16's IS JSON).
+        QuantityPerUnit: 10 different texts over 80 products, in kg, g, ml, oz, boxes and pieces.
+      - Never filled: Customers.Fax, Suppliers.Fax, Suppliers.HomePage, Suppliers.Region,
+        Employees.Region. CourierConfirmations: 189 rows for 172 orders. Employees 28 and 29 report
+        to each other.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Attributes that vary: an entity-attribute-value (key/value) table, more columns, or another
+        shape? — 419,707 views over 16 questions.
+          "Modeling Product Variants" (91,835)
+          "Entity Attribute Value Database vs. strict Relational Model Ecommerce" (60,134)
+          "Designing a SQL schema for a combination of many-to-many relationship (variations of
+            products)" (44,083)
+        HERE: CustomerChanges, judged: what the attribute-name column solved and what it costs.
+        Choosing a shape for new attributes is 35's (subtypes) and Series 2 · 42's (a JSON column).
+      - What it costs to read an entity-attribute-value table back as rows — 90,616 views over 5
+        questions.
+          "How to pivot a MySQL entity-attribute-value schema" (34,131)
+          "Too many tables; MySQL can only use 61 tables in a join" (31,808)
+          "Improving a query using a lot of inner joins to wp_postmeta, a key/value table" (11,713)
+        HERE, one line: "where was this customer on a date" needs the changes turned back into
+        columns; writing that query is Learn SQL's.
+      - Reverse-engineering the model of an existing database — 61,792 views over 4 questions.
+          "Application to reverse engineer MySQL & PostgreSQL DB?" (29,017)
+          "reverse engineer mysql database to create django app" (11,931)
+          "How to reverse engineer data models from an existing database in Python and
+            SQL-Alchemy" (10,648)
+        HERE: the catalog first (and why information_schema showed a reader nothing), the data
+        second (orphans), the diagram third. No tool needed beyond the SQL editor.
+      Left out: Magento's attributes, and reverse-engineering binaries, apps and file formats:
+      off-topic, dropped. The list is thin on the episode's own core: no question asks how to review
+      an inherited schema fairly, so that part rests on the curriculum, not on Stack Overflow.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: grain (15), the foreign key (45) and a stored value (32) restated in a line each, where a
+        finding stands on them.
+      3: one relationship first: Orders.CustomerID to Customers, read from its name, no orphan in
+        10,000 orders; then the other 20.
+      7: pg_constraint and information_schema answer "what is declared?" differently for the same
+        reader: 19 against 0. Both on screen, on the same question.
+      10-11: the information_schema privilege rule and IS JSON, run on 16.2 as a SELECT-only role;
+        the role DataPallas's SQL editor uses, checked in DataPallas.
+      74: the surprise, told forward: ask information_schema for the constraints, say what will
+        come back and why, run it (nothing), then read pg_constraint.
+      78-79: it opens on a business moment (a schema handed over, nobody to ask) and judges fairly:
+        each smell solved something real.
+      K: packed text is 05's, a list in a column 20's, a stored value 32's, the polymorphic link
+        35's, names 55's: named in a line, never taught again. Entity-attribute-value is taught here.
+
+    YOUR TURN: group Company S's 19 tables into subject areas and draw its relationships in the ER
+    Diagram tab, each one tested for orphans before it is drawn; then write three findings under the
+    Episode 57 heading of practice/schema.sql, each with what it solved, what it costs, and what you
+    would do if you could not rewrite it.
+    CARDS: entity-attribute-value, a list or a document in a column, the polymorphic link, the
+    column nobody fills, a surrogate key over a repeated fact: what each solved and what it costs;
+    which catalog tells a SELECT-only reader the truth; why "no orphans today" is not a rule.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       tab:er-diagram

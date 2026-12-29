@@ -1,0 +1,168 @@
+---
+title: "Time-Series Modeling — Grain of Time, Rollups and How Long to Keep Them"
+description: "TODO — one sentence, written from THE SITUATION beat below, not from the topic."
+topic: "learn-data-modeling"
+tags: []
+level: "advanced"
+module: "series4-beyond-tables"
+order: 10
+published: false
+---
+
+{/* ==========================================================================
+    BOILERPLATE — not written yet. Everything below is the brief for whoever
+    writes it. Delete these comments as each beat is filled in.
+
+    The track-level method (the modelling loop, the proofs, how an episode is
+    practised — working file, one checks file per series, Anki cards — and which
+    DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
+    Read that header first — it is the argument this lesson is one instance of.
+
+    WHY THIS EPISODE, SPECIFICALLY
+    GOAL: model a time series: choose the grain of time, one row per event or per period, the key,
+    the rollups kept beside the detail, and how long each grain is kept.
+    MODELS: an event series vs a regular series; the time spine (a row for every period, the empty
+    ones included); the key of a series row and when time alone is not unique; a snapshot built from
+    events; rollups; retention per grain; narrow vs wide.
+    BUILDS ON: Series 3 · 20 (one row per event or per period, met again; the periodic snapshot is
+    not taught twice) and Series 3 · 25 (the date dimension; here the hour too).
+
+    THE WEB-ORDER SERIES, by the minute: most hours are empty, so "web orders per hour" needs a row
+    for every hour, the empty ones included, the time spine. Counting the events alone gives a chart
+    with the quiet hours missing.
+
+    THE GRAIN OF TIME IS A DECISION, and Company S made it twice: Orders.OrderDate keeps only the
+    day, WebOrders.ReceivedAt the minute.
+
+    STOCK PER DAY is a snapshot built from the movements (3 · 20's periodic snapshot, met again):
+    the learner decides whether to store it, and how it is rebuilt.
+
+    THE KEY. (series, time) is not always unique: in OrderStatusHistory, 263 orders have two changes
+    at the same ChangedAt (order 101: Open and Shipped, both 2020-01-28 08:49). The key needs the
+    event's own identity (StatusChangeID, one per row) or a sequence. Even the web orders, by the
+    minute, have 3 minutes with two orders. Its own moment (checklist 74).
+
+    ROLLUPS kept beside the detail, per hour and per day, and how long each grain is kept, written
+    down as a decision. Narrow (one row per measure) or wide (one column per measure), in a line.
+
+    NO SENSOR READINGS: a series at a fixed rate does not exist in this business. Name the case,
+    never invent it (checklist 82). PostgreSQL's generate_series makes the spine; its timestamp form
+    is explained when first used.
+
+    CHECKED ON POSTGRESQL 16.2 (2026-12-29), so the lesson can say it: generate_series with two
+    timestamps and an interval '1 hour' step returns one row per hour, typed timestamp without time
+    zone; date_bin (PostgreSQL 14 and later) puts a time into a bucket of any width, 15 minutes
+    for example. Orders.OrderDate is timestamp without time zone, and none of the 10,000 has a time
+    of day.
+
+    THE CHECKS this episode adds to courses/datamodeling/checks/series4.sql (check:answers,
+    check:reconciles), reading the learner's views in practice.*, never their tables: the hourly
+    series for the week has 168 rows, one per hour, none missing and none twice, and its counts add
+    up to the 15 web orders received that week; the product's daily stock has one row per day, each
+    day's change equals that day's movements, and the last day equals Products.UnitsInStock; the
+    status history's key is unique on all 19,897 rows.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s, read; the series, the spine and the rollups are built
+    in practice.* in practice/shapes.sql.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - WebOrders: 2,765, ReceivedAt from 2020-01-04 08:20 to 2025-01-03 16:11, to the minute (no
+        seconds), every one between 08:00 and 17:59; at most 3 in an hour (2,249 hours with one, 234
+        with two, 16 with three); 2,499 hours and 1,288 days with at least one; 3 minutes with two.
+        A year: 159, 323, 560, 738 and 984, then 1 in 2025. 35 arrive on a later day than their
+        order's OrderDate, none on an earlier one. The busiest days have 8 (2022-11-27, 2024-03-12,
+        2024-05-25).
+      - The spine: 2020 to 2024 is 43,848 hours, 18,270 of them between 08:00 and 18:00. The week
+        of YOUR TURN, 2024-12-28 to 2025-01-03: 168 hours, 12 with an order, 156 empty, 15 orders
+        (of its 70 opening hours, 58 are empty).
+      - Orders.OrderDate keeps the day only: 1,818 days with orders.
+      - StockMovements on 1,823 of the 1,827 days (none on 2020-07-31, 2020-08-30, 2022-08-28 and
+        2024-12-30), 1 to 49 movements a day, 16.1 on average. A daily stock for every product is
+        146,160 rows. Product 1: 130 movements on 126 days, adding up to 18, its UnitsInStock.
+      - OrderStatusHistory: 19,897 rows for the 10,000 orders; 263 orders with two changes at the
+        same ChangedAt.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - A row for every hour or day, the empty ones included — 289,055 views over 5 questions.
+          "Generating time series between two dates in PostgreSQL" (226,932)
+          "Postgresql generate_series of months" (37,801)
+        HERE: the time spine under web orders per hour.
+      - Storing time series, relational or not — 158,355 views over 5 questions.
+          "Storing time-series data, relational or non?" (72,523)
+          "Time Series data on PostgreSQL" (50,606)
+        HERE: a plain table of timestamped rows is enough at this size; 15 decides when it is not.
+      - The key of a time-series row: two at the same time — 54,348 views over 4 questions.
+          "How to create TimescaleDB Hypertable with time partitioning on non unique timestamp?"
+            (22,133)
+          "ERROR: cannot create a unique index without the column 'date_time' (used in
+            partitioning)" (20,634)
+        HERE: the 263 same-minute changes.
+      - Rollups and resampling: per hour, per day, rolling windows — 36,638 views over 5 questions.
+          "Resample on time series data" (11,787)
+        HERE: rollups beside the detail.
+      Setting up TimescaleDB is the PostgreSQL course's, in its TimescaleDB series.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      3: one day of web orders first: one of the busiest, with 8.
+      7: the events and the spine agree on the busy hours; they part on the empty ones.
+      74: the same minute twice.
+      82: no sensor data is invented.
+      K: 3 · 20's periodic snapshot is used, not taught again.
+
+    YOUR TURN: build the hourly web-order series for one week (2024-12-28 to 2025-01-03) with a row
+    for every hour, the empty ones included, and one product's daily stock built from its movements,
+    and make both RECONCILE with the event rows.
+    CARDS: event or period; the grain of time; the time spine; the key of a series row; rollups and
+    how long each grain is kept.
+
+    HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
+      check:answers
+      check:reconciles
+      build:shapes
+      cards
+      dataset: northwind:model
+      checks: courses/datamodeling/checks/series4.sql — this episode adds its checks there
+      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work where this bites. Never a definition.
+    The hook in the episode title is the one-line version of this paragraph. */}
+
+TODO
+
+## TODO — the decision
+
+{/* BEAT 2 — the modeling choice itself, on the rows of the learner's own Northwind model, in this episode's shape.
+    NAME THE ALTERNATIVES YOU DID NOT PICK, and why. The alternatives are the lesson;
+    a single option presented as obvious teaches a rule instead of judgement. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The learner proves it: the YOUR TURN decision in their
+    working file, and the checks it adds to the series suite (or the tab, where none).
+    If this beat cannot be written, the episode is not ready to be written. */}
+
+TODO
+
+## Your turn
+
+{/* The ONE decision the learner makes in their working file — the YOUR TURN line above.
+    One paragraph and the command that runs the checks. Nothing to install. */}
+
+TODO
+
+## What it costs you
+
+{/* BEAT 4 — every modeling choice is a trade. What does this buy, and what will
+    it cost in eighteen months? An episode that presents a choice as free is the
+    academic reflex this track exists to avoid. */}
+
+TODO

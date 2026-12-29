@@ -14,22 +14,139 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: the Series 2 project — three change requests against your own live schema.
-    MODELS: nothing new: migrations, subtypes, rules across rows, under pressure.
-    BUILDS ON: Series 1 · 35, Series 2 · 27 and 50.
+    GOAL: the Series 2 project. Three change requests land on the learner's own live library
+    schema, six months after 50: ebooks, a second branch, reservations. Each becomes a migration,
+    written down first as additive or a rewrite, and the whole series2.sql stays green after it.
+    The second branch carries the tenant decision, made once: a column, or a copy of the schema.
+    MODELS: nothing new. Supertype and subtype, a rule across rows, expand and contract, and the
+    tenant choice, under pressure, on a model the learner built and must now pay for.
+    BUILDS ON: Series 1 · 35, whose three shapes for "one thing or several" the ebook now forces
+    onto the learner's own copy table; goes past it, because 1 · 35 chose on a schema read, and
+    here the choice is a migration of rows that already exist. Also 27 (the rule across rows,
+    again) and 50 (the migration and its proof).
 
-    Each change request is a migration graded by check:survives: every earlier check stays green.
-    Ebooks must not be softened — the detonation is the point. Ask the learner to write, before
-    migrating, whether each change will be additive or a rewrite, and to check it afterwards.
-    Redraw the diagram once per change request.
+    THE LESSON IS NOT "AVOID THE MISTAKE". No model survives every change. It is: here is an
+    additive migration, here is a rewrite, and here is how to tell which one you just wrote. The
+    learner writes "additive" or "rewrite" before each migration and checks it afterwards. The
+    librarian said ebooks were coming in the brief's first ten minutes ("we want to start doing
+    ebooks next year, but that's not urgent"); 05 was told not to act on it. Do not soften it.
 
-    YOUR TURN: three change requests against your live schema, each written down first as additive or a rewrite.
-    CARDS: the Series 2 review deck: every decision from 00 to 50 as a change request.
+    THE THREE CHANGE REQUESTS, each its own migration and its own diagram redraw:
+      - EBOOKS. An ebook has no shelf copy, and every loan since 05 points at one. On a loan
+        table whose copy_id is NOT NULL, a loan of an ebook with no copy is refused (measured).
+        The three ways out are 1 · 35's: a loanable item with two kinds (copy and ebook), one
+        table with a type and a copy_id that may be empty under a CHECK, or a separate ebook loan.
+        Which is additive depends on the model the learner has: say so, on theirs. The librarian
+        has not said how ebooks lend (how many readers at once, for how long, fined or not):
+        the change request's words are written with the lesson, as the brief's were, and the
+        learner asks the questions 00 taught before modelling.
+      - A SECOND BRANCH. Copies gain a location. If the model was right this is additive: ADD
+        COLUMN with a constant DEFAULT is no rewrite on 16.2 (50 measured it), every existing
+        copy reads 'Riverside'. Members, titles and the fine rate: shared, or per branch? A
+        question for the librarian, not a guess.
+      - RESERVATIONS. A new entity competing with loans for the same title or copy: 27's rule
+        across rows, again. It also makes the brief's renewal rule enforceable ("they can renew
+        once if nobody else is waiting"): "waiting" was a word, and now it is rows. A reservation
+        for a title or for one copy is the first question: 430 titles in the full log have more
+        than one copy.
+
+    THE TENANT DECISION, made once at small size (curriculum.yaml, Multi-tenancy, excludes): the
+    second branch as a column on every table that belongs to a branch, or as a copy of the schema
+    per branch. The learner picks one and writes what the other would have cost. One product
+    serving many customers is the same choice; Schema Teardowns, Series 2 shows products that live
+    it. Run on 16.2 in scratch (two tables standing for two schemas, as the scratch role may not
+    create a schema), Dune's five copies at Riverside and one at the new branch:
+      - A copy per branch: the new branch's own "Dune copy 1" is accepted. The library now owns 6
+        copies of Dune with 5 distinct copy ids between the two branches: keys collide, and each
+        branch's UNIQUE sees only its own copies, so a rule for the whole library has no
+        constraint to live in.
+      - A column: with copies numbered across the library, UNIQUE (title, copy_no), the new
+        branch's "copy 1" is refused and "copy 6" accepted (Riverside 5, second branch 1, 6 in
+        all). The cost moves elsewhere: every key, every read and every rule now carries the
+        branch, and whether copies are numbered per branch is the librarian's answer.
+      - With a copy per branch, every later migration, and 50's proof of it, runs once per
+        branch.
+      - A foreign key from a branch's schema to a shared members table was NOT run (no right to
+        create a schema in the measuring database). CHECK BEFORE SAYING IT on 16.2.
+
+    THE CHECKS this episode adds to series2.sql, on fixture rows the lesson writes into the file
+    (the curriculum's minimum: one ebook, two branches, one reservation competing with a loan),
+    tried inside the file and never kept:
+      - check:survives, after each of the three migrations: the whole series2.sql, every check
+        from 05 to 50 unchanged, green.
+      - check:refuses, each paired: a loan of an ebook is accepted, a loan of a physical book with
+        no copy is still refused; a copy at the second branch is accepted, a copy with no branch
+        refused; a renewal while a reservation waits for that book is refused, the same renewal
+        with nobody waiting accepted.
+      - check:answers: copies per branch (Dune: Riverside 5, second branch 1 on the fixture); a
+        member's loans counting the ebook beside the books; who is waiting for Dune.
+
+    THE ER DIAGRAM (tab:er-diagram, named in the prose): redrawn after each change request and
+    diffed against the one before. The three diffs, side by side, show which change was additive.
+
+    THE DATA — WHICH, AND HOW. The learner's own library schema in practice.*, as migrated in 50,
+    with the brief's 26 rows; the fixture rows for ebooks, the branch and reservations are written
+    with the lesson, as rows the checks try. library_s.lending_log_full, installed from
+    DataPallas's Seed Data tab and read, never changed, is where the learner rehearses each
+    migration on a scratch copy before running it on their schema.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    the Riverside Library installed by DataZeus's own academy-library-install.groovy at scale S, the
+    way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist 36,
+    82).
+      - The brief's 26 rows: 10 members, 10 titles, 15 copies named, 26 loans, 11 out on its last
+        day.
+      - The full log: 574 members, 2,832 titles, 3,506 copies, 13,993 loans, 155 out on
+        2026-07-21. 430 titles have more than one copy; 34 members hold two or more books today.
+      - PostgreSQL 16.2 in scratch: the copy-per-branch and column results above, and the ebook
+        loan refused by NOT NULL.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - A tenant column, a schema per tenant, or a database per tenant — 225,944 views over 14
+        questions.
+          "How to create a multi-tenant database with shared table structures?" (80,910)
+          "How to design a multi tenant mysql database" (44,068)
+          "PostgreSQL's schemas for multi-tenant applications" (26,901)
+        HERE, the core: the second branch, a column or a copy, and what the other would have cost.
+      - Keys and data shared across tenants — 10,285 views over 4 questions.
+          "Best approach for multi-tenant primary keys" (3,419)
+          "Multi Tenant Database with some Shared Data" (2,466)
+          "Multi-tenant application allow one user to access many tenant accounts?" (2,277)
+        HERE: Dune copy_id 1 at both branches; members shared, and a member who borrows at both.
+      - One change for every tenant's copy — 3,229 views over 1 question.
+          "How update in a Multi Tenant app all schema of all tenants?" (3,229)
+        HERE: each of this project's migrations, once per branch, if the learner chose copies.
+      The ebook and reservation requests re-use the questions answered in Series 1 · 35 (one
+      thing or several), 27 (a rule across rows) and 50 (a migration and its proof); they are not
+      repeated here. Left out: signing in to a tenant, connection pooling per tenant, framework
+      tenancy libraries (Rails, Laravel), MongoDB.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate in a line each 1 · 35's three shapes, 27's places a rule can live, and 50's
+        expand, backfill, switch, contract.
+      3: one change request at a time, on one copy of Dune, before the fixture.
+      7: the column and the copy hold the same six Dune copies; they part on the second "copy 1"
+        and on a rule for the whole library. Show it on those rows.
+      10-11: the column and copy results and the ebook loan refused were run on 16.2; the cross-
+        schema foreign key was not, and is not said until it is.
+      74: the ebook loan refused by the model the learner spent the series getting right: its own
+        moment, told forward, never softened.
+      K: the subtype choice is 1 · 35's, the rule 27's, the migration 50's; this lesson applies
+        them and teaches none again. Multi-tenancy in real products is Schema Teardowns, Series 2.
+
+    YOUR TURN: take the three change requests in order; before each, write "additive" or
+    "rewrite" and why, then migrate, redraw the diagram and run the whole series2.sql; for the
+    second branch, write the one line on why a column or a copy, and what the other would have
+    cost.
+    CARDS: the Series 2 review deck, every decision from 00 to 50 as a change request; additive
+    or rewrite, and how to tell; a column or a copy per tenant, and the cost of each; scenarios
+    both ways ("a third branch opens", "a branch leaves and takes its data").
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       tab:er-diagram
@@ -39,7 +156,7 @@ published: false
       build:library
       cards
       dataset: library
-      check suite: series2/LibraryChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series2.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
       NAME THE TAB IN THE PROSE — "er-diagram".
    ========================================================================== */}

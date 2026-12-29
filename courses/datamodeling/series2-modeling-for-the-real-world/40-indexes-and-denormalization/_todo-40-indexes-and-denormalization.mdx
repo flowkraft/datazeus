@@ -14,31 +14,147 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: design for the reads you expect: index first, then denormalize deliberately, naming who keeps copies in sync.
-    MODELS: composite and covering indexes, summary columns and tables, duplicated columns, sync ownership.
-    BUILDS ON: Series 1 · 25 and 30 — normal forms, and the copies that were history rather than redundancy.
+    GOAL: design for the reads the library expects, in order: the right index first, then a
+    summary, then a deliberate copy, each only when the step before is not enough, and every copy
+    naming who keeps it right; and choose the partition key the loans would be split on.
+    MODELS: the reads written down before the query; the indexes a design gets with its keys and
+    the ones it must add; a partial index on what is open; a summary (a table, or a materialized
+    view someone refreshes); a duplicated column with one writer; the partition key.
+    BUILDS ON: Series 1 · 25, whose sentence "3NF-ish, then denormalize where it hurts" this
+    finishes, and Series 1 · 32 (a stored value needs one writer and a check). Goes past both: 1 ·
+    25 stopped at the normal forms and 1 · 32 judged one stored value; this orders every tool a
+    read can ask for. 35 decided how far to normalize; this decides what to give back, and why.
 
-    The reads: "copies currently out per title", "fines owed per member", "overdue today".
-    Escalation in order, each step only when the previous one is not enough: an index -> a summary
-    table or column -> duplicated data. For every copy, name the process that keeps it correct.
-    DATA: generate a larger lending log (same approach as datasets/generated/) so CloudBeaver's
-    EXPLAIN on PostgreSQL shows a real difference; state the generator in the lesson.
+    THE READS COME FIRST, in the library's words, before any index exists: "how many copies of
+    Dune are out?" (the desk, all day), "what has this member got out, and what have they paid?"
+    (the desk, each visit), "what is overdue today?" (the morning list). An index with no read
+    behind it is a cost that buys nothing.
 
-    YOUR TURN: index for the three reads, add one deliberate copy, and name who keeps it in sync.
-    CARDS: the order of escalation: index, then summary, then duplication.
+    THE ORDER OF ESCALATION, the decision of the episode:
+      1. THE RIGHT INDEX. A key brings its own: PostgreSQL 16.2 builds an index for every PRIMARY
+         KEY and UNIQUE, and none for a FOREIGN KEY (measured), so the loan's member and copy
+         columns have none until the design adds one. A partial index on what is out, WHERE
+         returned IS NULL, holds 155 of the 13,993 loans. If 27 left a partial unique index on a
+         copy's open loan, the design already has one of the indexes it needs: say so.
+      2. A SUMMARY, only if the index is not enough: copies out per title, as a table or a
+         materialized view. A materialized view does not see a new loan until someone runs
+         REFRESH (measured). Whoever refreshes it, or the trigger that keeps a summary table, is
+         its one writer.
+      3. A DELIBERATE COPY, last: the title copied onto the loan so the desk's screen needs no
+         join. The spreadsheet is that design taken all the way (every row repeats the member and
+         the book), and the learner spent 05 to 35 taking it apart. Give back one copy, name its
+         writer, and keep the check that it agrees with its source, Series 1 · 32's rule.
+
+    MEASURE, NEVER ASSUME (checklist 36, 82). On a scratch copy of the full log with a loan id
+    and no secondary index, each of the three reads reads the whole table, 320 pages, in 1.7 to
+    3.8 ms; with an index on the member and the partial index on what is out, they read 4, 36 and
+    43 pages, in under 0.4 ms. Both are instant for a librarian. That is the honest point: at 14,000
+    loans the index is for the reads that run all day and for the years to come, and the proof that
+    it serves the read is the rows and pages it reads, not a stopwatch. Timings vary run to run;
+    quote pages. Boundary: Learn SQL, Series 3 owns EXPLAIN, index internals and making a slow
+    query fast; this lesson shows only the line that says how many rows were read, and points
+    there.
+
+    THE SUMMARY THAT FALLS BEHIND (checklist 74): Dune shows 4 copies out in the materialized
+    view; a new loan of copy 6 is written; the loans say 5, the summary still says 4 until REFRESH.
+    Told forward: the setup, what will happen and why, the run, then its writer.
+
+    THE PARTITION KEY, a design call of the same kind: the column the loans would be split on if
+    they grew, chosen from the reads. The reads are recent (what is out, this year's fines) and old
+    years are only read whole, so the borrowed date, by year. The full log has 1,343 loans in 2019
+    (from March), between 1,753 and 2,068 a year since, and 1,227 in 2026 to 21 July: at this size
+    the answer is "not yet", and the choice is written down anyway. How an engine prunes
+    partitions is engine work: Data Ops for the live database, Data Warehousing for a warehouse.
+
+    THE CHECKS this episode adds to series2.sql (check:answers), on the brief's 26 rows with
+    "today" 2026-07-21: copies out per title (Dune 4, seven other titles 1 each); overdue today (1,
+    Elena Fischer's Riverside: A Local History, 26 days out); fines paid per member (Tom Béres
+    2.40, Elena Fischer 1.20, Jonah Whitfield 0.80, Priya Nair 0.60). The same answers before and
+    after the index, the summary or the copy, and the summary or copy still agrees with the loans
+    after a new loan is written. The curriculum names the second read "fines owed per member";
+    the spreadsheet records only fines paid, so what is owed follows 17's fine decision.
+
+    THE DATA — WHICH, AND HOW. The brief's 26 rows, loaded into the learner's own library schema
+    in practice.* as in 05, are the correctness fixture the checks run on. The reads are measured
+    on library_s.lending_log_full, the whole spreadsheet since 2019, installed from DataPallas's
+    Seed Data tab with no secondary index on purpose, read and never changed; the learner copies it
+    into their own schema to index it.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    the Riverside Library installed by DataZeus's own academy-library-install.groovy at scale S, the
+    way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist 36,
+    82).
+      - The full log: 13,993 loans from 2019-03-05 to 2026-07-21, 2,352 kB (289 pages as
+        installed). On 2026-07-21: 155 out, 57 overdue, 34 out for more than a year.
+      - Reads are skewed: 2,832 titles, a median of 4 loans each, 479 lent once; the most lent,
+        The Last Signal, 50 times. 144 titles have a copy out today, and 5 titles with several
+        copies have every copy seen in the log out.
+      - Without a secondary index (scratch copy, 320 pages): Dune's copies out, 4 rows found,
+        13,989 read and dropped; one member at the desk, 41 loans, 13,952 dropped; overdue today,
+        57 rows, 13,936 dropped. 1.7 to 3.8 ms over three runs each.
+      - With the member index (136 kB) and the partial index on what is out (16 kB, 155 rows):
+        4, 36 and 43 pages read; 0.03 to 0.39 ms.
+      - A materialized view of copies out per title: Dune 4; after a new loan, still 4 against 5
+        in the loans; 5 after REFRESH.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Which indexes a design gets with its keys, and which it must add — 400,880 views over 7
+        questions.
+          "Primary key or Unique index?" (178,787)
+          "Does MySQL index foreign key columns automatically?" (125,034)
+          "Unique index or unique key?" (43,251)
+        HERE: a key is a rule and brings its index; in PostgreSQL a foreign key brings none, so
+        the loan's member column waits for the design.
+      - When to denormalize, and in what order — 162,192 views over 9 questions.
+          "In what way does denormalization improve database performance?" (68,471)
+          "A practical example of denormalization in a SQL database?" (31,149)
+          "When to Denormalize a Database Design" (30,986)
+        HERE, the core: index, then summary, then copy, each only when the read needs it.
+      - Who keeps a summary or a copy in sync — 82,868 views over 3 questions.
+          "Why would you want to put an index on a view?" (64,333)
+          "Pros and Cons of Triggers vs. Stored Procedures for Denormalization" (17,111)
+        HERE: the materialized view that falls behind; one writer, and the check that compares.
+      Left out: clustered and non-clustered indexes, the column order of a composite index,
+      covering INCLUDE, "is my query using the index", indexes on JSON: index mechanics, Learn SQL,
+      Series 3. MongoDB, DynamoDB and Neo4j indexes belong to their own courses. The survey asks
+      almost nothing about choosing a partition key: its partitioning questions are about a MySQL
+      table too big to index, not which column to split on. That part is the lesson's own. Six of
+      the questions above sit first under the 2-35 key and two under 1-25; they are about this
+      decision, and 1 · 25 leaves denormalization to this episode.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate in a line each Series 1 · 32's rule (one writer and a check) and 1 · 25's
+        unfinished sentence.
+      3: one read first, Dune's copies out on the 26 rows; then the full log.
+      7: with and without the index the answers agree; they part on what is read (13,989 rows
+        dropped against 4 found). The summary and the loans agree until a new loan is written.
+      10-11: no index for a foreign key, and a materialized view that waits for REFRESH: both run
+        on 16.2 before the prose says them.
+      36, 82: pages read are the figure to quote; milliseconds vary and are quoted only as the spec
+        asserts them.
+      74: the summary that falls behind, its own moment.
+      K: EXPLAIN is Learn SQL's; how far to normalize is 35's; the partial unique index is 27's.
+
+    YOUR TURN: write the three reads down, add only the indexes they need, then add one summary or
+    one copy only where a read justifies it, naming its one writer and the check that it agrees;
+    and write down the partition key the loans would get, and why not yet.
+    CARDS: the order of escalation; which indexes keys bring and foreign keys do not (in
+    PostgreSQL); who writes a summary; a materialized view must be refreshed; the partition key
+    chosen from the reads; scenarios both ways ("the desk screen is slow", "the morning list is
+    fine as it is").
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
-      cloudbeaver
       check:answers
       build:library
       cards
       dataset: library
-      check suite: series2/LibraryChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series2.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

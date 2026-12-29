@@ -14,23 +14,143 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: recognise generalisation, and choose one of its three implementations.
-    MODELS: supertype, subtype, exclusive vs overlapping, single table / table per type / shared parent.
+    GOAL: recognise generalisation, and choose one of its three implementations for the four kinds
+    of party Northwind deals with, knowing which question each one makes easy and which it makes
+    hard.
+    MODELS: supertype and subtype, exclusive vs overlapping roles, the three implementations (one
+    table with a kind column, a table per role, a shared parent with a table per role), the Party
+    model as the industry's settled answer, the link that points at anything and why no foreign key
+    can hold it.
+    BUILDS ON: Series 1 · 05 (entities and their attributes; here, whether four entities are one)
+    and 10 (relationships as lines on the diagram; a line to "one of four tables" has nowhere to
+    land).
 
-    Northwind material: Customers, Suppliers and Shippers all carry CompanyName and Phone; Customers
-    and Suppliers also carry the whole address block; Employees carry a person's address.
-    The scenario cards: three finished models of the same four tables, and three questions — "list
-    everyone we have a phone number for", "a supplier becomes a customer", "a rule that only customers
-    have". Each model survives a different one. That is the lesson: there is no free choice.
-    Keep it conceptual and small; the implementation cost is paid in Series 2 · 60.
+    THE MATERIAL, MEASURED. Customers (120), Suppliers (20), Shippers (4) and Employees (29) repeat
+    each other: CompanyName in the first three; the address block (Address, City, Region,
+    PostalCode, Country) and Email in Customers, Suppliers and Employees; Phone in Customers,
+    Suppliers and Shippers (employees have HomePhone and Extension); ContactName, ContactTitle and
+    Fax in Customers and Suppliers, Fax empty in both. Each role also has columns of its own:
+    Segment, HomePage, and BirthDate, HireDate, ReportsTo and CommissionRate for employees.
 
-    YOUR TURN: choose one of the three implementations for customers, suppliers, shippers and employees, and write its reason and its cost as a comment.
-    CARDS: single table vs table per type vs shared parent, and the one question each survives.
+    NOBODY IS IN TWO ROLES IN THE DATA, AND THAT IS THE LESSON. No company is both a customer and a
+    supplier; no phone, email or address is shared. Four customer contacts share a name with a
+    supplier contact and five with an employee: Anna Nakamura is a customer contact in Barcelona, a
+    supplier contact in Seattle and employee 29 in London. Nothing says whether she is one person.
+    The rows cannot decide this; the business's sentences do ("a supplier may also buy from us").
+    No fixture is added (the curriculum's partial fit allows one "if the lesson needs a proof"): the
+    episode has no check, and the row where the designs part is one the learner writes (below).
+
+    THE THREE IMPLEMENTATIONS, each judged by the question it survives (checklist 7):
+      - one table with a kind column: "everyone we can phone" is one query; a rule only customers
+        have becomes a CHECK on the kind; every role's own columns sit empty on the other rows.
+      - a table per role, Company S's own design: each role's rules are plain NOT NULLs; "everyone
+        we can phone" is a UNION of four tables; a supplier who starts buying is two unrelated rows.
+      - a shared parent (party) with a table per role: name, address and phone once; a supplier who
+        starts buying is one party with two roles; every read of a role costs a join, and "a party
+        is exactly one kind" (exclusive) has to be enforced, or "may be several" (overlapping)
+        chosen on purpose.
+    There is no free choice. Company S's table per role is an honest answer while nobody holds two
+    roles (checklist 79); say so before showing what it cannot do.
+
+    THE LINK THAT POINTS AT ANYTHING (curriculum, 2026-12-28): a note that may be about a customer,
+    a supplier or a shipper, built as about_kind + about_id. No foreign key can be declared on
+    about_id, so a note about customer ZZZZZ loads. On Company S it cannot even have one type:
+    CustomerID is five characters, SupplierID, ShipperID and EmployeeID are integers, and ids 1 to
+    4 are a supplier, a shipper and an employee at once. The supertype fixes it: the note references
+    party, a note about party 99 is refused, notes about a customer and a supplier still load. A
+    role row that must match its party's kind: (party_id, kind) referencing a UNIQUE (party_id,
+    kind) on party refuses a customer row on a supplier's party. Declaring foreign keys is 45's
+    lesson; here only why the link needs a parent to point at.
+
+    POSTGRESQL'S OWN TABLE INHERITANCE (INHERITS) IS NOT THE ANSWER, and the lesson says why in a
+    line, checked on 16.2 (checklist 10-11): a foreign key to the parent table does not see a row
+    stored in a child table (refused), and the parent's primary key lets the same id exist in the
+    parent and in a child.
+
+    THE PARTY MODEL is named as the industry's settled answer: one party, a person or an
+    organisation, playing roles. Boundary: Data Model Patterns, Series 1 hands it over as a pattern,
+    with its contact mechanisms (several addresses and phones per party); here the learner learns
+    to make the call. Series 2 · 60 (ebooks) forces the same choice onto the learner's own model,
+    where it is paid for; keep this episode conceptual and small.
+
+    NO CHECK, ON PURPOSE: the decision has several right answers and the data cannot grade it,
+    because nobody holds two roles. It is practised in schema.sql (the choice and its cost as a
+    comment, and the tables if the learner changes them; the later checks read views, so any of the
+    three still passes them), in the ER Diagram tab (the diagram redrawn with the supertype), and in
+    the cards.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: Customers, Suppliers,
+    Shippers and Employees, their columns compared side by side. The note, the party and the role
+    rows of the demonstration are a few rows the lesson types into practice.*, said plainly to be
+    the lesson's own (checklist 82).
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - 120 customers (119 with orders), 20 suppliers (all with products), 4 shippers (all used),
+        29 employees (9 take orders).
+      - Shared by name: 8 columns in three of the four tables, 3 in two; Fax empty on all 120
+        customers and all 20 suppliers; Shippers carry only a name and a phone.
+      - Contact names: 4 customer/supplier, 5 customer/employee, 1 supplier/employee. Company
+        names, phones, emails and addresses shared across roles: 0.
+      - Keys: CustomerID varchar(5) (ALPI1 to ZENIT); SupplierID 1-20, ShipperID 1-4, EmployeeID
+        1-29 integers; ids 1 to 4 exist in all three integer roles.
+      - On 16.2: a foreign key to an INHERITS parent refuses a row stored in the child; the same
+        party_id loads twice (parent and child); a customer row on a supplier's party is refused by
+        the (party_id, kind) key; a note about party 99 is refused.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - How to represent inheritance in tables — 379,083 views over 8 questions.
+          "How can you represent inheritance in a database?" (177,460)
+          "How do you effectively model inheritance in a database?" (86,077)
+          "How are super- and subtype relationships in ER diagrams represented as tables?" (29,351)
+        HERE, the core: the three implementations on the four roles, each with the question it
+        survives.
+      - A foreign key to one of several tables — 230,572 views over 7 questions.
+          "POSTGRESQL Foreign Key Referencing Primary Keys of two Different Tables" (52,453)
+          "Why can you not have a foreign key in a polymorphic association?" (42,911)
+          "Foreign key to one of many tables?" (24,201)
+        HERE: the note about customer ZZZZZ that loads, then the party it can reference. Two of the
+        seven are filed under the 1-45 key; 45 points here for them.
+      - The same address and phone in several tables — 27,998 views over 5 questions.
+          "Same data from different entities in Database - Best Practice - Phone numbers example"
+            (12,197)
+          "have address columns in each table or an address table that is referenced by the other tables?"
+            (6,016)
+        HERE, one line: the shared parent holds them once; several per party is Data Model
+        Patterns' contact mechanisms.
+      Left out: polymorphic associations in an ORM (Rails, Laravel, SQLAlchemy; "how to generate
+      migration to make references polymorphic" (92,710)): framework mechanics. "How to emulate a
+      BEFORE INSERT trigger in T-SQL / SQL Server for super/subtype (Inheritance) entities?"
+      (151,560): writing a SQL Server trigger; "exactly one kind" is held here by a key, and rules
+      across tables are Series 2 · 27. Most of the key's list is off-topic ("is not a subtype of
+      type" errors in Flutter, Dart, TypeScript and Java): dropped.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      3: the 4 shippers beside 4 customers first, the columns they share lined up; then all four
+        roles.
+      7: the data has no party in two roles, so the designs agree on every row. The learner makes
+        the row where they part: a supplier who starts buying, and a phone list of everyone.
+      10-11: INHERITS and the (party_id, kind) key are checked on 16.2 before a word is said.
+      72: the Party model is named and drawn, not built in full; the note link is the one place a
+        table is built, because it is where the choice stops being taste.
+      79: Company S's table per role is the honest answer while nobody holds two roles.
+      K: 45 declares the keys, Series 2 · 60 pays for the choice, 05 owns whether an address is an
+        entity of its own.
+
+    YOUR TURN: choose one of the three implementations for customers, suppliers, shippers and
+    employees, write its reason and its cost as a comment in schema.sql, and draw it in the ER
+    Diagram tab.
+    CARDS: the three implementations and the question each survives; exclusive vs overlapping roles;
+    why a link to "one of several tables" has no foreign key, and the supertype that gives it one;
+    why INHERITS is not a supertype in PostgreSQL. Scenarios both ways.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       tab:er-diagram

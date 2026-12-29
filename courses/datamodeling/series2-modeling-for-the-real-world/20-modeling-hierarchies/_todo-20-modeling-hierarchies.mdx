@@ -14,30 +14,136 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: store a tree you can ask questions of, and handle a second way of classifying.
-    MODELS: adjacency list, path enumeration, nested sets, multiple classification schemes.
-    BUILDS ON: Series 1 · 10 — ReportsTo, a relationship from a table to itself.
+    GOAL: choose how to store a hierarchy by the question asked of it most often, and see that a
+    classification may not be one tree at all.
+    MODELS: adjacency list (a parent column) read with WITH RECURSIVE; path enumeration; nested
+    sets; a second axis kept apart from the tree.
+    BUILDS ON: Series 1 · 10, where Employees.ReportsTo pointed a table at itself: a recursive
+    relationship, drawn as a line. Here it is designed, not found: the levels are not known in
+    advance, the question is "everything under it", and the classification does not fit one tree.
+    That is how it goes past it.
 
-    Material: History > Local History (from the brief); "Picture Books 3-5" and a board book noted
-    "ages 0-3 really" (from the spreadsheet); the planted question "can a sub-subject have its own
-    sub-subject?".
-    Scenario card: the same tree three ways, and three questions — each technique wins one.
-    Check (answers): one book can sit under a subject AND an age band, and both questions come back.
+    THE BUSINESS REQUEST, IN ITS WORDS (78-79): the librarian's sentence from the brief, "the
+    children's section is by age band and the rest is by subject, and some of the subjects have
+    sub-subjects, like History has Local History under it." Then the question it makes: how many
+    History loans, Local History included?
 
-    YOUR TURN: store the subject tree and the age bands, and answer "everything under History".
-    CARDS: adjacency list, path enumeration, nested sets — chosen by the question asked most often.
+    THE SHEET IS FLAT: one category column per row, no parent anywhere. "History" in the sheet means
+    History that is not Local History, so the plain answer from the sheet (History alone) is short.
+    The tree is the librarian's sentence, not the data's: the model writes down what she said.
+
+    THE PLAIN FORM FIRST (3): two levels, as she said them. A parent column on the subject table,
+    Local History pointing at History; one join answers the question. Then 00's open question comes
+    back: "Can a sub-subject have its own sub-subject?" The data does not say (only one sub-subject
+    exists), so the learner MAKES the row where fixed levels and a real hierarchy part (7): a
+    sub-subject under Local History. Two fixed columns cannot hold it; the parent column can.
+
+    THREE TECHNIQUES, ONE DECISION, by the question asked most often, never by elegance:
+      Adjacency list: a parent column; "everything under History" is a WITH RECURSIVE query, shown in
+        its plainest form (an anchor, a recursive step, UNION ALL). Moving a subject is one UPDATE.
+      Path enumeration: '/History/Local History/' on each row; everything under History is a
+        LIKE '/History/%'. Moving Local History rewrites its own path and every path below it.
+        PostgreSQL's ltree extension is this technique with its own type and operators: a stock
+        extension, available in 16.2, trusted, not installed; whether DataPallas's learner role may
+        install it is open (see K). Named in a line; the lesson does not need it.
+      Nested sets (Celko): a left and right number per node; everything under a node is one range
+        query with no recursion, and a move renumbers the nodes after it. It pays only on a large
+        tree read far more often than it changes.
+    The honest answer here (72, 79): the whole log uses 18 category names, nothing in the data
+    moves one, and the question is "everything under". Adjacency list and WITH RECURSIVE are
+    enough; say why the other two are not needed HERE and when they would be. A closure table is
+    named once, as a fourth option, and not built.
+
+    THE SECOND AXIS: the children's books are shelved by age band, the rest by subject. In the sheet
+    both are packed into one column: five of its names are age bands ("Picture Books 0-3" through
+    "Teen 12+"), each a kind of book and an age range in one string. No title is in two
+    categories. A tree that holds both puts ages and subjects under one root and answers neither
+    question well. The decision: subject as the tree, age band as its own classification, each
+    title on the one its section uses. The row that shows why: The Very Hungry Caterpillar,
+    shelved in Picture Books 3-5, with the note "board book; ages 0-3 really". The age band is a
+    fact about the book; the shelf is where it sits; the model can hold both.
+
+    WHAT 20 DOES NOT TAKE: depth limits, cycle guards and WITH RECURSIVE's CYCLE clause are Series
+    4 · 05's, on a graph; the age bands as a lookup a librarian can edit are 32's; writing queries
+    in general is Learn SQL's. Boundary: Data Model Patterns, Series 3 hands over hierarchy patterns;
+    this teaches the choice.
+
+    THE CHECKS IT ADDS to courses/datamodeling/checks/series2.sql, in words (ANSWERS):
+      "a subject includes its sub-subjects": the loans under History count Local History's too.
+      "children's books are classified by age band": the titles on Picture Books 3-5 come back by
+        their age band, apart from the subject tree.
+    They read a view that lists, for each subject, every title under it at any depth (its fixed
+    name is series2.sql's), so all three techniques pass.
+
+    THE DATA — WHICH, AND HOW. library_s.lending_log, the brief's 26 rows, and
+    library_s.lending_log_full, read only, for the whole set of category names. The tree itself is
+    the librarian's sentence: the learner builds the subject table in their own schema in practice.*
+    and loads the titles' categories with INSERT ... SELECT. Never Northwind.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with the
+    Riverside Library installed by DataZeus's own datasets/scripts/academy-library-install.groovy at
+    scale S, the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - The 26 rows use 6 categories: Computing, Fantasy, History (5 loans), Local History (3
+        loans), Picture Books 3-5 (4 loans, 2 titles), Science Fiction. Under History, Local
+        History included: 8 loans.
+      - Full log: 18 category names, 13 subjects and 5 age bands (Early Readers 5-7, Junior Fiction
+        8-11, Picture Books 0-3, Picture Books 3-5, Teen 12+). No title is in two categories.
+      - Full log: History 740 loans over 151 titles, Local History 270 over 57; under History, 1,010.
+      - Board books: 6 titles, 2 in Picture Books 0-3 and 4 in Picture Books 3-5, one of those The
+        Very Hungry Caterpillar, "board book; ages 0-3 really".
+      - In scratch on 16.2: a parent column and WITH RECURSIVE found History's 3 subjects with a
+        learner-added third level, 1,010 loans; LIKE '/History/%' found the same 3; moving Local
+        History changed 2 paths. ltree 1.2 ships with 16.2, trusted, not installed; CREATE EXTENSION
+        was refused for the read-only role (42501).
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Everything under a node, to any depth — 937,071 views over 9 questions.
+          "How to create a MySQL hierarchical recursive query?" (472,341)
+          "Simplest way to do a recursive self-join?" (141,186)
+          "SQL recursive query on self referencing table (Oracle)" (113,959)
+        HERE: History's loans with Local History's, by WITH RECURSIVE on the parent column.
+      - How to store a tree in tables: the options — 795,140 views over 11 questions.
+          "What are the options for storing hierarchical data in a relational database?" (351,852)
+          "Database Structure for Tree Data Structure" (186,068)
+          "How to represent a data tree in SQL?" (83,064)
+        HERE, the core: the three techniques side by side on the library's subjects, chosen by the
+        question asked most often.
+      - Changing the tree: moving a node, repairing nested sets — 32,701 views over 2 questions.
+          "Move node in nested set" (24,410)
+          "How to repair a corrupted MPTT tree (nested set) in the database using SQL?" (8,291)
+        HERE: moving Local History, one UPDATE against rewritten paths and renumbered nodes.
+      Left out: MySQL- and Oracle-only syntax (Oracle's CONNECT BY among it) and NoSQL stores for
+      trees: not this decision.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      3: two levels first, as the librarian said them, on 8 loans; then any depth.
+      7: fixed levels and a parent column agree on every row in the data; the learner makes the row
+        where they part, a sub-subject of a sub-subject.
+      72: path enumeration and nested sets are shown because the choice is the lesson, and the
+        lesson says they are not needed on this tree; ltree and a closure table are only named.
+      78-79: opens on the librarian's sentence; the design shown is honestly the better one for a
+        small tree read by "everything under".
+      K: depth and cycles are Series 4 · 05's; the age band as an editable lookup is 32's.
+
+    YOUR TURN: put the librarian's subjects in your schema as a tree, answer "how many History
+    loans, Local History included?", add a sub-subject of your own under Local History and answer
+    it again, and give the age bands a classification of their own.
+    CARDS: which question picks the technique (one level up, the whole subtree, moving often); the
+    cost of a move in each; a classification that is not one tree. Scenarios both ways.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:answers
       build:library
       cards
       dataset: library
-      check suite: series2/LibraryChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series2.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

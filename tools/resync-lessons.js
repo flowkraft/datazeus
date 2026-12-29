@@ -57,10 +57,10 @@ const CONVENTIONS = {
     koan: (n, ep) => `series${n}/_${ep.n}/${pascal(ep.slug)}Koans.groovy`,
     // Since 2026-09-14 Data Modeling has no per-episode koans: one check suite per series and
     // an Anki deck per lesson. `tail` replaces the koan-file line for this track only.
+    // Since 2026-12-29 PostgreSQL only and no koans at all: the checks are one SQL file per series.
     tail: (n, ep, hands) => {
-      const suite = { 1: "NorthwindModelChecks", 2: "LibraryChecks", 3: "StarChecks" }[n]
       const out = [hands.some((h) => h.indexOf("check:") === 0)
-        ? `      check suite: series${n}/${suite}.groovy — this episode adds its checks there`
+        ? `      checks: courses/datamodeling/checks/series${n}.sql — this episode adds its checks there`
         : "      NO CHECK — practised in the working file, the diagram and the cards. See the note above."]
       if (hands.includes("cards")) out.push("      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson")
       return out

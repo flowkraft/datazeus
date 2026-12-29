@@ -1,0 +1,331 @@
+---
+title: "Many-to-Many & Junction Tables — When the Link Is the Real Thing"
+description: "Store each order's products as a list and \"orders containing Chai\" comes back 53 instead of 10. Learn why a many-to-many can never live in a column, and build the junction table that carries facts of its own."
+topic: "learn-data-modeling"
+tags: ["data-modeling", "fundamentals", "many-to-many", "junction-table", "composite-key", "normalization"]
+level: "beginner"
+module: "series1-modeling-fundamentals"
+order: 20
+date: "2026-09-15"
+published: false
+videoId: "datamodeling-series1-20-many-to-many-and-junction-tables"
+---
+
+{/* ==========================================================================
+    BOILERPLATE — not written yet. Everything below is the brief for whoever
+    writes it. Delete these comments as each beat is filled in.
+
+    The track-level method (the modelling loop, the proofs, how an episode is
+    practised — working file, one checks file per series, Anki cards — and which
+    DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
+    Read that header first — it is the argument this lesson is one instance of.
+
+    REDO, NOT A NEW LESSON. 20-many-to-many-and-junction-tables.mdx in this folder is written
+    (published: false), with 13 scripts, a 12-card deck, a verify spec and a silent draft video.
+    It is the starting point. What still holds: the shortcut (one row per order, its products as a
+    list) built and asked one real question, why the list answers wrong, the order line as a thing
+    with facts of its own, one-to-many as a column, the buyer's second supplier at its own price
+    that a column cannot hold, the junction keyed by the pair, the pair refused twice, and "ask it
+    something a list can't". What must change: every figure is the classic file's (79 orders, Chai
+    on 53 by the list and 10 really, 193 lines, 20 products, Tokyo Traders, Chang), the junction is
+    seeded from UnitPrice as a stand-in, and the five koan checks become checks in
+    courses/datamodeling/checks/series1.sql that read a view. On Company S the list's error grows
+    (3,383 against 69), the honest seed exists (Products.UnitCost, on all 80 products), and
+    EmployeeTerritories, a plain junction Company S ships and declares, gets one line.
+
+    WHY THIS EPISODE, SPECIFICALLY
+    GOAL: see that a many-to-many can never live in a column, build the table that holds it, keyed
+    by the pair, and see that the link usually carries facts of its own, which makes it a thing.
+    MODELS: many-to-many; the junction (associative) table; the attributed junction as the common
+    case (the order line, the supply price) and the plain one (EmployeeTerritories); the pair as
+    its key; one-to-many as a column on the many side.
+    BUILDS ON: Series 1 · 15 (the order line's grain is the pair) and 10 (a line with many at both
+    ends). Restate in a line each; and 05's three questions, because "facts of its own" is what
+    makes the link a thing.
+
+    THE SHORTCUT, BUILT. One row per order with its product numbers joined into a text: 10,000 rows
+    ("57,60", "8,56,71,75,79", "9,40", "7" for orders 1 to 4). The business asks: how many orders
+    contain Highland Cider, product 1? The list, with LIKE '%1%', says 3,383. The order lines say
+    69. 17 product numbers contain the digit 1 (1, 10 to 19, 21, 31, 41, 51, 61, 71), and every
+    order with product 14, Golden Sausages, was counted as an order with Highland Cider. The list
+    also cannot say how many or at what price, and nothing refuses a product number that does not
+    exist. Splitting the text into its numbers gives 69 back, which is the answer of a query, not of
+    the model: the model should never have needed it.
+
+    THE LINK HAS FACTS. Each "Order Details" row carries Quantity, UnitPrice and Discount: facts
+    about the pair, not the order or the product. By 05's first question it is a thing, not glue.
+    25,233 lines, 25,233 pairs (15's grain, restated).
+
+    ONE-TO-MANY IS A COLUMN. 80 products, 20 suppliers, one "SupplierID" on each product. Keep.
+
+    THE BUYER'S REQUEST (checklist 78-79). The buyer wants Highland Cider, today from Valley Brewery
+    (Sweden), from a second brewery too, Harbor Brewery (Ireland), at its own price. A second
+    SupplierID column is 05's repeating group again; keying the new table by the product alone
+    refuses the second supplier (measured: Key ("ProductID")=(2) already exists, on Stone
+    Chutney). So the link gets a table keyed by the pair, with the price on the pair. The
+    alternatives not picked: a second column, a list, and a surrogate id with UNIQUE on the pair
+    (named, and left: the pair is the key and nothing points at a row of it yet).
+
+    THE HONEST SEED. The written lesson seeded "SupplierPrice" from Products.UnitPrice, what the
+    customer pays, because the classic file had nothing better. Company S has Products.UnitCost on
+    all 80 products, below UnitPrice on every one: today's cost from today's supplier. Seed from it:
+    80 pairs. Highland Cider costs 5.34 from Valley Brewery and sells at 7.27. Harbor Brewery's
+    price for it is the buyer's quote, invented by the lesson and said so (5.10 in the measurement);
+    it is never shown as a Company S row. UnitCost has no history; a price that changes over time is
+    Series 1 · 30's.
+
+    THE PLAIN JUNCTION, ONE LINE. EmployeeTerritories is Company S's own many-to-many with nothing
+    on the link: two columns, keyed by both (declared), 45 links between 9 employees (5 each) and
+    21 of the 30 territories, 15 of them shared by more than one employee. A link with no facts is
+    still a table, because both ends are many. Open its DDL after the learner's own pair key is
+    written (commit, then compare, as in 15).
+
+    THE CHECKS THIS EPISODE ADDS to courses/datamodeling/checks/series1.sql, named after the
+    business rule, read through a view of the junction (the old suite's v_product_supplier:
+    product_id, supplier_id, supplier_price), each refusal paired with an acceptance:
+      - FITS: every product's supplier today fits your model (80 pairs).
+      - ANSWERS: every one of the 80 products has a supplier in your model.
+      - ANSWERS: Harbor Brewery supplies 6 products in your model.
+      - A supplier is listed once per product: today's pair again (Highland Cider from Valley
+        Brewery) is refused; paired with: a second supplier for a product still gets in, and
+        "which products have more than one supplier" then answers it (Stone Chutney from Quayside
+        Kitchens, measured; tried by the check and undone).
+    As in the written lesson, the learner loads today's suppliers only; the check adds its own
+    second supplier and keeps nothing.
+
+    Boundary: Learn SQL writes the queries (string_agg, LIKE, GROUP BY ... HAVING); this lesson
+    reads their answers. Declaring the junction's two foreign keys is Series 1 · 45's. A
+    many-to-many of a table with itself is a graph (Series 4 · 05) or a hierarchy (Series 2 · 20).
+
+    WHAT CHANGES, FILE BY FILE. Lesson files are in this folder. The draft video was read over ssh,
+    read-only, under /var/kraft-internalsystems/projects/all-repos/src/company-biz/flowkraft/www/.
+      - 20-many-to-many-and-junction-tables.mdx: front matter stays, but its description ("comes
+        back 53 instead of 10" and "Chai") names classic figures; rewrite it when the lesson is
+        redone. "One row per order, a list inside" (79 rows; 1,6 · 3,5 · 1,2,4 · 1,2) becomes
+        10,000 and Company S's first lists. "How many orders contain Chai?" (53 and 10) becomes
+        product 1, Highland Cider, 3,383 and 69. "Why 53?" (11 numbers; Tofu 14, Ikura 18) becomes
+        17 numbers and Golden Sausages. "One row per pair" (193 and 193) becomes 25,233.
+        "One-to-many is just a column" (20 and 6) becomes 80 and 20. "A second supplier for Chai"
+        (Tokyo Traders, seeded from UnitPrice, 20 rows) becomes Harbor Brewery for Highland Cider,
+        seeded from UnitCost, 80 rows. "And the same supplier again?" becomes (1, Harbor Brewery)
+        again. "Ask it something a list can't" (product 1 with 2; Tokyo Traders 6) becomes product
+        1 with 2, Harbor Brewery 7. ADD the EmployeeTerritories line. "Your turn": 80 rows, the
+        view, checks/series1.sql in DataPallas; the zeus block and the five names go. The HANDS-ON
+        comment names the old suite: this brief's block replaces it.
+      - scripts/ (13): build-order-lists (10,000), first-order-lists, chai-by-list and
+        chai-by-order-lines (rename for product 1: 3,383 and 69), product-numbers-with-a-1 (17),
+        order-line-pairs (25,233), products-and-suppliers (80, 20), create-product-suppliers
+        (unchanged), load-todays-suppliers (from UnitCost, 80 rows),
+        add-a-second-supplier-for-chai and add-the-same-supplier-again (rename for Highland Cider
+        and Harbor Brewery, supplier 6), tokyo-traders-products (rename: Harbor Brewery, 6 then 7),
+        products-with-several-suppliers (product 1 with 2). Plain names hold.
+      - cards/cards.yaml (12 cards): "A list column says 53 orders contain Chai; the order lines
+        say 10" and the LIKE card ("products 10 to 19 (and 21, 31, ...)") use the classic numbers:
+        state numbers on the card (3,383 and 69 if Company S's) or make them generic. Chai and Tokyo
+        Traders, Chang: Highland Cider and Harbor Brewery, Stone Chutney, or generic names. The
+        header's "The checks (NorthwindModelChecks, section 20)" becomes checks/series1.sql. Add a
+        card: a link with no facts (EmployeeTerritories) is still a table.
+      - Verify spec, tests/src/verify/groovy/datazeus/datamodeling/series1/_20/
+        ManyToManySpec.groovy: PostgreSQL only, search_path northwind_co_s. "the list table holds
+        79 orders; the first lists are 1,6 · 3,5 · 1,2,4 · 1,2" becomes 10,000 and 57,60 ·
+        8,56,71,75,79 · 9,40 · 7. "the list says 53 orders contain Chai; the order lines say 10; 11
+        product numbers contain a 1" becomes 3,383, 69, 17. "Order Details: 193 lines and 193
+        pairs; Products: 20 products over 6 suppliers" becomes 25,233, 25,233, 80 over 20.
+        "product suppliers: 20 load, Tokyo Traders 5, Chai gets a second supplier, the pair again
+        is refused, 1 product has 2" becomes 80 load (from UnitCost), Harbor Brewery 6, Highland
+        Cider gets a second supplier, the pair again refused, 1 product has 2. Add
+        EmployeeTerritories (45, 9, 21, 15). "the checks file carries exactly episode 20's five
+        checks" reads checks/series1.sql; "PASSES" and "FAILS on a model that #flaw" run it.
+        reference-schema.sql: "Product Suppliers" seeded from UnitCost, 80 rows, and the view.
+      - tests/src/koans/groovy/datazeus/datamodeling/series1/NorthwindModelChecks.groovy, the
+        Episode 20 section (5 methods, "today's 20 product-supplier pairs fit your table" to "a
+        second supplier for Chang still gets in"): goes; the rules become the checks above.
+      - courses/datamodeling/practice-template/schema.sql, Episode 20 section: "20 rows, today's
+        unit price as the starting price" becomes 80 rows at today's UnitCost; "Do NOT add extra
+        suppliers here" stays; the zeus lines go; add the view.
+      - Video, cli-remotion/src/videos/rb/datamodeling-series1-20-many-to-many-and-junction-tables/
+        index.tsx (146,146 bytes, silent; header "DuckDB and PostgreSQL 16.2 agree"): 3
+        zeus-command, 14 koan and 4 DuckDB mentions. Classic data in build-the-list (79),
+        first-lists, ask-for-chai (53), the-truth (10), why-fifty-three (11), the-digit-one,
+        the-junction (193 and 193), one-to-many-review (20 and 6), product-suppliers-sql and
+        load-today (20), second-supplier and same-again ((1, 4)), answer-it ((1, 2)), your-turn
+        (koanChecks "today's 20 pairs", "Tokyo Traders supplies 5", "the same supplier twice",
+        "a second supplier for Chang"; zeus.bat lines). just-a-list, the-line-is-a-thing,
+        new-requirement, hands-on-junction and the-rule hold.
+      - intro.tsx (26,779 bytes): 53, 10 and 11, order 1's line (product 1, qty 3, price 18, 0.05
+        off), and the engine line; order 1's first line is now product 57, qty 22, 19.96, 0.10 off.
+        shorts/datamodeling-series1-20-short-many-to-many-and-junction-tables/index.tsx (9,252
+        bytes): "53 with Chai? Actually, 10.", 11 product numbers, "REALLY 10", and "asserted by
+        ManyToManySpec on BOTH engines". The hook survives larger: "3,383 with Highland Cider?
+        Actually, 69."
+      - Pictures: none (no art folder, no site images for 20).
+
+    THE FIGURES, CLASSIC TO COMPANY S (measured, a-1-20.out):
+      - "Order Lists" 79 rows; first lists 1,6 · 3,5 · 1,2,4 · 1,2: 10,000 rows; 57,60 ·
+        8,56,71,75,79 · 9,40 · 7.
+      - Chai: 53 by the list, 10 really; 11 numbers with a 1 (Tofu 14, Ikura 18): Highland Cider,
+        product 1: 3,383 by the list, 69 really (69 again when the text is split); 17 numbers with
+        a 1; product 14 is Golden Sausages.
+      - 193 lines, 193 pairs: 25,233 and 25,233. Order 1's first line: product 57, qty 22, 19.96,
+        0.10 off.
+      - 20 products over 6 suppliers: 80 over 20.
+      - "Product Suppliers" seeded from UnitPrice, 20 rows: seeded from UnitCost, 80 rows (cost
+        below price on all 80). Highland Cider: Valley Brewery (15), cost 5.34, price 7.27.
+      - Tokyo Traders (4) 5 products, then 6; Chai from Tokyo Traders (1, 4) accepted, again
+        refused: Harbor Brewery (6) 6 products, then 7; (1, 6) accepted, again refused (Key
+        ("ProductID", "SupplierID")=(1, 6) already exists); product 1 with 2 suppliers.
+      - A second supplier for Chang: for Stone Chutney (2, today Nordic Fisheries, 13) from
+        Quayside Kitchens (2), accepted with the pair key, refused with a key on the product alone
+        (Key ("ProductID")=(2)).
+      - EmployeeTerritories: no classic use in the lesson; 45 links, 9 employees, 21 territories,
+        15 shared, at most 5 employees on one territory, 2 columns.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: Orders, "Order Details",
+    Products, Suppliers, EmployeeTerritories. The list table and the junction are built in
+    practice.*: "Order Lists" with CREATE TABLE ... AS SELECT (the shortcut, to be dropped), the
+    junction with INSERT ... SELECT from Products. The second supplier and its price are the
+    buyer's request, not Company S's data; the checks' own rows are kept by nobody.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - The list table: 10,000 rows; orders 1 to 4 hold "57,60", "8,56,71,75,79", "9,40", "7".
+      - Orders with product 1: 3,383 by LIKE '%1%' on the list, 69 by the order lines; 17 product
+        numbers contain a 1. (LIKE '%7%' finds 5,510 against 458; '%5%' 4,620 against 50.)
+      - "Order Details": 25,233 lines, 25,233 distinct pairs; each carries Quantity, UnitPrice and
+        Discount.
+      - Products 80, each with one SupplierID; suppliers 20; UnitCost on all 80, below UnitPrice on
+        all 80. Product 1, Highland Cider: Valley Brewery (Sweden), cost 5.34, price 7.27.
+      - The junction keyed by the pair, seeded from UnitCost: 80 rows; Harbor Brewery (Ireland) 6.
+        A second supplier for product 1 gets in (Harbor Brewery 7, product 1 with 2); the same pair
+        again is refused, 23505, Key ("ProductID", "SupplierID")=(1, 6). Keyed by the product
+        alone, a second supplier for product 2 is refused, Key ("ProductID")=(2).
+      - EmployeeTerritories: 2 columns, PRIMARY KEY ("EmployeeID", "TerritoryID") declared; 45
+        links, 9 employees, 21 of 30 territories, 15 shared, at most 5 employees on one.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - How do I build a many-to-many? — 1,017,275 views over 10 questions.
+          "How to implement one-to-one, one-to-many and many-to-many relationships while
+          designing tables?" (569,859)
+          "How to implement a many-to-many relationship in PostgreSQL?" (178,742)
+          "MS SQL creating many-to-many relation with a junction table" (100,627)
+        HERE, the core: "Product Suppliers", keyed by the pair, seeded with 80 real pairs. The
+        written lesson answers this.
+      - Why a table and not a list in a column? — 149,989 views over 5 questions.
+          "Why no many-to-many relationships?" (117,131)
+          "Many-to-many relationship: use associative table or delimited values in a column?"
+          (10,786)
+          "Is a many to many relationship bad? What about this example?" (8,087)
+        HERE: 3,383 against 69. The written lesson answers this; the figure is now far larger.
+      - The junction's key: the pair, or an id with UNIQUE? — 107,036 views over 4 questions.
+          "SQL - many-to-many table primary key" (79,183)
+          "In a junction table, should I use a Primary key and a unique constraint, or a
+          compound/composite key?" (15,943)
+          "Unique constraints across a many to many relationship table" (6,478)
+        HERE: the pair, refused twice; the id plus UNIQUE named as the alternative not picked. The
+        written lesson answers the pair; ADD the alternative.
+      - Can the link carry facts of its own? — 84,239 views over 3 questions.
+          "Difference between associative entity and associative relationship attribute?" (62,698)
+          "Can a relationship have a unique attribute? E-R Diagram E-R model" (11,591)
+          "Can a many-to-many join table have more than two columns?" (9,950)
+        HERE: the order line's quantity, price and discount; the supplier's price on the pair;
+        EmployeeTerritories as the link with none. The written lesson answers the first two; ADD
+        the plain one. (The first two titles were surveyed under 1-05.)
+      - What do I call the junction? — 111,220 views over 3 questions.
+          "What are proper table-naming conventions for many-to-many intersect tables?" (55,872)
+          "What's the correct name for an "association table" (a many-to-many relationship)"
+          (43,522)
+          "Is a "join table" the result of a SQL JOIN, or the table between a many-to-many"
+          (11,826)
+        HERE, one line: a link that is a thing gets the business's name for it (an order line, a
+        supply); a plain link joins the two names (EmployeeTerritories). Naming in general is
+        Series 1 · 55's. The written lesson MISSES it.
+      Left out: querying through a junction is Learn SQL's; a many-to-many of a table with itself
+      (friends, followers) is Series 4 · 05's and Series 2 · 20's; the junction's foreign keys
+      ("MySQL many-to-many relationship with FOREIGN KEYS", 33,219; "Foreign key contraints in
+      many-to-many relationships", 23,167) are Series 1 · 45's; ORM mappings are left out.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      3: four orders' lists first, on screen, then the one question over all 10,000.
+      7: the list and the order lines part on product 1: 3,383 against 69. The lesson shows where
+        (product 14 on an order counts as product 1).
+      36/82: the second supplier and its price are the buyer's request, invented and said so; the
+        seed is Company S's real UnitCost, not a stand-in.
+      74: the surprise, told forward: say the list will over-count and why (LIKE sees text), run
+        it, then the true 69.
+      78-79: the buyer's request in business words (a second brewery for Highland Cider, at its own
+        price) opens the build; the junction is honestly the better design, and its cost is said.
+      K: foreign keys on the junction (45), self-joins and graphs (Series 4 · 05, Series 2 · 20),
+        naming (55), a price that changes over time (30): each a line and a pointer.
+
+    YOUR TURN: in practice/schema.sql, create the product-supplier junction (one row per product
+    and supplier, the price on the pair, the key on the pair), load today's supplier of every
+    product at today's UnitCost, 80 rows, ordered by product, write the view the checks read, and
+    run checks/series1.sql in DataPallas. Do not add extra suppliers: the check adds its own.
+    CARDS: why LIKE over-counts a list; a link with facts is a thing; one-to-many in a column,
+    many-to-many in a table; the junction's key; a key on one column refusing a real second
+    supplier; a link with no facts is still a table; scenarios both ways (a list that is fine as a
+    label, a list that must be a table). Self-contained, no Northwind recall.
+
+    HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
+      check:fits
+      check:answers
+      build:schema.sql
+      cards
+      dataset: northwind:model
+      checks: courses/datamodeling/checks/series1.sql — this episode adds its checks there
+      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work where this bites. Never a definition.
+    The hook in the episode title is the one-line version of this paragraph.
+    WRITTEN LESSON: "Why not just a list?" (is "Order Details" glue? keep a list per order
+    instead). KEEP. */}
+
+TODO
+
+## TODO — the decision
+
+{/* BEAT 2 — the modeling choice itself, on Northwind — the business, not the tables it happens to ship with.
+    NAME THE ALTERNATIVES YOU DID NOT PICK, and why. The alternatives are the lesson;
+    a single option presented as obvious teaches a rule instead of judgement.
+    WRITTEN LESSON: "One row per order, a list inside", "How many orders contain Chai?", "Why
+    53?", "One row per pair", "The link has facts", "One-to-many is just a column". KEEP; CHANGE to
+    10,000 lists, 3,383 against 69, 17 numbers, 25,233, 80 over 20; ADD EmployeeTerritories. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The learner proves it: the YOUR TURN decision in their
+    working file, and the checks it adds to the series suite (or the tab, where none).
+    If this beat cannot be written, the episode is not ready to be written.
+    WRITTEN LESSON: "A second supplier for Chai" (Tokyo Traders, seeded from UnitPrice), "And the
+    same supplier again?", "Ask it something a list can't". KEEP; CHANGE to Harbor Brewery for
+    Highland Cider, seeded from UnitCost (80 rows); name the id-plus-UNIQUE alternative. */}
+
+TODO
+
+## Your turn
+
+{/* The ONE decision the learner makes in their working file — the YOUR TURN line above.
+    One paragraph and the command that runs the checks. Nothing to install.
+    WRITTEN LESSON: "Your turn" (20 rows, zeus.bat, five koan checks). CHANGE: 80 rows at
+    UnitCost, the view, checks/series1.sql in DataPallas, the checks above. */}
+
+TODO
+
+## What it costs you
+
+{/* BEAT 4 — every modeling choice is a trade. What does this buy, and what will
+    it cost in eighteen months? An episode that presents a choice as free is the
+    academic reflex this track exists to avoid.
+    WRITTEN LESSON: "No lists in columns". KEEP, and say the cost: one more table and a join for
+    every question about suppliers, and which supplier is today's for an order is not said yet.
+    "What is next" (the update that goes half wrong, 25) KEEPS. */}
+
+TODO

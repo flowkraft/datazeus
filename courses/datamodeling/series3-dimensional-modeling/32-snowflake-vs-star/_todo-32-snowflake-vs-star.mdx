@@ -14,21 +14,130 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: choose between a snowflaked and a flat dimension, and name the cost.
-    MODELS: snowflaked dimensions, outriggers, the join cost vs the storage cost.
-    BUILDS ON: Series 1 · 25 — the normal forms; here you decide to give some of them up.
+    GOAL: decide whether a dimension stays one flat table or is normalised into tables of its own
+    (snowflaked), and say what each choice costs: in joins, in the rows a change touches, and in
+    what the model can list.
+    MODELS: the snowflaked dimension; the outrigger, the one snowflake Kimball allows; a
+    fixed-depth hierarchy flattened into columns; why a dimension's repeated values are not the
+    update anomaly of Series 1 · 25 (a dimension has one writer: the load).
+    BUILDS ON: Series 1 · 25 (normal forms: store a fact once, so an update cannot go half-wrong)
+    and Series 3 · 10 (dim_product, built flat there, with the category and supplier on every
+    product row). This is where the learner gives some of 25's normal forms up, on purpose.
 
-    Scenario card: dim_product flat vs snowflaked into category and supplier, against "revenue by
-    category", "rename a category" and "a product changes supplier".
-    Show both in the ER Diagram tab; the picture makes the cost obvious.
+    THE DECISION. dim_product as built at 10 repeats each category's name and description on 10
+    rows and each supplier's name, city and country on 2 to 7. Snowflaked, category and supplier
+    get tables of their own and dim_product points at them. Kimball's position, said as his:
+    generally don't. A dimension is small and the load is its only writer, so the repetition that
+    Series 1 · 25 removed to stop half-done updates is kept right in one place here, while every
+    extra table is one more join for everyone who writes a report.
 
-    YOUR TURN: draw dim_product flat and snowflaked, and write which you keep and why.
-    CARDS: snowflaking: what it saves, what it costs, and Kimball's position.
+    THE ALTERNATIVES NOT PICKED, each with its reason: snowflake every dimension down to third
+    normal form (more joins, nothing a report gains); keep only the category key on the product
+    and its name on a category table (the same snowflake by another name); and the OUTRIGGER, a
+    table that a dimension points at because it is shared, big, or changes on its own clock. Name
+    it as the exception Kimball allows and say when it earns its join; Company S has no such table,
+    so it is named on the cards, not built.
+
+    WHERE THE TWO DESIGNS PART (checklist 7). On Company S they agree on every row: every category
+    has exactly 10 products, every supplier 2 to 7, none is without a product, every product has
+    sold, and revenue by category is the same through either design on all 8 categories. So the
+    lesson shows where they part: on a CHANGE (renaming a category touches 10 rows of a flat
+    dim_product and 1 row of a category table; what a rename does to history is 35's question) and
+    on a ROW WITH NO PRODUCT YET (a category the company has opened before its first product: a
+    flat dim_product has nowhere to hold it). The learner adds that row to their own model.
+
+    NOT A SNOWFLAKE: THE SHRUNKEN DIMENSION. SalesTargets is one row per category per month, so at
+    45 the targets fact gets a category table of its own. That table hangs off a FACT whose grain
+    is the category (Kimball's shrunken rollup dimension, conformed with dim_product), not off
+    dim_product. One line here, so the learner does not count it as snowflaking; 45 builds it.
+
+    HIERARCHIES. Product -> Category is a fixed-depth hierarchy: flattened, it is two columns of
+    dim_product, and drilling from category to product is a GROUP BY on one or the other. A
+    hierarchy whose depth varies, like the six levels of Employees.ReportsTo, does not flatten into
+    columns: it is named at 40, beside the bridge.
+
+    THE COLUMNAR-ERA CAVEAT, after Kimball's reasoning (curriculum). The space a snowflake saves was
+    always small: measured below, about 3 kB on an order-line fact of 1.6 MB. What the extra joins
+    cost on a columnar engine is measured elsewhere; this lesson times nothing.
+    Boundary: Data Warehousing, Series 2 measures what the extra joins cost on a columnar engine.
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star): dim_product as built at 10 from
+    their Series 1 views over northwind_co_s (Products, Categories, Suppliers), drawn flat and
+    snowflaked in the ER Diagram tab. northwind_co_s is read, never changed; the category with no
+    product yet is a row the learner adds to their own model in practice.*, then reloads the star.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - 80 products; 8 categories with exactly 10 products each; 20 suppliers in 14 countries, with
+        2 to 7 products each. No category and no supplier is without a product, and every product
+        has sold, so a flat dim_product loses nothing that exists today.
+      - Revenue by category through a flat dim_product (one join) and through a snowflake (two
+        joins): equal on all 8 categories, to the cent.
+      - Renaming Beverages touches 10 rows of a flat dim_product, 1 row of a category table.
+      - Data bytes (pg_column_size summed over the rows): flat dim_product 10,543; snowflaked,
+        5,521 + category 554 + supplier 1,163 = 7,238; the order-line fact, 25,233 rows, 1,612,972.
+        Snowflaking saves 3,305 bytes, 0.2% of the fact.
+      - SalesTargets covers all 8 categories, one row per category per month: the category table
+        45 needs, hung off a fact.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally,
+    never as a quiz.
+      - Star or snowflake: which to pick, and is the snowflake slower? — 13,262 views over 8
+        questions.
+          "snowflake is better than indexing?" (3,273)
+          "Star vs Snowflake schema in data warehousing?" (3,003)
+          "Star Schema vs Snowflake Schema performance" (2,216)
+        HERE, the core: the same answers on every row of Company S, one join fewer, and what each
+        design does with a change. No timings: Data Warehousing, Series 2 measures them.
+      - Hierarchies: several levels in one dimension, and what the fact points at — 7,977 views
+        over 4 questions.
+          "Star schema, normalized dimensions, denormalized hierarchy level keys" (2,411)
+          "Snowflake schema with multiple levels" (2,199)
+          "Snowflake schema: fact table with foreign key to a sub dimension?" (1,913)
+        HERE: the order-line fact points at the product only; the category is a column (flat) or
+        one hop further (snowflake). A fact whose grain is the category points at a category
+        table: 45's shrunken dimension.
+      - Snowflake the product, or the snowflake schema? — 7,859 views over 1 question.
+          "What is difference between Snowflake Database And Snowflake Schema" (7,859)
+        HERE, one line: a snowflake schema is a shape any database can hold, PostgreSQL included;
+        Snowflake is a cloud database product. One is not the other.
+      - What makes a schema a snowflake, and why it is normalised — 2,061 views over 3 questions.
+          "Why is snowflake schema normalized?" (712)
+          "Data Warehousing - Snowflake Schema Normalization" (705)
+          "How to identify Star schema and Snowflake schema?" (644)
+        HERE: the opening: a dimension split by Series 1 · 25's normal forms is a snowflake.
+      Left out: many-to-many inside a snowflake (3 · 40, bridge tables); building a star or a
+      snowflake from an existing database (3 · 05 and 10). A thin topic, about 31,000 views in all:
+      most of this key's 96 questions are about Snowflake the product. Keep the lesson short.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate 1 · 25's rule in two lines (a fact stored once cannot be half-updated) and 10's
+        flat dim_product, because the decision is whether to give that rule up.
+      3: one product first, as one flat row and as three snowflaked rows; then all 80.
+      7: the designs agree on every row of Company S; they part on a rename and on a category with
+        no product yet, which the learner adds.
+      72: no snowflake to show snowflaking: the learner keeps the flat dimension unless a reason
+        on this data says otherwise, and writes that reason down.
+      78-79: the request in business words, "a category is renamed: what has to change?"; the
+        honest answer is Kimball's flat dimension, with the outrigger where it earns its join.
+      K: 45 owns the shrunken category dimension, 40 the hierarchy whose depth varies, 35 what a
+        rename does to history. Each is one line here, taught there.
+
+    YOUR TURN: in the ER Diagram tab, draw dim_product flat and snowflaked into category and
+    supplier; add one category with no product yet to their own model in practice.* and reload, to
+    see which design can list it; then write in star.sql which design they keep, and why, in two
+    sentences.
+    CARDS: snowflaking: what it saves, what it costs, and Kimball's position; the outrigger as the
+    allowed exception; a shrunken dimension is not a snowflake; a fixed-depth hierarchy as
+    columns. Scenarios both ways: a rename, a supplier signed before its first product, a large
+    shared table several dimensions point at.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       tab:er-diagram

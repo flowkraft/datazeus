@@ -14,30 +14,147 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: find the functional dependencies, name the anomalies, and decompose to 3NF.
-    MODELS: functional dependency, 1NF/2NF/3NF, update / insert / delete anomalies.
+    GOAL: find the functional dependencies in a table, name the update, insert and delete anomalies
+    they cause, and decompose to 3NF without losing or inventing a row.
+    MODELS: functional dependency (full, partial, transitive), 1NF, 2NF, 3NF, the three anomalies,
+    the lossless decomposition (joined back, the same rows).
+    BUILDS ON: Series 1 · 15 (the grain and its key: 2NF and 3NF are both said against that key,
+    so restate "one row per order line, keyed by order and product" in a line) and 20 (a list in
+    one column was the first broken rule, 1NF; restated in a line, never taught again).
 
-    The flat table: CREATE TABLE practice.flat_sales AS <the Learn SQL 50 report query, un-grouped>.
-    The learner has written that query; now they see what it looks like stored.
-    Anomalies, shown on it: update (rename a customer, miss a row), insert (a new customer with no
-    order cannot exist), delete (remove a customer's only order, lose the customer).
-    Decompose it back, then compare with Northwind's own shape — where it matches, and the one
-    place it deliberately does not (UnitPrice on the order line), which is the next episode.
+    THE FLAT TABLE IS THE LEARNER'S OWN REPORT. No new dataset: Learn SQL, Series 1 · 50's
+    three-table report (customer-sales-summary: customers, orders and order lines, grouped by
+    CompanyName) saved un-grouped as one table in practice.*, one row per order line, each carrying
+    its order's date and its customer's name, city and country. It is already in 1NF, one value per
+    cell, and it still has every anomaly: 1NF is where normalising starts, not where it ends.
 
-    YOUR TURN: build the flat table from your Learn SQL 50 report query, show one update anomaly on it, then decompose it.
-    CARDS: functional dependencies; the update, insert and delete anomalies, each in one sentence.
+    THE THREE ANOMALIES ARE BUSINESS EVENTS, NOT DEFINITIONS, each on the flat table's own rows:
+      - update: Fjord Foods is on 1,370 rows. Rename it on all of them but one order's, and the
+        report the learner wrote in Learn SQL shows two companies (the surprise, below).
+      - insert: Yarrow Supermarket has no order, so it is not in the flat table at all. It was
+        lost when the table was built, before anyone deleted anything: a customer cannot exist
+        until they order.
+      - delete: Upland Food Hall and Willow Wholefoods have one order each. Delete that order's
+        lines and the customer goes with them.
+
+    THE DECISION: split along the dependencies, never by intuition. CustomerID decides the name, the
+    city and the country; OrderID decides the date and the customer; the pair (OrderID, ProductID)
+    decides quantity, price and discount. 2NF takes off what depends on part of the key (the order's
+    date, repeated on every line of the order); 3NF takes off what depends on a non-key column (the
+    customer's name, which the line reaches only through the order's customer). Prove the split is
+    lossless: joined back, the three tables return the 25,233 rows exactly and the report its 119
+    companies. Split on the wrong column and the join returns millions of rows that never
+    happened: that is what "lossy" means, extra rows, not missing ones.
+    A DEPENDENCY IS A RULE OF THE BUSINESS, NOT A PATTERN IN TODAY'S ROWS. City decides Country on
+    every row of Company S today; whether it always will is for the business to say. 3NF is only as
+    right as the dependencies it was given (checklist 10: this answers "how can that be?").
+
+    ALTERNATIVES NOT PICKED: keep the flat table and update it carefully (the half-done rename is
+    what care looks like at 1,370 rows); keep it as a reporting copy rebuilt from the normalised
+    tables (a copy with one writer: Series 2 · 40's call, named here, not taught); go past 3NF
+    (BCNF, Series 2 · 35). "3NF-ish, then denormalise where it hurts": Series 2 · 35 and 40 finish
+    that sentence. Do not finish it here.
+
+    COMPARE WITH COMPANY S'S OWN SHAPE: it is split the same way, except for one copy the flat
+    table also has, the price on the order line. That copy is history, not redundancy, and it is
+    the next episode (30). One line here, and stop.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: Customers, Orders and "Order
+    Details" feed the flat table (Products is not in the report; it is already the product's own
+    table). The flat table is built in practice.* with CREATE TABLE ... AS and thrown away; the
+    model stays practice.*, loaded with INSERT ... SELECT, and schema.sql rebuilds it.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - The report on Company S: 119 companies, 10,000 orders; Fjord Foods first (541 orders,
+        797,164.00), then Yarrow Pantry (523) and Quayside Traders (502).
+      - The flat table: 25,233 rows, 10,000 orders, 119 customers, 80 products. Rows per customer
+        from 2 (Tundra Grocers, Upland Food Hall) to 1,370 (Fjord Foods, FJOR4); median 40.
+      - The half-done rename: "Fjord Foods Group" on 1,366 rows, all but one order's 4. The report
+        then has 120 rows: Fjord Foods Group, 540 orders, 794,459.02, and Fjord Foods, 1 order,
+        2,704.98.
+      - Yarrow Supermarket (YARR5) is the one customer of the 120 with no order: the flat table has
+        119. Upland Food Hall (UPLA1) and Willow Wholefoods (WILL1) have one order each.
+      - Split into customers, orders and lines and joined back: 25,233 rows, none different. A
+        wrong split (lines keep the customer, not the order, joined to orders on the customer):
+        7,758,962 rows.
+      - The business does change customer facts: 154 CustomerChanges (42 City, 43 ContactName, 69
+        Segment), none of CompanyName. The rename is the learner's, and the lesson says so.
+      - City decides Country on all 120 customers, 20 suppliers and 29 employees (no city in two
+        countries), and the 120 customers have 120 different postal codes.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - What 1NF, 2NF and 3NF are, in plain words, with an example — 541,127 views over 11
+        questions.
+          "What are database normal forms and can you give examples?" (254,268)
+          "Normalization in MYSQL" (81,329)
+          "What is database normalisation/normalization?" (75,348)
+        HERE: each form once, on the flat table's own columns: 1NF holds already, 2NF moves the
+        order's date off the lines, 3NF moves the customer's name off the order line.
+      - Finding the dependencies and splitting without losing rows — 339,094 views over 10
+        questions.
+          "Database Normalization Dependencies: Full, Partial and Transitive" (69,155)
+          "Functional dependency and normalization" (62,681)
+          "Why is a lossy decomposition called lossy?" (24,426)
+        HERE, the core: the three dependencies of the flat table, the join back to 25,233 rows, and
+        the wrong split's 7,758,962.
+      - 1NF: atomic values and repeating groups — 254,225 views over 6 questions.
+          "Is storing a delimited list in a database column really that bad?" (110,309)
+          "Normalization: What does "repeating groups" mean?" (67,661)
+          "What is atomicity in dbms" (31,627)
+        HERE, one line: 20's list of products in one column was the broken 1NF; the flat table keeps
+        one value per cell and is still wrong. Several phones per customer is 05's contacts table.
+      - Is normalising worth it: more tables or more columns? — 99,779 views over 3 questions.
+          "What's the better database design: more tables or more columns?" (79,532)
+          "Should I normalize my DB or not?" (13,017)
+        HERE: the half-done rename on the learner's own report is the answer; how far to go and when
+        to copy back for speed are Series 2 · 35 and 40.
+      Left out: 3NF vs BCNF ("Difference between 3NF and BCNF in simple terms (must be able to explain to an 8-year old)"
+      (227,401) and six more): Series 2 · 35. When to denormalise:
+      Series 2 · 40. JSON or a column per key ("Storing JSON in database vs. having a new column for
+      each key" (293,816)): Series 2 · 42 and 4 · 00. One address or phone table for several kinds
+      of party: 1·35. A 1:1 table: 1·10. Canonical covers, synthesis algorithms and dependency
+      preservation are textbook exercises with no modelling decision in them. Off-topic hits
+      (normal forms in logic, grammars, Haskell, web forms) dropped.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate 15's grain and key and 20's list-in-a-column in one line each, because 2NF and 1NF
+        stand on them.
+      3: Upland Food Hall's 2 rows first, its name on both, then Fjord Foods' 1,370, then 25,233.
+      7: the flat table and the split model part on two rows the viewer can name: Yarrow
+        Supermarket (119 customers against 120) and the half-renamed Fjord Foods (120 companies
+        against 119).
+      74: the surprise: the rename "worked" (1,366 rows updated, no error) and the learner's own
+        report now has two Fjord Foods. Its own moment, told forward.
+      K: the price on the line is 30's, a derived total is 32's, BCNF is Series 2 · 35, the copy
+        kept for speed is Series 2 · 40. This episode only points at them.
+
+    YOUR TURN: build practice.flat_sales from the report query, rename Fjord Foods on every row but
+    one order's and run the report; then write above customers, orders and order lines in
+    schema.sql the dependencies that put each column there, and move any column of your model that
+    depends on something other than its table's whole key.
+    The checks this adds to series1.sql (business rules, through the learner's views): the sales
+    report by customer returns the same 119 companies and totals as on northwind_co_s; one customer
+    has one name on every one of their order lines; every customer is kept, ordered or not (120,
+    Yarrow Supermarket included).
+    CARDS: what a functional dependency is; the update, insert and delete anomalies, one sentence
+    each; partial vs transitive dependency (2NF vs 3NF); what "lossless" means. Scenarios both ways:
+    a value repeated on every line, redundancy to split off or history to keep (30)?
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:answers
       build:schema.sql
       cards
       dataset: northwind:model
-      check suite: series1/NorthwindModelChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series1.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

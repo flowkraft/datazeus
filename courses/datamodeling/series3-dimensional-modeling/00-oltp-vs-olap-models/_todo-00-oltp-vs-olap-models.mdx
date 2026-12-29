@@ -14,22 +14,122 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: see why the model that runs the business is the wrong shape for reporting on it.
-    MODELS: normalised (OLTP) vs dimensional (OLAP) shape, read vs write workloads.
-    BUILDS ON: Series 1 · 25 — normalization was right for writing; this is why reading wants something else.
+    GOAL: see why the model that runs the business is the wrong shape for reporting on it, and
+    say what a reporting shape gives up on purpose.
+    MODELS: the normalised (OLTP) model and the dimensional (OLAP) model of the same business; the
+    write workload (one order, a few rows, changed in place) and the read workload (every order
+    line, grouped); the second shape as a copy built from the first, never a replacement.
+    BUILDS ON: Series 1 · 25 (normalisation stores each fact once, so a change touches one row) and
+    Series 1 · 60 (the learner's own model and the views it ends with, which every star of this
+    series is loaded from). Restate 25 in a line: one fact, one place.
 
-    Put the learner's Series 1 diagram next to a star of the same business.
-    Card: how many joins does the Learn SQL 50 report need on each shape, and which shape
-    makes "revenue by category by quarter" a two-join question?
-    Name what the OLTP model is right about (no update anomalies) — the star gives that up on purpose.
+    THE DECISION: keep the normalised model as the system of record, and build a second shape for
+    reading, loaded from it. Opens the series: Kimball's vocabulary arrives in 05, the star is
+    built in 10. Here the learner only sees the two shapes side by side, in the ER Diagram tab:
+    their Series 1 diagram and a star of the same business.
 
-    YOUR TURN: count the joins your Learn SQL 50 report needs on your Series 1 model, then sketch the star that needs two.
-    CARDS: what the normalised model is right about, and what the star gives up on purpose.
+    THE ALTERNATIVES NOT PICKED, and why:
+      - Report straight off the normalised model. Honest at this size: PostgreSQL answers revenue
+        by category by quarter over 25,233 lines at once. The argument is not speed here (that is
+        Data Warehousing's, at warehouse scale); it is that every report redoes the same joins and
+        its own definitions, and that the running model keeps only today's state.
+      - Denormalise the running model itself. Gives back what Series 1 · 25 bought: a copied
+        category name has to be changed everywhere it was copied.
+      - One wide table for everything: Series 3 · 55 weighs it, after the standard method.
+
+    WHAT THE NORMALISED MODEL IS RIGHT ABOUT, said out loud: a category is stored once, so renaming
+    it is one row. In a star's dim_product the category is repeated on each of its 10 products, on
+    purpose, so a report needs no extra join. The star gives that up knowingly, and it can, because
+    it is rebuilt from the source, never typed into (Series 3 · 32 weighs normalising it back).
+
+    WHERE THE TWO SHAPES PART (checklist 7): on the question itself they agree on every row (160
+    rows, the same revenue); they part on the change (1 row against 10) and on history: Orders
+    keeps one status per order, updated in place, and the running business needed a separate
+    OrderStatusHistory to remember 19,897 changes. Reporting asks about the past by default.
+
+    ONE ENGINE, TWO SHAPES: PostgreSQL holds both here, in one database (northwind_co_s and the
+    learner's star). OLTP and OLAP are shapes and workloads first; engines built for one of them
+    are Data Warehousing's subject.
+
+    NO CHECK: nothing is built yet, so series3.sql has nothing to read. The practice is the star
+    drawn in the ER Diagram tab beside the learner's Series 1 diagram (YOUR TURN), and the cards.
+
+    Boundary: Data Warehousing, Series 1 · 00 covers the same split from the workload side, and
+    OLAP cubes. Loading the second shape on a schedule is ETL & Data Pipelines'.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed; the learner's own Series 1
+    model (practice.*) is the other diagram. Nothing is built here: the star first exists in 10.
+    The figure the lesson runs is one question asked of both shapes.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - northwind_co_s: 19 tables. 10,000 orders, 25,233 order lines, 2.52 lines per order on
+        average, at most 6 in one order: the write side is small and many.
+      - "Revenue by category by quarter" on the normalised tables: 3 joins over 4 tables (Orders,
+        Order Details, Products, Categories), 160 rows (8 categories x 20 quarters), total
+        15,017,031.15. On a star (fact, dim_product with the category, a date table with the
+        quarter): 2 joins, the same 160 rows, no row different either way.
+      - 8 categories of exactly 10 products each: renaming one is 1 row in Categories and 10 rows
+        in a dim_product that repeats it.
+      - OrderStatusHistory: 19,897 status changes for the 10,000 orders; Orders.Status holds only
+        the latest.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - What OLTP and OLAP are, and why one schema cannot serve both — 352,823 views over 4
+        questions.
+          "What are OLTP and OLAP and what is the difference between them?" (309,546)
+          "Difference between Transactional and Reporting Database" (19,119)
+          "Transforming OLTP Relational Database to Data Warehousing Model" (12,599)
+        HERE, the core: one question, both shapes, the joins counted.
+      - A database or a data warehouse: when is a second shape worth it? — 215,934 views over 2
+        questions.
+          "What is the difference between a database and a data warehouse?" (207,140)
+          "Data Warehouse Considerations: When and Why?" (8,794)
+        HERE: a warehouse is the second shape plus its history; the reason here is the shape and
+        the past, and the lesson says that size is not the reason at 25,233 lines.
+      - Denormalised for reading: is that not what normalisation forbids? — 76,362 views over 4
+        questions.
+          "To what extent and why are fact tables normalized or de-normalized?" (25,979)
+          "Should OLAP databases be denormalized for read performance?" (25,821)
+          "Is a star schema a denormalized schema?" (14,756)
+        HERE: the category repeated on 10 products, on purpose, in a copy that is rebuilt and never
+        typed into; the fact table itself stays narrow (10 shows it).
+      - Can PostgreSQL do OLAP? — 48,874 views over 1 question.
+          "Postgresql for OLAP" (48,874)
+        HERE, one line: this whole series runs both shapes in one PostgreSQL database.
+      Left out: "Difference between Fact table and Dimension table?" (430,727), Series 3 · 05's
+      core. OLAP cubes ("Data Warehouse vs. OLAP Cube?", 61,031; "Datamart vs. reporting Cube,
+      what are the differences?", 60,712): Data Warehousing. Staging tables and bulk or incremental
+      loads (170,157 over 3): ETL & Data Pipelines.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate Series 1 · 25 in a line (one fact stored once, so a change is one row), because
+        the star gives exactly that up.
+      3: the question on a few rows first (one quarter, three categories), then all 160.
+      7: the two shapes agree on all 160 rows; show where they part: the rename (1 row against 10)
+        and the status that only the history table remembers.
+      10: "so why not report on the normalised tables?" must survive: at this size you can; the
+        reason is the shape every report shares and the past it keeps.
+      78-79: the request in business words ("revenue by category, every quarter, five years"), and
+        the honest answer that PostgreSQL is fast enough here.
+      K: Kimball's words wait for 05 and the build for 10; snowflaking the category back is 32,
+        one wide table 55.
+
+    YOUR TURN: in the ER Diagram tab, beside your Series 1 diagram, draw the star that answers
+    "revenue by category by quarter" with two joins, and mark on it the one thing it repeats on
+    purpose (the category on every product).
+    CARDS: what the normalised model is right about; what the star gives up on purpose, and why it
+    can (rebuilt, never typed into); a write workload or a read workload. Scenarios both ways: "a
+    clerk changes an order's status" -> the running model; "the board wants revenue by category
+    for five years" -> the star.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       tab:er-diagram

@@ -14,29 +14,170 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: choose how each dimension remembers its past.
-    MODELS: SCD Type 1, 2, 3; valid_from / valid_to; current flag; surrogate vs durable key.
-    BUILDS ON: Series 2 · 25 and 30 — business time and system time, now inside a dimension.
+    GOAL: decide, attribute by attribute, how a dimension remembers its past: overwrite (Type 1),
+    a new row per version (Type 2), or the previous value in a column of its own (Type 3), and know
+    which report each choice rewrites.
+    MODELS: SCD Types 1, 2 and 3 in Kimball's numbering; a surrogate key per version and the
+    durable key (CustomerID) that ties the versions together; valid_from and valid_to, half-open;
+    the current-row flag; the fact row that points at the version true on its date. Types 0 and 4
+    to 7 named, not built.
+    BUILDS ON: Series 1 · 30 (Orders.ShipCity is a copy kept as history: the city of that one
+    order), Series 2 · 25 (effective dating: a valid-from, a valid-to, and the row true on a date),
+    and Series 3 · 10 and 25 (a dimension with a surrogate key; one date dimension). 3 · 42 later
+    finds a dimension row by its business key and its history by the surrogate, as taught here.
 
-    The change: a customer moves city. Check (answers): last year's revenue by city is
-    unchanged after the move — true under Type 2, false under Type 1.
-    Scenario card: for each attribute (customer city, customer phone, product category), which type,
-    and why. The picking is the episode; the three types take ten minutes.
+    THE HISTORY IS IN THE DATA. Company S keeps 154 dated CustomerChanges on 101 customers, for
+    three attributes: Segment, ContactName and City. They chain cleanly (each OldValue is the
+    previous NewValue, and the last NewValue is what Customers holds today), so the learner builds
+    each version from real rows and invents no move. The curriculum comment above this entry
+    ("Northwind has NO change history") predates Company S; the brief follows the data.
 
-    YOUR TURN: move a customer to a new city and keep last year's revenue by city unchanged.
-    CARDS: SCD Type 1, 2 and 3 — chosen per attribute, with the cost of each.
+    THE DECISION IS PER ATTRIBUTE, not per table. City: Type 2, so revenue stays in the city where
+    it was earned. ContactName: Type 1, because nobody reports revenue by the contact of the day
+    and sales want today's. Segment is the real choice, and the learner makes it: Type 2 (revenue
+    by the segment the customer was in when it bought), Type 1 (as segmented today), or Type 3
+    (today's segment plus one previous value, for "before and after the change" reports). Types 0
+    and 4 to 7 get one line each, in Kimball's numbering, and are built nowhere in this course.
+
+    WHY THE COPY ON THE ORDER IS NOT ENOUGH. 1 · 30 already kept the city on each order, and
+    ShipCity equals the customer's city on the order date on all 10,000 orders. But Segment has no
+    copy on the order: its past lives only in CustomerChanges, so only the dimension can keep it.
+    That is the argument for SCD in one row.
+
+    THE KEYS. Type 2 gives each version a surrogate key of its own. Each fact row stores the key of
+    the version that was true on its order date, found once, when the star is loaded, and never
+    updated. The durable key groups the versions: "revenue by customer" groups by CustomerID,
+    "revenue by city at the time" by the version.
+
+    HALF-OPEN DATES (checklist 10-11, tried on PostgreSQL 16.2). valid_from inclusive, valid_to
+    exclusive, and the current row ending 9999-12-31 rather than NULL. On the day of a change,
+    BETWEEN valid_from AND valid_to finds two versions where the half-open test finds one; with a
+    NULL valid_to, BETWEEN never finds the current row at all. No order of Company S falls on its
+    customer's change day, so the learner adds one to their own model (checklist 7) and watches
+    BETWEEN count it twice.
+
+    THE RULES ON THE TABLE (tried on PostgreSQL 16.2). "One current version per customer" is a
+    partial unique index, UNIQUE (customer_id) WHERE is_current: a second current row is refused,
+    a closed version still loads. "No two versions of a customer overlap" is an exclusion
+    constraint, which on a text key needs the btree_gist extension: it ships with PostgreSQL 16.2
+    but is not installed in northwind_co, and without it the constraint is refused ("data type text
+    has no default operator class for access method gist"). Where such a rule lives is Series 2 ·
+    27's decision; here a check in series3.sql holds it. One line, pointing back.
+
+    SLOWLY CHANGING FACTS: a fact records an event, so it does not change slowly. On Company S
+    every order line's UnitPrice is the product's list price on its order date (all 25,233, rebuilt
+    from 255 PriceChanges): the fact already holds the price of its day. A later correction is a new
+    fact, and an order that moves through stages is 20's accumulating snapshot. So dim_product's
+    list price can be Type 1 unless someone reports on list-price history; the learner says which.
+
+    A DATA WRINKLE TO SAY OUT LOUD (checklist 10). Company S spells 8 cities two ways (Munich and
+    munich, ANTWERP and Antwerp, ...), in Customers, ShipCity and CustomerChanges alike. A GROUP BY
+    on the raw value splits them; the figures below fold case. Cleaning the values is ETL &
+    Data Pipelines' job; the lesson folds case where it groups, and says why.
+
+    Boundary: loading Type 2 on a schedule (detecting changes, MERGE, closing rows) is ETL & Data
+    Pipelines, and dbt snapshots load it (Transforming Data with dbt); here the dimension is
+    designed, and built once with INSERT ... SELECT from the change table. Boundary: Data
+    Warehousing, Series 3 queries SCD history.
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star): dim_customer and dim_product built
+    from their Series 1 views over northwind_co_s, their versions from Company S's CustomerChanges
+    and PriceChanges, and the order-line fact from Orders and Order Details, before and after each
+    change. northwind_co_s is read, never changed; the extra move and the change-day order of YOUR
+    TURN are rows the learner adds to their own model in practice.*, then reloads the star.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - CustomerChanges: 154 rows on 101 customers, 2020-04-24 to 2024-11-13: Segment 69 (61
+        customers), ContactName 43 (39), City 42 (39). No customer has two changes on one day.
+        3 customers moved twice and 8 changed segment twice: there, Type 3's one previous value
+        loses a version.
+      - 1,896 of the 10,000 orders were placed in a city the customer has since left.
+      - Revenue by city (every order line, case folded), Type 1 against Type 2: 39 of 55 cities
+        change, 3 have revenue only under Type 2 (nobody lives there now); in 2022, 26 of 48. The
+        total does not move: 15,017,031.15.
+      - Show first: JUNIP moved from Portland to Seattle on 2023-10-18, after 382 orders placed in
+        Portland. Portland's 2022 revenue is 330,265.09 kept by Type 2 and 193,971.08 under Type 1.
+      - Segment, Type 1 against Type 2: 2,419 orders were placed under another segment than today's;
+        Restaurant 4,183,369.46 by today's segment, 3,716,726.11 by the segment at the time.
+      - dim_customer rows: 120 with no history; 162 with City as Type 2; 231 with City and Segment;
+        274 with all three attributes as Type 2.
+      - PriceChanges: 255, on all 80 products (1 to 5 each). 17,356 order lines carry a price other
+        than today's; every one of the 25,233 carries the list price of its order date.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally,
+    never as a quiz.
+      - Which type for which attribute: 1, 2, 3, the higher numbers, or not a type at all (an
+        audit table, a snapshot) — 42,202 views over 9 questions.
+          "Understanding slowly changing dimension (SCD) type 5 and 7 with examples" (12,643)
+          "How to implement SCD type 3" (8,041)
+          "Different SCD types for different columns" (1,277)
+        HERE, the core: City Type 2, ContactName Type 1, Segment the learner's call; the higher
+        types one line each; an audit table records changes, a dimension serves reports.
+      - Slowly changing facts — 30,789 views over 4 questions.
+          "Is there a concept of slowly changing FACT in data warehouse" (15,167)
+          "Slowly Changing Fact Table?" (12,077)
+        HERE: every line already holds the price of its day; a change after the event is a new
+        fact or 20's accumulating snapshot.
+      - The rows themselves: a surrogate key per version, the durable key, date pairs, overlaps —
+        26,355 views over 8 questions.
+          "Implementing a Type-2 Slowly Changing Dimension in PostgreSQL" (9,109)
+          "Best practice for SCD date pairs (closing / opening timestamps)" (3,814)
+          "How to check the overlapping time intervals from one type 2 SCD dimension" (2,125)
+        HERE: half-open dates ending 9999-12-31, the partial unique index, the overlap check.
+      - The fact and the Type 2 dimension: which version a fact row points at — 24,981 views over
+        7 questions.
+          "Fact table updates with slowly changing dimension" (6,132)
+          "Selecting from a slowly changing dimension type II" (6,056)
+          "Fact table linked to Slowly Changing Dimension" (2,577)
+        HERE: the key of the version true on the order date, stored once at load, never updated.
+      Left out: loading Type 2 rows in a tool or with MERGE, 141,579 views over 9 questions (the
+      top one, "SQL Query for SCD Type 2", 36,543): ETL & Data Pipelines and Transforming Data with
+      dbt. Rows deleted in the source: 3 · 42. Indexing a Type 2 table: Learn SQL, Series 3.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate 1 · 30 (a copy kept because it is history) and 2 · 25 (valid-from, valid-to) in
+        a line each.
+      3: one customer first, JUNIP: one change, two rows, 382 orders that stay in Portland; then
+        all 101.
+      7: Type 1 and Type 2 part on 39 of 55 cities; Type 2 and Type 3 on the customers who changed
+        twice; BETWEEN and the half-open test only on a change-day order, which the learner adds.
+      10-11: the partial unique index, BETWEEN on a change day and the btree_gist refusal were
+        tried on PostgreSQL 16.2; the lesson says what was tried, and no more.
+      74: the surprise: keep segment history and Restaurant's revenue drops by 466,643.35. Its own
+        moment: the setup, the prediction, the run, then why.
+      78: the request in business words, asked after JUNIP moved: "what did we sell in Portland in
+        2022?"
+      K: 1 · 30 owns the copy on the order, 2 · 25 effective dating, 2 · 27 where the overlap rule
+        lives, 20 the accumulating snapshot; 42 relies on the durable key taught here.
+
+    YOUR TURN: build dim_customer with City as Type 2 and ContactName as Type 1, decide Segment and
+    write why in star.sql, load the order-line fact with the key of the version true on each order
+    date, and make the check pass (revenue by city at the time of sale equals the same figure from
+    ShipCity). Then move one more customer in their own model, add an order on the day of the move,
+    reload, and show that last year's revenue by city did not change.
+    CARDS: Types 1, 2 and 3, chosen per attribute, with the report each one rewrites; the surrogate
+    key per version and the durable key; half-open dates and the change day; facts that do not
+    change slowly. Scenarios both ways: a customer moves city, a phone number is corrected, a
+    customer changes segment.
+    CHECKS this episode adds to series3.sql, in words: revenue by city in the year of the sale
+    (equals the figure from ShipCity); one current version per customer, and a customer who never
+    changed still has exactly one row; no two versions of a customer overlap or leave a gap; every
+    fact row points at a version valid on its order date.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:answers
       build:star
       cards
       dataset: northwind:star
-      check suite: series3/StarChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

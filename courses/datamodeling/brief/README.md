@@ -34,7 +34,7 @@ That last sentence is the most expensive thing in the document. Do not act on it
 
 1. **An ER diagram**, authored as PlantUML in the DataPallas **ER Diagram** tab.
 2. **A `schema.sql`** in your practice schema, with the constraints declared inline.
-3. **A green check suite** — `zeus koans datamodeling series2` (its episode 05 section).
+3. **Green checks** — `courses/datamodeling/checks/series2.sql`, run in DataPallas against your schema (its episode 05 section).
 
 Write the diagram *before* the DDL, and commit to it before you look at ours. Seeing our
 answer first costs you the entire exercise; there is no way to un-see a model.
@@ -109,7 +109,7 @@ an answer has done the thing this episode exists to prevent.
 
 ### The third artifact
 
-The acceptance checks (`LibraryChecks`, episode 05) are the part that makes this a design exercise
+The acceptance checks (`checks/series2.sql`, episode 05) are the part that makes this a design exercise
 rather than an essay. It is a definition of done that is **not** an answer key: it says what
 must be impossible, what must stay possible, and which questions the model must be able to
 answer — and says nothing at all about how many tables to use or what to call them.

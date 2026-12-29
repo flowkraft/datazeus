@@ -14,21 +14,129 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: decide where a fixed set of values should live.
-    MODELS: ENUM, lookup table, CHECK constraint, reference data ownership.
-    BUILDS ON: Series 1 · 40 — ENUM and domains, now chosen by who changes them.
+    GOAL: decide where each fixed list of values lives (an ENUM type, a CHECK, or a table of its
+    own), and where a single business constant lives, by who adds or changes a value and how often.
+    MODELS: ENUM type, CHECK (... IN ...), lookup table with a foreign key, a settings row for one
+    constant; the change that hits each (add, rename, remove a value); a value that needs code
+    behind it against a value that is only a label; one lookup table for every list (the trap).
+    BUILDS ON: Series 1 · 40, which met ENUM and CREATE DOMAIN as types; goes past it: there the
+    type was the question, here the owner of the list is. Uses Series 2 · 17 (member_status is a
+    lifecycle whose values carry rules) and 20 (the category tree already hangs on a table).
 
-    Material: member_status (active / lapsed / left), categories and age bands, the 20p daily fine.
-    Scenario card: the same value set three ways, and the change that breaks each ("add 'suspended'",
-    "rename a category", "the fine becomes 25p from April").
+    THE RULE OF THE EPISODE, from the curriculum: if a business user must add a value without a
+    deploy, it is a table. The other half, which makes it a judgement and not a rule: some values
+    come with behaviour. A new member status means new rules (what may a suspended member do?), so
+    it arrives with a code change anyway, and a CHECK or an ENUM is honest. A new subject on the
+    shelves needs no code at all, and making the librarian wait for a deploy is the bug.
 
-    YOUR TURN: put member status, the categories and the fine rate where each belongs.
-    CARDS: ENUM vs lookup table vs CHECK, decided by who adds a value.
+    THE LISTS IN THE LIBRARY'S OWN DATA, each decided:
+      - member_status: active, lapsed, left. Three values, each with rules (17). Changed by whoever
+        changes the rules: an ENUM or a CHECK.
+      - categories: 6 in the brief's 26 rows, 18 in the full log, five of them children's age
+        bands (Picture Books 0-3 to Teen 12+). The librarian adds a subject: a table, which 20's
+        tree already made one. Say so in a line; the tree is 20's.
+      - the staff: edited_by holds two initials, TB and HP. A staff table, two rows; a third
+        librarian is an INSERT, and 30's updated_by refers to it.
+      - the fine rate: one number, 20p a day after 21 days, chosen by the librarian ("honestly we
+        waive it half the time"). A constant in the application means a deploy to change it; a row
+        the librarian can edit does not. If old fines must still be explained at the old rate once
+        "the fine becomes 25p from April", the rate gets a valid-from date: that is 25's effective
+        dating, pointed at in one line, not taught again.
+
+    THE THREE DESIGNS AGREE UNTIL THE LIST CHANGES (checklist 7). On PostgreSQL 16.2 all three
+    refuse a misspelt 'Active' (measured), so a typo cannot tell them apart. They part on the
+    change, and the lesson shows them there:
+      - add 'suspended': ENUM, ALTER TYPE ... ADD VALUE, and inside the same transaction the new
+        value cannot be used ("unsafe use of new value") until COMMIT; CHECK, drop the constraint
+        and add it again; table, one INSERT, no DDL.
+      - rename 'left' to 'resigned': ENUM, RENAME VALUE, and every row follows; table with the
+        text as its key, an UPDATE with ON UPDATE CASCADE, and every row follows; CHECK, the new
+        list is refused while rows still say 'left', so the rows are updated first.
+      - remove a value: ENUM has no DROP VALUE at all (a syntax error); the table refuses the
+        DELETE while a row still uses the value, which is the right answer.
+
+    THE SURPRISE (checklist 74): the most-viewed questions in this survey are about adding and
+    removing ENUM values, and PostgreSQL cannot remove one. Told forward: the list, the request to
+    retire a value, what will happen, the run.
+
+    ONE LOOKUP TABLE FOR EVERY LIST, the trap to name: (list_name, value) in one table looks tidy,
+    and a foreign key only checks that a value exists in the table it references, so a category
+    passes as a member status. One table per list, or a key that carries the list's name too.
+
+    NO CHECK FOR THIS EPISODE, by the curriculum: all three designs refuse the same bad row, so a
+    check would pass every one of them and teach nothing. It is practised in the working file
+    (each list where it belongs, with who adds a value written beside it), the diagram and the
+    cards.
+
+    Boundary: Data Model Patterns, Series 1 hands over type and status tables as a pattern; here
+    the learner chooses, list by list. 17 gave the type of a status column one line and pointed
+    here; this episode answers it.
+
+    THE DATA — WHICH, AND HOW. The learner's own library schema in practice.*, loaded from the
+    brief's lending-log.csv as in 05. The full lists (18 categories, the fines of seven years) come
+    from library_s.lending_log_full, installed from DataPallas's Seed Data tab and read, never
+    changed. The ENUM, CHECK and table comparison runs on a throwaway copy of the member list.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    the Riverside Library installed by DataZeus's own academy-library-install.groovy at scale S, the
+    way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist 36,
+    82).
+      - The brief's 26 rows: member_status active 22, lapsed 2, left 2; 6 categories (Science
+        Fiction 9 rows, History 5, Picture Books 3-5 4, Fantasy 3, Local History 3, Computing 2);
+        edited_by TB 15, HP 11.
+      - The full log: 3 statuses, 18 categories, 2 staff initials.
+      - The fine rate in the full log: 3,340 late returns; 1,672 fined exactly 20p a day, 1,666
+        left blank (waived, about half, as the librarian said), 2 at another amount, and 1 fine on
+        a loan returned in time. Those last three are the brief's own rows (Tom Béres 2.40 for 6
+        days, Elena Fischer 1.20 for 5, Jonah Whitfield 0.80 on an 18-day loan).
+      - PostgreSQL 16.2 in scratch: the results of the add, rename and remove runs above, each for
+        ENUM, CHECK and table.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Changing the list: add, rename or remove a value — 874,391 views over 10 questions.
+          "Adding a new value to an existing ENUM Type" (394,703)
+          "How to delete an enum type value in postgres?" (268,968)
+          "Rename enum item in PostgreSQL" (41,654)
+        HERE, the core: 'suspended' added, 'left' renamed, a value retired, on each design.
+      - ENUM, CHECK or a lookup table — 595,401 views over 11 questions.
+          "Postgres ENUM data type or CHECK CONSTRAINT?" (180,049)
+          "What is a lookup table?" (124,361)
+          "Best method to store Enum in Database" (107,989)
+        HERE: decided list by list, by who adds a value and whether it needs code.
+      - One lookup table for every list, or one per list — 40,728 views over 4 questions.
+          "Why is using a common-lookup table to restrict the status of entity wrong?" (11,311)
+          "One lookup table or many lookup tables?" (10,883)
+          "One true Lookup table advantages vs. disadvantages" (10,037)
+        HERE, one line: a category passes as a status.
+      Left out: listing an enum's values, casting to and from it, and mapping it in an ORM
+      (TypeORM, Hibernate, SQLAlchemy, Sequelize), which are queries and frameworks, Learn SQL's
+      and the frameworks'; joining a lookup table, Learn SQL's; lookup tables in C, R and pandas,
+      another meaning of the word. "Postgres ENUM data type or CHECK CONSTRAINT?" and "Decision
+      between storing lookup table id's or pure data" were found under other keys of the survey
+      (1-50, 1-25); they are about this decision.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate in a line Series 1 · 40's ENUM and DOMAIN, and 17's point that each status value
+        carries rules.
+      3: member_status's three values first, then the categories, the staff and the fine rate.
+      7: the three designs refuse the same typo; they part on the change. Show them there.
+      10-11: every add, rename and remove result above was run on 16.2; the spec asserts each.
+      74: no DROP VALUE for an ENUM, and the new value that cannot be used before COMMIT.
+      K: the category tree is 20's, the rate's history is 25's, updated_by is 30's; 50 meets
+        ALTER TYPE inside a migration and points back here in one line.
+
+    YOUR TURN: put member status, the categories, the staff and the fine rate each where it
+    belongs in the learner's model, and write beside each who adds or changes a value and how
+    often.
+    CARDS: ENUM, CHECK or table, decided by who adds a value and whether it needs code; scenarios
+    both ways: "add 'suspended'", "rename a category", "the fine becomes 25p from April", "a third
+    librarian starts"; what PostgreSQL cannot do to an ENUM; the one-lookup-table trap.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       build:library

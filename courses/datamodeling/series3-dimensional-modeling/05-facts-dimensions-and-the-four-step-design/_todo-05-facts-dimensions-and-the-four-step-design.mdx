@@ -14,23 +14,109 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: run Kimball's four steps on a real business process, in his vocabulary.
-    MODELS: business process, grain, dimension, fact, measure.
-    BUILDS ON: Series 1 · 15 — grain was a property of any table; here it is step 2 of a method.
+    GOAL: run Kimball's four steps on a real business process, in his vocabulary, before any table
+    of the star exists.
+    MODELS: business process, grain, dimension, fact, measure; the atomic grain; one fact table per
+    process.
+    BUILDS ON: Series 1 · 15 (grain was the first question of any table: one row per what?). Here it
+    is step 2 of a method, and it is declared before a single column is chosen. Restate 15 in a
+    line.
 
-    Business processes Northwind has: taking orders, shipping them, receiving stock (the seed), and
-    planning targets (the seed). Pick orders; the others return at 45.
-    Scenario card: the same request ("sales by product by month"), two candidate grains — one row per
-    order vs one row per order line — and the question the wrong one cannot answer.
-    Say the steps out loud in order; the most common real mistake is starting from a report.
+    THE FOUR STEPS, in his order and his numbering (KIMBALL): 1. select the business PROCESS (not a
+    department, not a report), 2. declare the GRAIN, 3. identify the DIMENSIONS, 4. identify the
+    FACTS. Explain each word in plain English on first use, and never replace it with an invented
+    one.
 
-    YOUR TURN: write Kimball's four steps for Northwind's order process as comments at the top of star.sql.
-    CARDS: the four steps in order; business process vs department vs report; picking a grain.
+    STEP 1, ON COMPANY S. The events the business records, each with its own table: taking orders
+    (Orders, Order Details), shipping (the ship date), invoicing (Invoices), stock moving
+    (StockMovements: receipts, sales, returns, adjustments), status changes (OrderStatusHistory).
+    SalesTargets is planning, not an event. "Sales" is a department and "the monthly sales pack" a
+    report: neither is a process. Pick taking orders; stock and targets come back in 20 and 45.
+
+    STEP 2, THE DECISION OF THE EPISODE: one row per product on an order (the order line), the
+    ATOMIC grain, against two alternatives:
+      - one row per order: 10,000 rows, and "revenue by product" has no answer, because 7,403
+        orders hold more than one product (order 1: a tonic and a butter, in two categories);
+      - one row per month and category, the grain of the report someone asked for (the most common
+        real mistake: starting from a report): 480 rows that answer that report and nothing else,
+        not by customer, not by product, not by day.
+    The atomic grain answers all three, and any coarser report is a GROUP BY away.
+
+    STEPS 3 AND 4, read off the grain: the dimensions are what is single-valued for one order line
+    (date, customer, product, employee, shipper; the channel too); the facts are the numbers
+    measured at that grain (quantity, the money). Freight is a number of the ORDER, not of the
+    line: name it here and leave it to 15, which owns what to do with it.
+
+    NOTHING IS BUILT YET (checklist 72), so NO CHECK: the four steps are written as comments at the
+    top of star.sql, and the cards ask the judgement. 10 builds them, and its checks read the
+    result.
+
+    Boundary: Data Warehousing reads the result from the query side; the pattern catalogue of
+    processes per industry is Data Model Patterns'.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed, to see the processes and to
+    count; the learner's own Series 1 model is where the order lines will be read from in 10.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - Processes and their rows: Orders 10,000 and Order Details 25,233; 9,532 orders with a ship
+        date; Invoices 9,532; StockMovements 29,264 (Receipt 4,222, Sale 24,536, Return 306,
+        Adjustment 200); OrderStatusHistory 19,897; SalesTargets 488.
+      - Grain: one row per order 10,000, per order line 25,233. 7,403 orders have more than one
+        product, and 7,012 span two or more categories. Order 1 (show it first): Classic Tonic
+        (Beverages) and Rustic Butter (Dairy Products).
+      - The report-shaped grain, month x category: 480 rows.
+      - Dimensions at the line grain: 120 customers (119 with orders), 80 products (all sold), 29
+        employees (9 take orders), 4 shippers (all used), 4 channels.
+      - Facts at the line grain: quantity 955,168; gross 15,813,721.17; net 15,017,031.15. Freight
+        693,052.88, on the 10,000 orders.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - What is a fact and what is a dimension? — 482,425 views over 5 questions.
+          "Difference between Fact table and Dimension table?" (430,727)
+          "Database - fact table and dimension table" (26,812)
+          "Are these sex and demographic classifications part of the fact table or the dimension
+            tables, with what other relevant fields?" (11,312)
+        HERE, the core: steps 3 and 4 read off the grain. A number measured at the grain is a
+        fact; what describes it, single-valued at the grain, is a dimension.
+      - Where do I start: one fact table per what? — 70,517 views over 2 questions.
+          "Design of a data warehouse with more than one fact tables" (59,357)
+          "One or multiple fact tables?" (11,160)
+        HERE: step 1. One process, one fact table; Company S has several processes, and 45 puts
+        them side by side.
+      - What is the grain? — 20,912 views over 2 questions.
+          "What's the Grain in the context of DW" (16,130)
+          "How to store data in fact table with multiple products in an order in data warehouse"
+            (4,782)
+        HERE: step 2, on order 1 and its two products.
+      Left out: "What are the types of dimension tables in star schema design?" (53,749): each type
+      has its own episode (role-playing 25, degenerate and junk 30, slowly changing 35, conformed
+      45). The date dimension is 25's; the fact table's key is 15's.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate grain (Series 1 · 15) in a line; it is the step everything else is read from.
+      3: order 1 and its two lines first, then the 10,000 orders.
+      7: the three grains agree on revenue by month; they part on "revenue by product" (the order
+        grain cannot say) and "by customer" (the report grain cannot say). Show both.
+      72: no DDL here. The four steps are comments; the build is 10's.
+      78: the request in business words ("how are we selling, by product, every month?"), and the
+        answer that the grain should be finer than the request.
+      K: freight's grain is 15's; the other processes are 20's and 45's; the date dimension is 25's.
+
+    YOUR TURN: write Kimball's four steps for Company S's order process as comments at the top of
+    star.sql (the process; the grain as one sentence, "one row of fact_sales is ..."; the
+    dimensions; the facts), and name one process you did not pick, with the grain it would have.
+    CARDS: the four steps in order; process, department or report; picking the grain. Scenarios both
+    ways: "sales by product by month" with one row per order (cannot), and with one row per order
+    line (can, by grouping).
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       build:star

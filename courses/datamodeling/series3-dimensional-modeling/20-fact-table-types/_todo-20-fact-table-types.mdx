@@ -14,24 +14,137 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: choose the fact table shape from the question, and keep its keys free of NULLs.
-    MODELS: transaction, periodic snapshot, accumulating snapshot, factless facts; Unknown and N/A members.
-    BUILDS ON: Series 1 · 52 — what absence means; here absence becomes a real dimension row.
+    GOAL: choose the fact table's shape from the question it must answer, and keep its keys free of
+    NULLs.
+    MODELS: Kimball's transaction, periodic snapshot and accumulating snapshot fact tables, and the
+    factless fact table; "Unknown" and "Not applicable" dimension rows with fixed keys (0 and -1).
+    BUILDS ON: Series 3 · 15 (a balance is semi-additive; freight is a number of the order) and
+    Series 1 · 52 (one empty cell, three meanings). Here absence becomes a real dimension row.
+    Restate both in a line.
 
-    Scenario card: four questions ("how long do orders take?", "stock at the end of March?", "revenue
-    by month?", "which products sold nothing in May?") and four fact shapes.
-    Check (answers): "orders by shipper" still counts all 79 orders — with a NULL shipper key the
-    unshipped ones would silently vanish.
-    Build the periodic stock snapshot from seed.stock_movements and reconcile its last month to
-    Products.UnitsInStock.
+    THE DECISION: the question picks the shape. Four questions, four shapes, on Company S:
+      - "Revenue by month?" TRANSACTION: one row per event, the order-line fact from 10.
+      - "Stock at the end of March?" PERIODIC SNAPSHOT: one row per product per month, from
+        StockMovements. DENSE: a row even for a product-month in which nothing moved, or "stock at
+        the end of March" has holes. It must end at Products.UnitsInStock: its reconciliation.
+      - "How long do orders take, and which were late?" ACCUMULATING SNAPSHOT: one row per order,
+        its milestones (ordered, required, shipped) and the lags between them. The one fact table
+        that is updated: its row is revisited as the order moves.
+      - "Which products sold nothing in May?" FACTLESS: a transaction fact cannot list what did not
+        happen. A coverage table (what could have sold) minus the sales does. Company S has two
+        coverages: product x month (with stock on hand at the start of the month), and SalesTargets,
+        the business's own list of category-months it planned to sell in, read for its keys only.
+        Kimball's other factless kind, the event with no number, is OrderStatusHistory: name it.
+    Not picked: one fact for every question (a transaction fact asked for month-end stock sums
+    movements from the start of time on every report; asked for lags, it has no ship date).
 
-    YOUR TURN: build the accumulating snapshot and the month-end stock snapshot, reconcile stock to UnitsInStock, and find the late order.
-    CARDS: transaction, periodic, accumulating, factless — chosen from the question; Unknown and N/A rows.
+    NO NULL FOREIGN KEY (this episode owns the rule): 468 orders have no ship date, for three
+    reasons: 105 Open (not shipped yet), 175 Cancelled (never will be), 188 marked Shipped with the
+    date missing. A NULL ship-date key drops all 468 from every inner join ("orders by ship month"
+    counts 9,532 of 10,000). Point them at dimension rows that say why: "Unknown" and "Not
+    applicable" with fixed keys (0 and -1), and decide which reason gets which row (the learner's
+    call; the not-yet-shipped Open orders are the hard one). 25 puts those rows in the calendar.
+
+    THE ROW THAT IS REVISITED: an order's status changes (OrderStatusHistory: 9,719 went Open then
+    Shipped, 175 Open then Cancelled, 105 are still Open, and 1 was cancelled, reopened and shipped).
+    And a milestone can arrive months late: CourierConfirmations reported deliveries of March to
+    September 2024 in December 2024, 164 of them for orders marked Shipped with no ship date. Say it
+    in a line: the accumulating snapshot is the shape built to absorb that; loading it is ETL &
+    Data Pipelines'.
+
+    THE CHECKS IT ADDS to courses/datamodeling/checks/series3.sql (in words), read through the
+    learner's month-end stock view (month, product, units) and order pipeline view (one row per
+    order: order number, its order, required and ship date keys, days to ship):
+      - "Month-end stock ends where the warehouse is": the last month equals Products.UnitsInStock
+        for every product (80 of 80, 5,015 units).
+      - "Every order is in the pipeline, once": 10,000 rows, none twice.
+      - "Late orders are found": 193 shipped after their required date.
+      - "No order disappears for want of a ship date": orders by ship date count all 10,000.
+
+    Boundary: Data Warehousing, Series 1 queries these fact tables at scale; snapshots loaded on a
+    schedule are ETL & Data Pipelines'. Series 2 · 17 decided the lifecycle of a status on the
+    library; this is its analytic shape. 45 puts the target amounts beside the actuals: here
+    SalesTargets is read for its keys only.
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star): the transaction fact from 10, and
+    two new fact tables built from their Series 1 views (orders) and Company S's StockMovements,
+    plus SalesTargets read for its keys. northwind_co_s is read, never changed.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - Transaction: 25,233 order lines.
+      - Accumulating snapshot: 10,000 orders, 9,532 with a ship date. Days to ship 2 to 24,
+        average 4.8. The required date is always 14 days after the order. 193 orders shipped late
+        (by 1 to 10 days); the first, order 12: placed 2020-01-03, required 2020-01-17, shipped
+        2020-01-26, 9 days late. Late per year: 35, 40, 32, 51, 35 (2020 to 2024).
+      - No ship date: 468 orders (105 Open, 175 Cancelled, 188 Shipped). An inner join on the ship
+        date keeps 9,532.
+      - Periodic snapshot: 80 products x 60 months = 4,800 rows; 164 product-months with no
+        movement still need their row; 2 products' first movement is after January 2020. December
+        2024 sums to 5,015 units = Products.UnitsInStock, all 80 products matching.
+      - Factless: 899 of the 4,800 product-months have no order line, 879 of them with stock on
+        hand at the start of the month (192 of the 899 are the 6 discontinued products').
+        SalesTargets: 488 rows, 8 categories x 61 months (January 2020 to January 2025); the only
+        targeted category-months with no sale are the 8 of January 2025. OrderStatusHistory: 19,897
+        events, no number on any of them.
+      - CourierConfirmations: 189 confirmations for 172 orders, delivered 2024-03-10 to 2024-09-07,
+        received 2024-12-16 to 2024-12-18.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - A fact that changes after it is loaded ("slowly changing fact") — 35,991 views over 8
+        questions.
+          "Is there a concept of slowly changing FACT in data warehouse" (15,167)
+          "Slowly Changing Fact Table?" (12,077)
+          "Fact table with information that is regularly updatable in source system" (4,126)
+        HERE: the accumulating snapshot is the fact designed to be updated; the transaction fact
+        is never touched again.
+      - What a factless fact table is, and what it is for — 32,318 views over 10 questions.
+          "What is the difference between fact-less fact and fact table?" (22,951)
+          "How to slice a factless fact table on time dimension? (SSAS)" (2,637)
+          "Data Warehouse Dimension Design for Factless Fact Table" (1,627)
+        HERE: "which products sold nothing in May?", on the 899 product-months.
+      - A missing date or key in the fact: NULL, or a row that says why? — 29,450 views over 4
+        questions.
+          "SQL SERVER SSAS: How do I handle a NULL date value in my fact table, so I can process my
+            time dimension without errors?" (11,188)
+          "Handling nulls in Datawarehouse" (9,679)
+          "Why NULL values are mapped as 0 in Fact tables?" (6,076)
+        HERE: the 468, and the three reasons; a missing NUMBER stays NULL, a missing KEY gets a row.
+      - Periodic snapshots: grain, density, naming — 19,613 views over 9 questions.
+          "What is a good naming convention for Periodic Snapshot Fact Tables?" (5,756)
+          "Data warehouse and type 2 SCD and/or daily snapshot fact tables" (4,526)
+          "Periodic snapshot fact table with large dimensions" (3,761)
+        HERE: one row per product per month, dense, reconciled to UnitsInStock.
+      The key's own list is mostly "accumulating" in other senses (Python, C#, Haskell); several
+      questions above come from the 3-00, 3-05, 3-10 and 3-25 lists.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate semi-additivity (15) and Series 1 · 52's three meanings of an empty cell, a line
+        each.
+      3: one order through its milestones (order 12, 9 days late), one product's twelve month-ends,
+        then all of them.
+      7: the transaction fact and the snapshots disagree where it matters: it cannot list the 899
+        product-months with no sale, and an inner join on a NULL ship date loses 468 orders.
+      10: "the stock snapshot has rows where nothing happened" must survive: dense on purpose.
+      72: the delivery confirmations are named, not built: the episode needs the shape, not the
+        late feed.
+      K: the semi-additive rule was 15's, the calendar's special rows are 25's, the target amounts
+        45's.
+
+    YOUR TURN: build the accumulating snapshot (one row per order, no NULL date keys: the 468 point
+    at rows that say why) and the month-end stock snapshot; reconcile stock to Products.UnitsInStock
+    and find the 193 late orders.
+    CARDS: transaction, periodic snapshot, accumulating snapshot, factless, each chosen from a
+    question ("how long do orders take?", "stock at the end of March?", "revenue by month?", "which
+    products sold nothing in May?"); "Unknown" and "Not applicable" rows; dense or sparse.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:reconciles
@@ -39,7 +152,7 @@ published: false
       build:star
       cards
       dataset: northwind:star
-      check suite: series3/StarChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

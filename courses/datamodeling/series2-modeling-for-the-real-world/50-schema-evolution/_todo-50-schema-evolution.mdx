@@ -14,23 +14,133 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: change a live schema without breaking what already reads from it.
-    MODELS: additive vs breaking change, expand / contract, backfill, switching reads.
-    BUILDS ON: all of Series 2 — the suite written since 05 is what proves the change was safe.
+    GOAL: change the library's live schema for one business request, as a migration, so that
+    every check written since 05 still passes afterwards; and tell an additive change from a
+    breaking one before writing it.
+    MODELS: additive and breaking changes; expand, backfill, switch the reads, contract; the views
+    of fixed name and shape as the contract every reader holds the schema to; a migration in one
+    transaction. The change patterns and their names are Scott Ambler and Pramod Sadalage's
+    (Refactoring Databases, 2006), credited in curriculum.yaml.
+    BUILDS ON: Series 1 · 55, where practice/schema.sql was dropped and rebuilt at will. Goes past
+    it: from here the library is live, its rows are kept, and a change is a migration, never a
+    rebuild. It leans on every Series 2 check: the suite is what proves the change was safe
+    (SURVIVES, the strongest check of the track).
 
-    The change: fines move from a column on the loan to a payments table, so a fine can be part-paid
-    or waived — the planted ambiguity "does a waived fine become zero or stay recorded as waived?"
-    finally has to be answered.
-    Redraw the diagram and diff it against the 05 one: the diff is the clearest view of what changed.
-    Boundary: Data Ops ships migrations safely in production; this designs the change.
+    ONE BUSINESS REQUEST, THREE CHANGES. The library wants to take a fine in parts. Today the loan
+    holds one number, fine_paid, which is both what was charged and what was paid. The request
+    needs:
+      - ADD: a payment table, a payment per row, many per loan. Additive: nothing reads it yet.
+      - SPLIT: the paid amounts move out of the loan into payments, one backfilled payment per
+        fine already recorded (4 payments, 5.00 on the brief's rows; 1,675 and 4,216.00 on the
+        full log), so the totals before and after are the same number.
+      - RENAME: what stays on the loan is the fine charged, so fine_paid becomes fine_charged, a
+        name that no longer lies. Breaking for anyone who wrote the old name.
+    Whether the loan keeps fine_charged or the charge is computed from the rate (32 put the rate
+    in a table) is the learner's call; the brief does not make it for them.
 
-    YOUR TURN: move fines to a payments table with expand and contract, keeping every earlier check green.
-    CARDS: additive vs breaking changes; expand, backfill, switch reads, contract.
+    THE BLANK FINES ARE 17's DECISION, carried, not re-opened. On the brief's rows 1 late return
+    has no fine; on the full log 1,666 do. Whatever 17 decided a blank means (waived, or never
+    recorded) is what the migration writes into the payment model. This lesson answers how to
+    move the data, not what a blank means.
+
+    EXPAND, BACKFILL, SWITCH, CONTRACT, each step proved on 16.2 in scratch, on a copy of the full
+    log read through a view of fixed name and shape, as the checks read the learner's model
+    (checklist 10-11):
+      - One transaction: a migration that fails half way (SET NOT NULL on a column that still
+        holds NULLs) leaves nothing behind after ROLLBACK, neither the new table nor the new
+        column. PostgreSQL's DDL is transactional: the migration is all or nothing.
+      - Additive or a rewrite: ADD COLUMN with a constant DEFAULT (branch text NOT NULL DEFAULT
+        'Riverside') keeps the same file and every one of the 13,993 rows reads 'Riverside'; ADD
+        COLUMN with a volatile DEFAULT (clock_timestamp()) rewrites the table. A NOT NULL column
+        with no default is refused on a table with rows; SET NOT NULL is refused before the
+        backfill and accepted after it.
+      - Rename: no rewrite; the view keeps working (13,993 rows, 4,216.00) and its own column name,
+        and its definition now reads fine_charged AS fine. A query someone saved with fine_paid in
+        it is refused: column "fine_paid" does not exist. Views are why renames are survivable.
+      - Contract too early: dropping the old column while the view still reads it is refused
+        ("other objects depend on it").
+      - Switch the reads: CREATE OR REPLACE VIEW cannot change a view column's type (numeric(6,2)
+        to numeric is refused); with the same types it is accepted and the view still returns
+        13,993 rows and 4,216.00. Then a part payment, a second payment on one loan, is accepted,
+        and the old column can be dropped.
+      - An enum value added inside the migration cannot be used before COMMIT (32 met this).
+      - A UNIQUE on a table that keeps soft-deleted rows is 30's partial unique index, not a
+        plain one; 30 showed why.
+    Boundary: Data Ops runs a migration on a live database (locks, online schema changes, the
+    order of deploys); this lesson designs the change and proves it on the learner's own model.
+
+    THE ER DIAGRAM (tab:er-diagram, named in the prose): redraw it after the migration and diff it
+    against the one drawn in 05. PlantUML is text, so the diff is the clearest view of what
+    changed: one new table, one renamed attribute, one attribute moved.
+
+    THE CHECKS (check:survives): apply the migration to the learner's library schema, then run
+    the whole series2.sql, every earlier check unchanged and green. The episode adds to it, on the
+    brief's 26 rows: fines paid per member are the same after the split as before (Tom Béres 2.40,
+    Elena Fischer 1.20, Jonah Whitfield 0.80, Priya Nair 0.60; 5.00 in all), and a fine paid in
+    two parts can now be recorded, a "must still accept".
+
+    THE DATA — WHICH, AND HOW. The learner's own library schema in practice.*, as built since 05
+    and loaded from the brief's lending-log.csv: the live database this episode changes. The full
+    log, library_s.lending_log_full, installed from DataPallas's Seed Data tab, is read, never
+    changed; the learner copies it into scratch to rehearse the migration on 13,993 rows.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    the Riverside Library installed by DataZeus's own academy-library-install.groovy at scale S, the
+    way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist 36,
+    82).
+      - The brief's 26 rows: 4 loans with a fine, 5.00 in all; 1 late return with no fine.
+      - The full log: 13,993 loans; 1,675 with a fine, 4,216.00 in all; 1,666 late returns with
+        no fine.
+      - PostgreSQL 16.2 in scratch: every accepted and refused step above.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz. The 2-50 key is thin for this lesson: its most viewed questions are about migration
+    tools, and the groups below are small.
+      - Renaming a column without breaking what reads it — 91,113 views over 2 questions.
+          "Rename column only if exists" (64,538)
+          "Rename column names in postgresql database" (26,575)
+        HERE: fine_paid to fine_charged, and the view that keeps its name.
+      - A column becomes a table, and its data moves — 66,560 views over 2 questions.
+          "How to add new column with default value from existing column in Liquibase" (36,642)
+          "How can one change the type of a Django model field from CharField to ForeignKey?"
+            (29,918)
+        HERE, the core: the fine split into payments, backfilled, totals equal.
+      - Proving the migration broke nothing, while old code still runs — 39,223 views over 2
+        questions.
+          "How do I run tests against a Django data migration?" (21,423)
+          "Kubernetes rolling deployments and database migrations" (17,800)
+        HERE: the whole series2.sql, green after the change; the view is what old readers keep.
+      - A migration that fails half way — 26,661 views over 2 questions.
+          "Run alembic upgrade migrations in a transaction" (13,790)
+          "How to rename two tables in one atomic operation in MySQL" (12,871)
+        HERE: one transaction, and ROLLBACK leaves nothing.
+      Left out: the migration tools themselves ("Rollback one specific migration in Laravel",
+      742,306; "EF Migrations: Rollback last applied migration?", 622,355), which no lesson teaches
+      here; moving a database between engines or servers; running the change on a busy live
+      database, Data Ops.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate in a line that until now the schema was rebuilt (Series 1 · 55, and 05 to 42
+        here), and that the checks read views of fixed name and shape.
+      3: one change first, the rename, on one view; then the split.
+      7: before and after the migration the checks return the same answers; the schemas differ.
+        Show the diagram diff and the same 5.00.
+      10-11: every step above was run on 16.2; the spec asserts each.
+      74: dropping the old column too early, refused, its own moment, told forward.
+      K: what a blank fine means is 17's; the fine rate is 32's; the partial index is 30's; the
+        live run is Data Ops'.
+
+    YOUR TURN: write the migration for part payments on the learner's own schema (add the payment
+    table, backfill it, rename the loan's fine column, switch the views, contract), mark each
+    step additive or breaking before writing it, and run the whole series2.sql after it.
+    CARDS: additive or breaking, with one library example each; expand, backfill, switch, contract;
+    why a view lets a rename survive; a constant DEFAULT and a volatile one; why the contract comes
+    last; scenarios both ways ("rename a column three reports read", "add a nullable column").
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       tab:er-diagram
@@ -38,7 +148,7 @@ published: false
       build:library
       cards
       dataset: library
-      check suite: series2/LibraryChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series2.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
       NAME THE TAB IN THE PROSE — "er-diagram".
    ========================================================================== */}

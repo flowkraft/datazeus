@@ -36,10 +36,14 @@
 #
 # ONE DATASET, ONE VERB, ONE ARTIFACT PER SERIES. Apply this test before adding any episode:
 #
-#   Series 1   Northwind   MODEL it, with the method          -> the learner's Northwind model
-#   Series 2   Library     DESIGN from a blank page, SURVIVE  -> the learner's library schema
-#   Series 3   Northwind   RESHAPE for analytics              -> a star that reconciles
-#   Series 4   Northwind   CHOOSE the shape                   -> the same rows in three more shapes
+#   Series 1   Northwind Company S   MODEL it, with the method          -> the learner's Northwind model
+#   Series 2   Library               DESIGN from a blank page, SURVIVE  -> the learner's library schema
+#   Series 3   Northwind Company S   RESHAPE for analytics              -> a star that reconciles
+#   Series 4   Northwind Company S   CHOOSE the shape                   -> the same rows in three more shapes
+#
+# Series 1 and 3 run on the SAME Northwind Company S, so the star of Series 3 is built from the
+# learner's own Series 1 model, against the same rows (owner, 2026-12-11; until then Series 1 was
+# on the classic Northwind — see THE DATA below).
 #
 # Every concept is met more than once, deliberately: first on Northwind (Series 1), deeper on
 # the learner's own library (Series 2), and for analytics (Series 3) — grain 1·15 -> 3·15, keys
@@ -63,46 +67,65 @@
 # (2·40) and the tenant decision (2·60).
 #
 # ============================================================================
-# THE DATA — three schemas, one file
+# THE DATA — two schemas, one PostgreSQL database
 # ============================================================================
-#   main.*       NORTHWIND AS SHIPPED. Real business data and NO declared keys or constraints.
-#                It is the source of rows the learner loads, and the undeclared schema that
-#                Series 1 · 57 reverse-engineers and judges. Nobody models IN it.
-#   practice.*   THE LEARNER'S. Same database file, their own schema: their Northwind model in
+# MOVED 2026-12-11 (owner). Series 1 was built on the classic Northwind (northwind.duckdb, main.*)
+# for its missing keys and empty tables. Measured against Northwind Company S, the classic file
+# could not carry several episodes: 3 employees and one manager (1·10), an empty
+# EmployeeTerritories (1·20), every order line at the product's current price (1·30, whose own
+# minimum is "one product price change after an order"), no history, and 2 to 5 orders per
+# customer, so almost nothing tested a model. Northwind Company S has all of those, it is the
+# company Learn SQL Series 2 teaches, and Series 3 already ran on it.
+#
+#   northwind_co_s.*  NORTHWIND COMPANY, SCALE S, AS DATAPALLAS INSTALLS IT in its PostgreSQL
+#                database northwind_co (datasets/README.md). Real business data with a PRIMARY KEY on every table and
+#                some NOT NULLs, but NO foreign key, UNIQUE or CHECK. It is the source of rows the
+#                learner loads, and the schema Series 1 · 57 reverse-engineers and judges. Nobody
+#                models IN it.
+#   practice.*   THE LEARNER'S. Same database, their own schema: their Northwind model in
 #                Series 1 (grown as practice/schema.sql) and their library in Series 2.
 #
-# The mechanism is that main and practice sit in the same file, so the load IS the test:
-#     INSERT INTO practice.<their table> SELECT ... FROM main."Order Details";
+# The mechanism is that northwind_co_s and practice sit in the same database, so the load IS the test:
+#     INSERT INTO practice.<their table> SELECT ... FROM northwind_co_s."Order Details";
 # A model that does not match the business cannot accept the business's own rows.
 #
-# Do not add keys to main.*: 57 needs a schema that declares nothing, and the learner's model is
-# where constraints belong. schema.sql REBUILDS rather than ALTERs, because DuckDB cannot ADD
-# FOREIGN KEY, ADD UNIQUE or ADD CHECK — all three come back "Not implemented Error: No support
-# for that ALTER TABLE option yet!". RE-PROBED 2026-09-21 on 1.4.5.0, the version tests/pom.xml
-# and DataPallas both pin: still refused, and it is those three specifically — ADD PRIMARY KEY
-# and ADD COLUMN are accepted. It is re-runnable, which is why `zeus practice reset` exists.
+# Company S DECLARES ITS PRIMARY KEYS, so the key a learner is asked to find is written in its DDL.
+# Every key decision is therefore committed in practice/schema.sql BEFORE its DDL is opened, the
+# way Series 2 · 05 commits before the reveal; the declared keys are what 57 and 60 compare against.
+# Never change northwind_co_s: Learn SQL Series 2 and every data course stand on the same rows
+# (datasets/README.md, "Rules for changing a relational dataset"), and the learner's model is
+# where foreign keys, UNIQUE and CHECK belong. schema.sql REBUILDS rather than ALTERs (DROP SCHEMA
+# practice CASCADE, then every table in order), so it can be run again from the top at any point;
+# changing a live schema with ALTER TABLE is what Series 2 · 50's migrations teach.
 #
-# MEASURED on the shipped northwind.duckdb, and RE-MEASURED 2026-09-21 on DuckDB 1.4.5.0 — the
-# version tests/pom.xml and DataPallas both pin, so these are the numbers the learner's engine,
-# the koan runner and the video all produce. EVERY FIGURE BELOW CAME BACK IDENTICAL. (This header
-# used to read "DuckDB v1.5.5, 2026-09-14". On that date the koan runner was pinned at 1.1.3, and
-# 1.5 is the line this project deliberately skips — see the learnsql curriculum's upgrade note —
-# so it credited an engine nothing here has ever run on. The numbers were right; the provenance
-# was not.) USE THESE, NOT MEMORY:
-#   25 customers, 79 orders, 193 order lines, 20 products, 6 suppliers, 3 shippers, 3 employees,
-#   8 categories; order-line revenue 58153.31, which is sum("UnitPrice" * "Quantity" * (1 -
-#   "Discount")) over "Order Details", with Cactus Comidas para llevar the top customer.
-#   Territories, EmployeeTerritories, Region, CustomerDemographics and CustomerCustomerDemo hold
-#   0 rows. Customers.Email is NULL on every row; Region on 21 of 25.
-#   main.fact_sales / dim_* are a SEPARATE star ReportBurster generates for pivot-table volume
-#   (NorthwindOlapDataGenerator, seed 42): 30 invented customers, 16 products, 3 employees, 7937
-#   fact rows, net revenue 4354846.73 (gross 4752911.07), no order number, and a 28-day calendar
-#   — dim_time is 672 rows, 2023-01-01 to 2024-12-28, twenty-four months of exactly 28 days each.
-#   Two views, vw_sales_detail and vw_monthly_sales, ship on top of it. Decided 2026-09-14: it is
-#   never a reference answer — Series 3 reconciles against the OLTP tables — and it IS the "star
-#   somebody else built" that Series 3 · 25 and · 30 judge.
-#   THE SERIES 3 SEED (PART 0 of practice-template/star.sql, schema `seed`) adds what Northwind
-#   does not ship: stock movements, monthly sales targets, employee territories. main.* untouched.
+# MEASURED 2026-12-11 with DuckDB, and again 2026-12-29 on PostgreSQL 16.2 with Company S installed by
+# academy-northwind-co-install.groovy, the way DataPallas seeds it: every figure below the same. These
+# are planning figures: a lesson quotes one only once its spec asserts it on PostgreSQL. USE THESE, NOT
+# MEMORY:
+#   120 customers in 21 countries, 10,000 orders from 2020-01-01 to 2024-12-31 (9,720 Shipped,
+#   175 Cancelled, 105 Open), 25,233 order lines (7,403 orders have more than one), 80 products,
+#   20 suppliers, 4 shippers, 29 employees (6 levels; 1 at the top, 2 in a planted reporting loop,
+#   20 who take no orders), 8 categories, 4 regions, 30 territories.
+#   Declared: 19 PRIMARY KEYs (every table but _dataset_info; "Order Details" on (OrderID, ProductID)) and 74 NOT
+#   NULLs. No FOREIGN KEY, UNIQUE or CHECK, and no orphan on any relationship.
+#   Customers.Fax is NULL on all 120 rows, Region on 105. ShippedDate is NULL on 468 orders: 105
+#   Open, 175 Cancelled and 188 marked Shipped; those 468 are also the orders with no invoice.
+#   17,356 order lines carry a price other than the product's current one (255 dated
+#   PriceChanges); 1,896 orders ship to a city other than the customer's current one (42 City
+#   changes among 154 CustomerChanges). EmployeeTerritories: 45 rows, 9 employees, 21 of the 30
+#   territories, 15 of them shared. Product names and company names are unique; 14 products cost
+#   less than 10.00, the cheapest 6.40.
+#
+# THE CLASSIC FILE IS NOT USED BY THIS COURSE (owner, 2026-12-29: "lets go with Company S").
+# datasets/northwind/northwind.duckdb, and the separate star DataPallas generates in it (main.fact_sales,
+# dim_*, vw_sales_detail, vw_monthly_sales; NorthwindOlapDataGenerator, on DuckDB only), are
+# DataPallas's demo data: its pivot and cube samples, its playground pages, its e2e and server tests
+# and other DataZeus courses use them. Never change either for this course. Until 2026-12-29 that
+# star was the "star somebody else built" of Series 3 · 25 and · 30; they now judge their_star, a
+# small flawed star the lesson builds in plain sight from northwind_co_s (Series 3, below).
+#   NO SERIES 3 SEED any more. The `seed` schema (PART 0 of practice-template/star.sql) was built
+#   from the classic rows to add stock movements, monthly sales targets and employee territories;
+#   Northwind Company S ships all three (StockMovements, SalesTargets, EmployeeTerritories).
 #
 # THE LIBRARY (Series 2) is the model the learner INVENTS: courses/datamodeling/brief/, handed
 # over as the prose brief with its ambiguities left in, the messy lending-log.csv, and an
@@ -111,28 +134,90 @@
 # just read. ONE library schema across the whole series: design it at 05, get bitten at 10.
 #
 # ============================================================================
+# WHICH DATA EACH SERIES USES, AND HOW THE LEARNER GETS IT (2026-12-29)
+# ============================================================================
+# Owner, 2026-12-29: "clarify ... WHICH and HOW datasets will be used make sure the decisions make
+# sense and are coherent given what the series and lesson needs to teach and the data each dataset
+# has". One business per series, chosen for what that series does with it. Each episode's `data`
+# block names the tables and says how they are used; its brief gives the planning figures.
+#
+#   Series 1  MODEL     northwind_co_s, Northwind Company at scale S (owner, 2026-12-11; confirmed
+#                       2026-12-29: "lets go with Company S"). Read,
+#                       never changed; the learner's model is practice.*, loaded from it with
+#                       INSERT ... SELECT, so the load is the test. A business the learner met in Learn
+#                       SQL, with what a model has to decide about: prices that changed after the order,
+#                       addresses that moved, status changes, stored stock beside its movements,
+#                       invoices beside their lines, 29 employees on six levels.
+#   Series 2  DESIGN    The Riverside Library. The brief and its 26-row lending-log.csv
+#                       (courses/datamodeling/brief/) are loaded into the learner's own schema.
+#                       Where 26 rows are not enough (the lost books of 2 · 17, the editions of 35,
+#                       the reads of 40), also library_s.lending_log_full, the whole spreadsheet
+#                       since 2019 (13,993 loans, 574 members, 3,506 copies), installed by
+#                       datasets/scripts/academy-library-install.groovy. Never Northwind: nobody can
+#                       invent a schema they have already read. We ship no normalised library tables:
+#                       they would be the answer key.
+#   Series 3  RESHAPE   the learner's own Series 1 views over northwind_co_s, plus Company S's
+#                       StockMovements, SalesTargets and EmployeeTerritories. Every total reconciles
+#                       with northwind_co_s. 3 · 25 and 3 · 30 also judge a star somebody else
+#                       built: their_star, a few CREATE TABLE ... AS over northwind_co_s that the
+#                       lesson runs on screen (owner, 2026-12-29). 3 · 42 adds crm_export_s, the
+#                       sales team's CRM export (135 records), installed by
+#                       academy-crm-export-install.groovy.
+#   Series 4  CHOOSE    northwind_co_s again: every shape is built from rows the learner already
+#                       modelled, and their Series 1 model is the reference every shape must match.
+#                       No new dataset. WebOrders.Payload is the one document already in the data.
+#
+# NEVER THE ANSWER KEY. northwind_co_dw_s sits in the same database: Data Warehousing's finished
+# star (academy-northwind-co-dw-install.groovy), with SCD Type 2 dimensions, the territory bridge,
+# a monthly stock snapshot and a date dimension. It answers most of Series 3, so no episode opens it
+# before 3 · 60, where the learner's committed star is compared with it. Series 3 reconciles with
+# northwind_co_s, never with it. northwind_co_changes_s (a change feed for ETL) is not used here.
+#
+# HOW THE LEARNER GETS THE DATA. ONE ENGINE, PostgreSQL (owner, 2026-12-29: "only work with postgresql";
+# DuckDB and the koans are dropped from this course). DataPallas seeds its PostgreSQL database
+# northwind_co (northwind_co_s, northwind_co_dw_s, northwind_co_changes_s) when it starts. The
+# learner creates schema practice in it and works in DataPallas's SQL editor (CloudBeaver). The
+# library and the CRM export are installed into the same database by their own scripts, from
+# DataPallas's Seed Data tab. Nothing else to install, no copy to make: the seeded schemas are
+# never written, and DataPallas reinstalls them when its PostgreSQL starts.
+# A lesson's spec asserts its figures on PostgreSQL only.
+# NOT BUILT YET, OR BUILT ON DUCKDB AND KOANS (2026-12-29). A lesson that needs one of these cannot
+# run as described until it is done:
+#   - THE CHECKS FILES, courses/datamodeling/checks/series1.sql to series4.sql: none written. The
+#     Groovy check suites they replace go: NorthwindModelChecks (Series 1, run by `zeus koans
+#     datamodeling`, on SchemaKoanBase), and LibraryChecks and StarChecks (tests/src/koans/_todo).
+#   - THE FIVE WRITTEN SERIES 1 LESSONS (00 to 20), their scripts, cards, specs and draft videos:
+#     built on the classic file, `zeus practice` (a DuckDB copy) and the koans. Redone on Company S
+#     and PostgreSQL before any of them is published.
+#   - `zeus practice` (zeus.sh, zeus.bat) and courses/datamodeling/practice-template/ are DuckDB
+#     tools: the command goes, and the templates become files the learner opens in DataPallas.
+#
+# ============================================================================
 # HOW THIS TRACK IS PRACTISED — decided with the owner 2026-09-14
 # ============================================================================
-# VIDEO + ARTICLE + THE LEARNER'S WORKING FILE + ONE CHECK SUITE PER SERIES + ANKI CARDS.
-# No per-episode koans. Learn SQL's koans fit SQL: blank a token, run it against real rows,
-# compare — one right answer. A modelling decision has several right answers, and the
-# predict / diagnose / choose "koans" this track used to plan were multiple-choice quizzes
-# dressed as Groovy. They were dropped rather than forced.
+# VIDEO + ARTICLE + THE LEARNER'S WORKING FILE + ONE CHECKS FILE PER SERIES + ANKI CARDS.
+# NO KOANS, AND ONLY POSTGRESQL (owner, 2026-12-29: "only work with postgresql"). Learn SQL's koans fit SQL:
+# blank a token, run it against real rows, compare — one right answer. A modelling decision has
+# several right answers, and the predict / diagnose / choose "koans" this track used to plan were
+# multiple-choice quizzes dressed as Groovy; they were dropped on 2026-09-14. The Groovy check
+# suites that took their place went on 2026-12-29: the checks are plain SQL, run where the learner
+# already works, with nothing beside DataPallas to install.
 #
 #   THE WORKING FILE   where the practice happens, one per series: practice/schema.sql
 #                      (Series 1), the learner's library schema (Series 2), practice/star.sql
 #                      (Series 3), practice/shapes.sql (Series 4). Every article ends with ONE
 #                      "your turn" decision made in it.
-#   THE CHECK SUITE    one file per series, growing episode by episode — the way a team's CI
-#                      checks a schema. Each check is named after a BUSINESS RULE, never a
+#   THE CHECKS         one SQL file per series, growing episode by episode — the way a team's CI
+#                      checks a schema. The learner runs it in DataPallas, on PostgreSQL, against
+#                      their own schema, and it returns one row per check: the rule, PASS or FAIL,
+#                      and what to look at. Each check is named after a BUSINESS RULE, never a
 #                      constraint, and reads only views of fixed name and shape that the learner
 #                      writes, never their table names: any model that passes is a correct
 #                      answer, including ones we did not think of. Pair every "must refuse" with
-#                      a "must still accept", or the learner bolts constraints onto everything.
-#                        tests/src/koans/_todo/datamodeling/series1/NorthwindModelChecks.groovy
-#                        tests/src/koans/_todo/datamodeling/series2/LibraryChecks.groovy
-#                        tests/src/koans/_todo/datamodeling/series3/StarChecks.groovy
-#                        tests/src/koans/_todo/datamodeling/series4/ShapeChecks.groovy (planned, not written yet)
+#                      a "must still accept", or the learner bolts constraints onto everything. A
+#                      "must refuse" tries its row inside the file and reports whether PostgreSQL
+#                      refused it; nothing it tries is kept.
+#                        courses/datamodeling/checks/series1.sql … series4.sql (none written yet)
 #   THE CARDS          an Anki deck per lesson (cards/cards.yaml, built by tools/build-anki.py,
 #                      Learn SQL's format), written WITH the lesson. The judgement questions live
 #                      here: rules, vocabulary, and "a customer moves city — which SCD type?"
@@ -151,7 +236,6 @@
 #   check:reconciles  the star's totals equal the source's totals
 #   cards             this lesson's Anki deck
 #   tab:er-diagram | tab:database-schema | tab:domain-grouped-schema | tab:ubiquitous-language
-#   cloudbeaver       needs PostgreSQL — a feature DuckDB does not have
 #   brief             works from the library brief in courses/datamodeling/brief/
 #   build:schema.sql  Series 1 — the learner's Northwind model, practice/schema.sql
 #   build:library     Series 2 — the learner's library schema
@@ -160,13 +244,43 @@
 # Every series has at least one `build:` entry; a series without one produces nothing.
 #
 # THE `dataset` FIELD:
-#   northwind:read   reads main.* only — the data, the diagram, the tabs. Builds nothing.
-#   northwind:model  builds the learner's Northwind model in practice.*, loaded from main.*
-#   northwind:star   builds the star (schema star) from the learner's Series 1 views, plus the seed
+#   northwind:read   reads northwind_co_s.* only — the data, the diagram, the tabs. Builds nothing.
+#   northwind:model  builds the learner's Northwind model in practice.*, loaded from northwind_co_s.*
+#   northwind:star   builds the star (schema star) from the learner's Series 1 views, plus Company S's
+#                    StockMovements, SalesTargets and EmployeeTerritories
 #   library:brief    the brief and the spreadsheet; no database yet
 #   library          the learner's library schema in practice.*
 #   (Series 4 builds its shapes in practice.* from the same rows, so it uses northwind:model)
 #   (library+northwind and case-study are still valid values; nothing uses them since 2026-09-14)
+#
+# ============================================================================
+# WRITING AN EPISODE — the video checklist's points that decide a modelling lesson (2026-12-29)
+# ============================================================================
+# Owner, 2026-12-29: "read the checklist of good sql video tutorials - define the most importat
+# criteria from the checklist (choose topics from stackoverflow most asked questions and
+# confusions about topic) when writting the briefs". The checklist is Learn SQL's; these are its
+# points that carry over to modelling, by its numbers, applied in spirit, not word by word. Each
+# brief names the ones that decide it, and how.
+#   2      SELF-SUFFICIENT. A reader of this one lesson learns the decision. What an earlier lesson
+#          taught is restated in a line where it is needed, never only pointed at.
+#   3      THE PLAIN FORM FIRST, on a few rows; then the real case.
+#   6      THE MOST-ASKED STACK OVERFLOW QUESTIONS about the topic are answered, on the lesson's
+#          own data, a line where a line does it. Each brief lists them grouped by the confusion
+#          behind them, with their views. A top question left out names the lesson that owns it.
+#          Natural, not a quiz: questions about something else are not forced in.
+#   7      A COMPARISON RUNS ON DATA WHERE THE TWO DESIGNS DISAGREE. Find the row where they part,
+#          or have the learner make it; two designs that agree on every row teach nothing.
+#   10-11  EVERY CLAIM SURVIVES "HOW CAN THAT BE?", and what PostgreSQL does is checked on the
+#          version DataPallas ships, never assumed.
+#   36,82  EVERY FIGURE IS REAL AND NAMED. The data a lesson names is the data it runs on. Briefs
+#          give planning figures; a lesson quotes one only once its spec asserts it on PostgreSQL.
+#   72     A TECHNIQUE ONLY WHERE THE PROBLEM NEEDS IT. No pattern is added to show it once more.
+#   74     A SURPRISE GETS ITS OWN MOMENT, told forward: the setup, what will happen and why, the
+#          run, then the proper way.
+#   78-79  A BUSINESS REQUEST IN BUSINESS WORDS opens the lesson, and the design shown is honestly
+#          the better one; where another tool already does the job, the lesson says so.
+#   K      THE WHOLE SERIES: no two episodes teach the same trap or answer one question in two ways,
+#          and a pointer to a later episode is needed where it is said and kept there.
 #
 # ============================================================================
 # THE SHAPE OF AN EPISODE — four beats, every time
@@ -197,9 +311,9 @@ prerequisites:
   - course: learn-sql
     needs: "Series 1 entire, plus CREATE TABLE and INSERT … SELECT from Series 2"
     why: >-
-      Series 1 models Northwind, the business you queried all through Learn SQL: you decide what
-      its tables should be, load its real rows into them, and run your first report again on
-      your own model. You should already be comfortable with SELECT, WHERE, JOIN and GROUP BY,
+      Series 1 models Northwind Company, the business you queried in Learn SQL Series 2 (Northwind's
+      tables, at a realistic size and with its history): you decide what its tables should be,
+      load its real rows into them, and run your first report again on your own model. You should already be comfortable with SELECT, WHERE, JOIN and GROUP BY,
       able to write a CREATE TABLE with its keys and constraints, and able to INSERT rows
       selected from another table, so your attention goes on the modelling and not on the SQL.
 
@@ -207,7 +321,7 @@ excludes:
   - topic: "Writing queries against these schemas"
     where: "covered in Learn SQL"
   - topic: "Loading the model — pipelines, SCD-2 loads, backfills"
-    where: "covered in ETL & Data Pipelines and Analytics Engineering with dbt"
+    where: "covered in ETL & Data Pipelines and Transforming Data with dbt (Analytics Engineering)"
   - topic: "Loading, querying and running a warehouse at scale, and columnar engine design"
     where: "covered in Data Warehousing — this course designs the star and proves it on small data"
   - topic: "Running, tuning and migrating the live database"
@@ -254,6 +368,8 @@ series:
   # JUDGE (57) and COMPARE against (60), never the answer being copied — and two requirements
   # the shipped tables cannot hold (several contacts per customer at 05, several suppliers
   # per product at 20) make sure the learner's model has to be designed, not transcribed.
+  # The business is Northwind Company S since 2026-12-11 (owner; THE DATA, above). It declares
+  # its primary keys, so each key decision is committed before its DDL is opened.
   #
   # RESTRUCTURED 2026-09-14 with the owner. Before, the series was "RECOVER Northwind's
   # missing integrity layer": its build episodes were almost all physical (keys, types,
@@ -282,10 +398,10 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
-          tables: ["Categories", "Customers", "Suppliers", "Products", "Orders", "Order Details", "Employees"]
+          source: northwind_co_s
+          tables: ["Categories", "Customers", "Suppliers", "Products", "Orders", "Order Details", "Employees", "Shippers"]
           fit: good
-          reason: "The frozen Northwind rows are small enough to model by hand and rich enough to run fit/refuse/answer proofs. Minimum: the shipped 25 customers, 79 orders, 193 lines, 20 products, and 8 categories; the learner's practice schema is the artifact being built."
+          reason: "Northwind Company S is a business the reader may already know from the SQL lessons, and big enough that the fit/refuse/answer proofs catch a weak model: 120 customers with 0 to 541 orders each, 10,000 orders, 25,233 lines, 80 products, 8 categories (measured 2026-12-11). Minimum: the full S install; the learner's practice schema is the artifact being built."
       # The first modelling DECISION, and the one every later episode depends on: is this a
       # thing the business keeps track of, or a fact about such a thing? Northwind's own schema
       # answers it three different ways, which is what makes it a good teacher here.
@@ -302,10 +418,10 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
+          source: northwind_co_s
           tables: ["Customers", "Suppliers", "Products", "Categories", "Employees"]
           fit: good
-          reason: "Northwind exposes business things and their descriptive attributes across several domains, with enough variation to distinguish entities from facts. Minimum: 5 customers, 3 products, 2 suppliers, and 2 categories."
+          reason: "Northwind Company exposes business things and their descriptive attributes across several domains, with enough variation to distinguish entities from facts. Minimum: 5 customers, 3 products, 2 suppliers, and 2 categories."
       # Business rules are SENTENCES before they are lines: "every order is placed by exactly one
       # customer; a customer may have placed none". This episode is the translation in both
       # directions, and the diagram is AUTHORED (PlantUML text in the ER Diagram tab), not only
@@ -326,10 +442,10 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
-          tables: ["Customers", "Orders", "Employees", "Orders.ShippedDate"]
+          source: northwind_co_s
+          tables: ["Customers", "Orders", "Employees", "Orders.ShippedDate", "Suppliers", "Products", "Order Details", "Shippers", "WebOrders", "Invoices", "CourierConfirmations"]
           fit: good
-          reason: "Orders provide mandatory customer/order relationships, employees provide manager relationships, and NULL shipped dates demonstrate optionality. Minimum: one parent with no children, one child with a parent, and one optional relationship value."
+          reason: "Orders provide mandatory customer/order relationships, and Employees.ReportsTo a real manager hierarchy: 29 employees, 6 levels, 1 at the top. Parents with no children exist (1 customer with no orders, 20 employees who take none), and the 105 Open orders with no shipped date demonstrate optionality (measured 2026-12-11; the 188 Shipped orders with none are 52's subject). Minimum: one parent with no children, one child with a parent, and one optional relationship value."
       # GRAIN, pulled forward from Series 3: "one row per WHAT?" is the first question of ANY
       # table, answered before a key can be chosen. schema.sql is born here.
       # The demonstration writes itself, and the data is the grader: declare PRIMARY KEY("OrderID")
@@ -348,10 +464,10 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
+          source: northwind_co_s
           tables: ["Orders", "Order Details", "Products", "Customers"]
           fit: good
-          reason: "The order-line bridge gives a decisive composite grain: one row per order/product, not one row per order. Minimum: two orders, two products, one order with multiple lines, and one repeated product across orders."
+          reason: "The order-line bridge gives a decisive composite grain: one row per order/product, not one row per order; 7,403 of the 10,000 orders have more than one line, so PRIMARY KEY(OrderID) refuses the real rows at once. Company S declares (OrderID, ProductID) itself, so the learner commits the grain before opening its DDL. Minimum: two orders, two products, one order with multiple lines, and one repeated product across orders."
       # 1:M is a foreign key; M:N needs a table of its own. The attributed junction is the COMMON
       # case, not the exotic one: Northwind's order line carries Quantity, Discount and UnitPrice.
       # The second requirement of the series lands here: a product can come from several
@@ -365,10 +481,10 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
-          tables: ["Products", "Suppliers", "Order Details", "Orders"]
+          source: northwind_co_s
+          tables: ["Products", "Suppliers", "Order Details", "Orders", "EmployeeTerritories"]
           fit: partial
-          reason: "Order Details demonstrates a many-to-many order/product junction, but frozen Northwind has only Products.SupplierID and cannot prove several suppliers per product at different prices. Add a small ProductSuppliers bridge with at least one product and two suppliers; keep the shipped rows unchanged."
+          reason: "Order Details is the attributed order/product junction, and EmployeeTerritories a plain one with real rows: 45 links, 9 employees, 21 territories, 15 of them shared (measured 2026-12-11). Partial because Company S, like the classic file, has only Products.SupplierID and cannot prove several suppliers per product at different prices. Add a small ProductSuppliers bridge with at least one product and two suppliers; keep the shipped rows unchanged."
       # Let the anomaly carry the argument, not the definitions. And the flat table needs NO new
       # dataset: it is Learn SQL, Series 1 · 50's own three-table report query, saved as one
       # table. Rename a customer in it, miss one row, and the report shows two companies.
@@ -387,14 +503,16 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
+          source: northwind_co_s
           tables: ["Customers", "Orders", "Order Details", "Products"]
           fit: good
           reason: "The three-table sales report can be flattened to show update, insert, and delete anomalies, then decomposed into 3NF tables. Minimum: 10 orders, 20 lines, repeated customers/products, and one changed customer fact."
       # NEW 2026-09-14. The judgement that stops normalization from becoming dogma: some
       # duplication is redundancy, and some is HISTORY. Northwind has both cases built in:
-      # "Order Details"."UnitPrice" copies Products."UnitPrice", and Orders.Ship* copies the
-      # customer's address. Remove either "redundancy" and the past rewrites itself.
+      # "Order Details"."UnitPrice" copies Products."UnitPrice" (17,356 lines sold at an older
+      # price), and Orders.ShipCity copies the customer's city (1,896 orders went to a city the
+      # customer has since left; the other Ship* columns match today's values on all 10,000 orders).
+      # Remove either "redundancy" and the past rewrites itself.
       # Series 2 · 25 takes business time further, on the learner's own library.
       - n: "30"
         slug: copy-or-reference
@@ -405,17 +523,17 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
-          tables: ["Products.UnitPrice", "Order Details.UnitPrice", "Orders.ShipAddress", "Customers.Address"]
+          source: northwind_co_s
+          tables: ["Products.UnitPrice", "Order Details.UnitPrice", "PriceChanges", "Orders.ShipCity", "Customers.City", "CustomerChanges"]
           fit: good
-          reason: "Order-line price and copied ship-to address are genuine point-in-time facts, not necessarily update redundancy. Minimum: one product price change after an order and one customer address change with an historical order."
+          reason: "Order-line price and copied ship-to city are genuine point-in-time facts, not update redundancy, and the data shows it: 17,356 of 25,233 order lines carry a price other than the product's current one (255 dated PriceChanges), and 1,896 orders ship to a city other than the customer's current one (42 City changes in CustomerChanges; measured 2026-12-11). Minimum: one product price change after an order and one customer address change with an historical order."
       # NEW 2026-12-28 (owner: the course stands on its own). The other half of 30: 30 keeps a COPY
       # because it is history; this is a value DERIVED from other rows, such as an order's total or
       # a product's stock on hand. Stored, it is fast and can drift from the rows it came from;
       # computed (a view or a generated column), it is always right and costs a query. The decision
       # is which drift you can detect and repair, and who repairs it.
-      # The classic file shows the trap: Products.UnitsInStock and UnitsOnOrder are stored, and no
-      # table of stock movements exists to recompute or check them.
+      # Northwind Company S has both sides: Products.UnitsInStock is stored and StockMovements can
+      # recompute it, and Invoices.Amount is stored beside the order lines it bills.
       - n: "32"
         slug: store-or-compute
         title: "Store or Compute — Stock on Hand, Order Totals and the Stored Value That Drifts"
@@ -425,10 +543,10 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
-          tables: ["Products.UnitsInStock", "Products.UnitsOnOrder", "Order Details"]
-          fit: partial
-          reason: "An order's total can be computed from its lines in Order Details, or stored and compared with them, and Products.UnitsInStock and UnitsOnOrder are stored values. The classic file has no stock movements, so the stored stock cannot be recomputed here. Minimum: one order with several lines and one product with stock."
+          source: northwind_co_s
+          tables: ["Products.UnitsInStock", "Products.UnitsOnOrder", "StockMovements", "Invoices", "Order Details"]
+          fit: good
+          reason: "Products.UnitsInStock is stored and StockMovements (29,264 receipts, sales, returns and adjustments) can recompute it; today the two agree on all 80 products, so the learner's own new sale is what makes them part. UnitsOnOrder is stored with nothing in the data to recompute it from, and Invoices.Amount is a stored total that is also a document of its day. Read from northwind_co_s, decided in practice.* (measured 2026-12-29). Minimum: one product's movements and one invoiced order."
       # NEW 2026-09-14 — generalisation had no episode anywhere in the course. Four Northwind
       # tables repeat a company or person name, an address and a phone. Are they one kind of
       # thing in different roles, or four things? The three implementations are the choice:
@@ -448,33 +566,33 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
+          source: northwind_co_s
           tables: ["Customers", "Suppliers", "Shippers", "Employees"]
           fit: partial
-          reason: "The four roles share contact-like attributes, enough to compare supertype, single-table, and subtype designs, but the frozen data has no shared party identity or overlapping person across roles. Add a small cross-role party fixture if the lesson needs a proof rather than a design discussion."
+          reason: "The four roles share contact-like attributes, enough to compare supertype, single-table, and subtype designs, but Company S has no shared party identity: 4 customer contact names also appear among supplier contacts and 5 among employees (measured 2026-12-11), and nothing says whether any of them is one person. Add a small cross-role party fixture if the lesson needs a proof rather than a design discussion."
       # The first physical episode. Types were used as given since 15; now they are decisions.
-      # DuckDB has no CREATE DOMAIN (tested) though ENUM covers much of it — the DOMAIN half is
-      # done in CloudBeaver against PostgreSQL, and "this exists there and not here" is content.
+      # PostgreSQL has both CREATE DOMAIN and ENUM types: a domain is a type with its rule built in,
+      # declared once and used by every column that means the same thing.
       - n: "40"
         slug: data-types-and-domains
         title: "Data Types & Domains — The Physical Choice That Is Hardest to Undo"
         short: "Data Types & Domains — hardest to undo"
-        hands_on: ["tab:database-schema", "cloudbeaver", "check:fits", "build:schema.sql", "cards"]
+        hands_on: ["tab:database-schema", "check:fits", "build:schema.sql", "cards"]
         dataset: northwind:model
         core: true
         status: planned
         data:
-          source: northwind_tiny
+          source: northwind_co_s
           tables: ["Customers", "Products", "Orders", "Order Details"]
           fit: good
-          reason: "Existing text, dates, numeric prices, discounts, and booleans support type/domain trade-offs; PostgreSQL is needed for the DOMAIN demonstration while DuckDB can cover portable types. Minimum: 10 rows and at least one nullable text, decimal, date, and boolean value."
+          reason: "Existing text, timestamps, DECIMAL prices and discounts, SMALLINT quantities and a BOOLEAN Discontinued support type/domain trade-offs, CREATE DOMAIN included. Minimum: 10 rows and at least one nullable text, decimal, date, and boolean value."
       # NEW 2026-12-28 (owner: the course stands on its own). Where "the totals don't match" usually
       # starts: a price held as a float, a discount rounded per line or per invoice, two currencies
       # added together, a quantity whose unit lives in free text. The decisions: DECIMAL and its
       # scale, the currency as a column of its own, the exchange rate of the day kept with the sale
       # (a point-in-time fact, as in 30), the unit as data, and ONE place where rounding happens.
-      # The classic file: UnitPrice DECIMAL(19,4), Discount DECIMAL(8,4), Freight DECIMAL(19,4),
-      # QuantityPerUnit as free text ('10 boxes x 20 bags'), no currency column and no invoices.
+      # Northwind Company S: UnitPrice DECIMAL(19,4), Discount DECIMAL(8,4), Invoices.Amount and
+      # Freight DECIMAL(19,2), QuantityPerUnit as free text, and no currency column.
       - n: "42"
         slug: money-quantities-and-units
         title: "Money, Quantities & Units — Decimal or Float, Which Currency, and Where Rounding Happens"
@@ -484,13 +602,13 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
-          tables: ["Order Details", "Orders.Freight", "Products.QuantityPerUnit"]
+          source: northwind_co_s
+          tables: ["Order Details", "Invoices", "Orders.Freight", "Products.QuantityPerUnit", "Customers.Country"]
           fit: partial
-          reason: "Prices DECIMAL(19,4) and discounts DECIMAL(8,4) show where rounding happens, and QuantityPerUnit ('10 boxes x 20 bags') is a unit kept as free text. There is no currency column and no invoice table, so the second currency, its exchange rate and the invoice rounding are designed, not loaded from real rows. Minimum: one order with discounted lines."
-      # What 10 and 20 DREW, declared. Northwind's rows are referentially clean (verified: no
-      # orphans), so every correct FK loads — the payoff is the NEXT bad insert, not an old row.
-      # DuckDB has no ON DELETE CASCADE (tested): name it as a portability fact.
+          reason: "Invoices.Amount is every line rounded to the cent, then summed; rounding the order's exact total instead changes 884 of the 9,532 invoices by up to 0.02, so the rounding rule shows on real rows. QuantityPerUnit keeps the unit in free text (kg, g, ml and oz). Customers sit in 21 countries and no column names a currency: the second currency and its rate of the day are designed, not loaded (measured 2026-12-29). Minimum: one invoice whose two roundings differ."
+      # What 10 and 20 DREW, declared. Northwind Company's rows are referentially clean (measured
+      # 2026-12-11: no orphan on any relationship) and it declares no FOREIGN KEY, so every correct
+      # FK loads — the payoff is the NEXT bad insert, not an old row.
       - n: "45"
         slug: foreign-keys-and-referential-integrity
         title: "Foreign Keys & Referential Integrity — Relationships the Database Enforces, Not Just Draws"
@@ -500,13 +618,13 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
+          source: northwind_co_s
           tables: ["Customers", "Orders", "Products", "Order Details", "Employees"]
           fit: good
-          reason: "The shipped rows are referentially clean, so valid loads succeed and deliberate orphan inserts refuse. Minimum: one parent/child pair, one empty parent, and one attempted orphan for each key relationship."
-      # The data grades the rules: NOT NULL on "Region" is REJECTED (21 of 25 customers have
-      # none) and CHECK("UnitPrice" > 10) is REJECTED (a 4.50 product exists). A constraint
-      # reality violates is a bug, not rigour. Pair every shouldReject with a shouldAccept, or
+          reason: "The installed rows are referentially clean (no orphan on any relationship, measured 2026-12-11) and no FOREIGN KEY is declared, so valid loads succeed and deliberate orphan inserts refuse. Minimum: one parent/child pair, one empty parent, and one attempted orphan for each key relationship."
+      # The data grades the rules: NOT NULL on "Region" is REJECTED (105 of 120 customers have
+      # none) and CHECK("UnitPrice" > 10) is REJECTED (14 products cost less, the cheapest 6.40). A constraint
+      # reality violates is a bug, not rigour. Pair every "must refuse" with a "must still accept", or
       # the learner learns to over-constrain.
       - n: "50"
         slug: constraints
@@ -517,10 +635,10 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
-          tables: ["Customers.Region", "Customers.Email", "Products.UnitPrice", "Products.ProductName"]
+          source: northwind_co_s
+          tables: ["Customers.Region", "Customers.Fax", "Products.UnitPrice", "Products.ProductName"]
           fit: good
-          reason: "Real NULL regions/emails, a low product price, duplicate-prone names, and defaults let constraints be tested against reality rather than invented perfection. Minimum: one accepted NULL, one rejected negative/invalid value, and one real duplicate candidate."
+          reason: "Real NULLs (Region on 105 of 120 customers, Fax on all 120), 14 products under 10.00, product and company names that are unique today, and defaults let constraints be tested against reality rather than invented perfection (measured 2026-12-11). Minimum: one accepted NULL, one rejected negative/invalid value, and one real duplicate candidate."
       # NULL as a DECISION, answered before NOT NULL is declared: is this value optional, is the
       # fact simply not there yet, or does its absence mean a different KIND of thing?
       # Boundary: Learn SQL, Series 1 · 45 owns NULL SEMANTICS (three-valued logic). This owns the
@@ -534,10 +652,10 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
-          tables: ["Customers.Region", "Customers.Email", "Orders.ShippedDate", "Orders.ShipVia"]
+          source: northwind_co_s
+          tables: ["Customers.Region", "Orders.ShippedDate", "Orders.Status", "Invoices"]
           fit: good
-          reason: "NULL regions/emails and unshipped orders distinguish an optional value, an unknown future fact, and a relationship with no applicable row. Minimum: one row in each of those three states."
+          reason: "One empty column, three meanings: ShippedDate is NULL on 105 Open orders (not yet), 175 Cancelled (never) and 188 marked Shipped (the value is missing); NULL regions (105 of 120 customers) are an optional value, and the same 468 orders have no invoice row (measured 2026-12-11). Minimum: one row in each of the three states: an optional value, an unknown future fact, and a relationship with no applicable row."
       # The round trip, performed: diagram (logical) -> DDL (physical) -> load (proof). Late on
       # purpose — CREATE TABLE arrives as the OUTPUT of the decisions, not as the first lesson.
       # The syntax itself is not taught here: Learn SQL's CREATE TABLE episode (Series 2) is in the
@@ -555,10 +673,10 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
+          source: northwind_co_s
           tables: ["Customers", "Orders", "Order Details", "Products"]
           fit: good
-          reason: "The learner can translate the established ER decisions into DDL, quote the existing Order Details name, and reload the real rows. Minimum: the full frozen source is preferred; the 79-order set keeps load errors inspectable."
+          reason: "The learner can translate the established ER decisions into DDL, quote the existing Order Details name, and reload the real rows. Minimum: the full S install; with 10,000 orders a refused row is found with a query, not by eye."
       # Reverse-engineering and anti-patterns in one episode, because reading a schema and judging
       # it are one skill. Placed after the build because judging needs the whole toolkit: you
       # cannot see that EAV destroyed the grain until you know what grain is.
@@ -581,19 +699,21 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
-          tables: ["Customers", "Orders", "Order Details", "Products", "CustomerDemographics"]
+          source: northwind_co_s
+          tables: ["Customers", "Orders", "Order Details", "Products", "WebOrders"]
           fit: good
-          reason: "The undeclared shipped schema is a fair review target: missing keys, empty tables, mixed naming, a comma-list risk, and real grain questions are visible. Minimum: the complete frozen schema, including empty Territories and CustomerDemographics tables."
+          reason: "The installed schema is a fair review target: it declares 19 primary keys and 74 NOT NULLs but no foreign key, UNIQUE or CHECK, so every relationship is inferred from names and data; five never-filled columns (Customers.Fax, Suppliers.Fax, HomePage and Region, Employees.Region), JSON order payloads in WebOrders.Payload, QuantityPerUnit packing several facts, mixed naming (\"Order Details\", ShipVia) and real grain questions are visible (measured 2026-12-11). Minimum: the complete S schema as installed."
       # THE SERIES 1 PROJECT. The whole loop, alone, on Northwind's business as it runs today plus
       # the two requirements its shipped tables cannot hold (several contacts per customer, from
       # 05; several suppliers per product, each at its own price, from 20).
       # Three artifacts, one per layer: the business in sentences, the ER diagram, schema.sql plus
-      # the load from main.*. Graded by the three Series 1 proofs:
+      # the load from northwind_co_s.*. Graded by the three Series 1 proofs:
       #   FITS     every real row loads into the learner's model
-      #   REFUSES  a hidden set of impossible inserts bounces, each paired with a possible one
-      #   ANSWERS  Learn SQL, Series 1 · 50's report, run on the learner's model, still totals
-      #            58153.31 with Cactus Comidas para llevar on top
+      #   REFUSES  a set of impossible inserts bounces, each paired with a possible one; the
+      #            learner runs it, not reads it, until the model is committed
+      #   ANSWERS  Learn SQL, Series 1 · 50's report, run on the learner's model, returns what it
+      #            returns on northwind_co_s itself (the spec measures that figure and asserts it
+      #            on PostgreSQL before any lesson quotes it)
       # The old "rebuild the integrity layer" is still inside it (FITS + REFUSES); what it adds is
       # that conceptual and logical decisions are graded too. Commit before reveal, as Series 2 · 05.
       - n: "60"
@@ -606,10 +726,10 @@ series:
         core: true
         status: planned
         data:
-          source: northwind_tiny
+          source: northwind_co_s
           tables: ["Customers", "Orders", "Order Details", "Products", "Suppliers", "Employees"]
           fit: partial
-          reason: "The frozen Northwind source supports the complete model/load/reconciliation loop, but the project also requires several contacts per customer and several suppliers per product at different prices, which are absent from the source. Add explicit fixture rows or the ProductSuppliers/CustomerContacts source extensions; minimum source remains 25 customers, 79 orders, and 193 lines."
+          reason: "Northwind Company S supports the complete model/load/reconciliation loop, but the project also requires several contacts per customer and several suppliers per product at different prices, which are absent from the source. The learner writes those rows into practice.* (northwind_co_s is never changed) and the checks add their own; minimum source remains the full S install: 120 customers, 10,000 orders and 25,233 lines."
 
   # MOVEMENTS
   #   00-05  ELICIT & DESIGN       brief -> questions -> the learner's first model, loaded from the
@@ -632,7 +752,7 @@ series:
   # RESTRUCTURED 2026-09-14 with the owner. 10 and 15 reframed (the spreadsheet shows ISBN is
   # an EDITION's key; the loan is a relationship whose pair repeats). 27 new: rules across rows.
   # 25 moved off Northwind (its price example is Series 1 · 30 now). 40 denormalization and 45
-  # indexing merged into 40. Moved out: multi-tenancy, to Schema Teardowns, Series 2 · 25;
+  # indexing merged into 40. Moved out: multi-tenancy, to Schema Teardowns, Series 2 (60 makes the call once);
   # oltp-vs-olap-models, to Series 3 · 00.
   - slug: series2-modeling-for-the-real-world
     title: Modeling for the Real World
@@ -712,9 +832,9 @@ series:
         status: planned
         data:
           source: library_s
-          tables: ["lending-log.csv"]
+          tables: ["lending-log.csv", "library_s.lending_log_full"]
           fit: good
-          reason: "Repeated member/copy loans demonstrate that a loan is an event with its own identity rather than a permanent member-copy relationship. Minimum: one member borrowing one copy twice and one open loan."
+          reason: "Repeated member/copy loans demonstrate that a loan is an event with its own identity rather than a permanent member-copy relationship. The brief's 26 rows repeat no pair; the installed full log does, 345 member/title pairs over 725 loans and 104 numbered member/copy pairs over 212 (measured 2026-12-29). Minimum: one member borrowing one copy twice and one open loan."
       # NEW 2026-12-28 (owner: the course stands on its own). A loan is not only an event (15): it
       # moves through states, on loan, overdue, returned or lost (reserved comes with 60's change
       # requests). Three designs: a status column that says only where it is now, a status history
@@ -733,9 +853,9 @@ series:
         status: planned
         data:
           source: library_s
-          tables: ["library schema", "lending-log.csv"]
+          tables: ["lending-log.csv", "library_s.lending_log_full"]
           fit: good
-          reason: "The lending log has borrowed and returned dates, loans still out past their 21 days and a few lost books, so on loan, overdue, returned and lost all occur in real rows. Minimum: one returned loan, one overdue loan and one lost book."
+          reason: "The spreadsheet records no loan status, only borrowed, returned and fine_paid, so every state is derived from dates or decided by the library. In the brief's 26 rows, 11 loans are out on its last day and one of them is past its 21 days; 4 came back late, one with a blank fine, and three of the four fines do not follow 20p a day (measured 2026-12-29). Lost is never recorded: in the installed full log 155 loans never came back, 34 of them out for more than a year. Minimum: the brief's 26 rows."
       # Three techniques, one decision: choose by the QUESTION asked most often (one level up?
       # the whole subtree? reparenting often?), never by elegance. The library adds a second axis
       # the category tree cannot hold: children's books are shelved by AGE BAND, the rest by
@@ -755,10 +875,10 @@ series:
           source: library_s
           tables: ["lending-log.csv"]
           fit: good
-          reason: "Categories, nested subjects, children's age bands, and repeated authors provide a real hierarchy plus a second classification axis. Minimum: two parent categories, one child category, one deeper subject, and one item classified on the second axis."
+          reason: "Categories, one nested subject (Local History under History, from the brief's sentence) and children's age bands packed into the category names provide a real hierarchy plus a second classification axis; the column itself is flat, no title sits in two categories, and the deeper level is one the learner adds (measured 2026-12-29). Minimum: two parent categories, one child category and one item classified on the second axis."
       # BUSINESS time: when a fact was TRUE. Moved off Northwind 2026-09-14 — its price example is
       # Series 1 · 30 now, and this episode is library-only: memberships that lapse and restart,
-      # a fee that changes, "was Danny a member on 1 June?". System time (when a ROW changed) is
+      # a fine rate that changes, "was Danny a member on 1 June?". System time (when a ROW changed) is
       # 30; together they are bitemporal — name the pair once, here.
       # Boundary: Data Model Patterns, Series 1 owns effective dating as a pattern; this is the technique.
       # EFFECTIVE DATING (added 2026-12-28) is named here as the pattern it is: a valid-from and a
@@ -778,16 +898,16 @@ series:
           source: library_s
           tables: ["lending-log.csv"]
           fit: good
-          reason: "Joined dates, membership status, due/returned dates, fines, and the brief's lapse/restart ambiguity support valid-time and transaction-time decisions. Minimum: two membership periods, one changed fee/rule, and three loans at different lifecycle points."
+          reason: "Joined dates, membership status, due/returned dates, fines, and the brief's lapse/restart ambiguity support valid-time and transaction-time decisions. The data holds one joined date and one status per member and a fine rate that never changes (1,672 fines at 20p a day), so Danny's periods and the rate change are supplied by the lesson (measured 2026-12-29); loan lifecycle points are 17's. Minimum: two membership periods and one changed rule."
       # NEW 2026-09-14. The brief is full of rules no column constraint can hold: a copy can be out
       # only once at a time; renew once if nobody is waiting; reference-only books are never lent.
       # The choice is WHERE each rule lives — reshape the model so a plain constraint holds it, a
-      # partial unique index (PostgreSQL only; DuckDB has none), a check across tables, or the
+      # partial unique index, a check across tables, or the
       # application, said out loud. Reservations in the project (60) bring this back.
       - n: "27"
         slug: rules-across-rows
         title: "Rules Across Rows — One Loan per Copy at a Time, and Where a Rule Should Live"
-        hands_on: ["cloudbeaver", "check:refuses", "build:library", "cards"]
+        hands_on: ["check:refuses", "build:library", "cards"]
         dataset: library
         core: true
         status: planned
@@ -795,17 +915,17 @@ series:
           source: library_s
           tables: ["lending-log.csv"]
           fit: good
-          reason: "Open loans and the reference-only loan create cross-row and cross-table rules that cannot be solved by a single column alone. Minimum: one copy with an overlapping-loan attempt, one waiting/reservation case, and one non-lendable title."
+          reason: "Open loans and the reference-only loan create cross-row and cross-table rules that cannot be solved by a single column alone. The Silk Roads and Good Omens each have two overlapping loans in the brief's 26 rows, with no copy number, and they are the only overlaps in the full log (measured 2026-12-29); waiting and reservations come with 60. Minimum: one copy with an overlapping-loan attempt and one non-lendable title."
       # SYSTEM time, the other axis next to 25: when a ROW was written, changed or hidden.
-      # Soft delete is not free: it breaks UNIQUE (the fix, a partial unique index, is PostgreSQL
-      # only), it leaves children pointing at a "gone" parent, and it poisons every later query.
+      # Soft delete is not free: it breaks UNIQUE (the fix is a partial unique index), it leaves
+      # children pointing at a "gone" parent, and it poisons every later query.
       # ALSO OWNS CLASSIFYING PERSONAL DATA, decided at design time and written down where a
       # pipeline can act on it: ETL & Data Pipelines, Series 2 · 22 masks those columns and Data
       # Ops, Series 3 · 35 deletes them on request.
       - n: "30"
         slug: soft-deletes-and-audit-columns
         title: "created_at, updated_by & deleted_at — System Time, and What Soft Deletes Cost"
-        hands_on: ["cloudbeaver", "check:refuses", "build:library", "cards"]
+        hands_on: ["check:refuses", "build:library", "cards"]
         dataset: library
         status: planned
         data:
@@ -842,9 +962,9 @@ series:
         status: planned
         data:
           source: library_s
-          tables: ["lending-log.csv"]
-          fit: partial
-          reason: "The library model is the right domain, but the supplied 26 rows do not guarantee a genuine BCNF violation with enough evidence for a durable lesson. Add one explicit functional-dependency case, such as instructor-to-room or branch-to-address, before publishing; otherwise merge this decision into the normalization lesson."
+          tables: ["lending-log.csv", "library_s.lending_log_full"]
+          fit: good
+          reason: "The case is in the data: an ISBN names one edition, so wherever a model keeps isbn beside title on a copy whose key is (title, copy), isbn decides title without being a key. The brief's rows show it with The Pragmatic Programmer's two editions and the film tie-in Dune, and the installed full log plants more titles whose copies are of two editions. Minimum: the brief's 26 rows."
       # MERGED 2026-09-14 from 40 denormalization and 45 indexing. The decision is the ORDER of
       # escalation: the right index first, then a summary, then deliberate duplication — and
       # every copy names who keeps it in sync. Finishes the sentence Series 1 · 25 left open.
@@ -856,14 +976,14 @@ series:
       - n: "40"
         slug: indexes-and-denormalization
         title: "Indexes & Denormalization — Designing for the Reads You Expect, in That Order"
-        hands_on: ["cloudbeaver", "check:answers", "build:library", "cards"]
+        hands_on: ["check:answers", "build:library", "cards"]
         dataset: library
         status: planned
         data:
           source: library_s
-          tables: ["lending-log.csv"]
-          fit: partial
-          reason: "The 26-row log can motivate read patterns but cannot show measurable index/summary trade-offs. Add a generated lending log of at least 10,000 loans across 600 members, 4,000 books, and multiple years; keep the supplied rows as the correctness fixture."
+          tables: ["lending-log.csv", "library_s.lending_log_full"]
+          fit: good
+          reason: "The brief's 26 rows stay the correctness fixture; the installed full log (13,993 loans since 2019, 574 members, 3,506 copies, no secondary index on purpose, a few titles always out) gives the reads expected, copies out per title, fines paid per member and overdue today, a plan difference an index or a summary can be measured on. Minimum: the installed full log."
       # The third answer to "how far do you model": stop, and store a document. Model it if you
       # will FILTER, JOIN or AGGREGATE on it, or it must be constrained; store JSON if it is
       # shapeless, varies per row, or is only read whole.
@@ -940,26 +1060,44 @@ series:
   #   60     PROVE IT                             your Series 1 model becomes a star that reconciles.
   #
   # THE SOURCE IS THE LEARNER'S OWN SERIES 1 MODEL. The star is loaded through the fixed views the
-  # Series 1 project ends with (customers, orders, order lines, contacts, product suppliers), so
+  # Series 1 project ends with (customers, orders with their status and channel, order lines,
+  # products, categories, suppliers, shippers, employees, contacts, product suppliers), so
   # this series genuinely reshapes what the learner built — and, because the views are fixed,
   # every learner's star can still be graded. RECONCILES: the star's totals equal the source's
-  # (58153.31 for the order lines), checked from episode 10 onward, never only at the end.
+  # (the order lines' total on Northwind Company S, the same rows Series 1 loaded), checked from
+  # episode 10 onward, never only at the end.
   #
-  # THE SHIPPED main.fact_sales / dim_* IS NOT THE ANSWER. ReportBurster generates it separately
-  # (NorthwindOlapDataGenerator, seed 42) for pivot-table volume: 30 invented customers, 16
-  # products, 2023-2024, no order number, one date per sale, a 28-day calendar. It does that job
-  # well, and it cannot reconcile with Northwind. Here it is the star SOMEBODY ELSE BUILT, judged
-  # at 25 (the calendar) and 30 (the missing order number) — which is a real work situation.
+  # THE STAR SOMEBODY ELSE BUILT (owner, 2026-12-29). Judging a star you did not design is a real
+  # work situation, so 25 and 30 open on one: their_star, built in plain sight by a few CREATE TABLE
+  # ... AS statements over northwind_co_s that the lesson runs on screen, in the learner's database,
+  # beside their own star. Its mistakes are ones people make (measured 2026-12-29, PostgreSQL 16.2):
+  #   their_star.dim_date    SELECT DISTINCT OrderDate: the days that have orders, 1,818 of the 1,827
+  #                          days of 2020-2024. 31 shipped orders and 165 required dates (127 of them
+  #                          in January 2025) have no row to join to.
+  #   their_star.fact_sales  summed to day x customer x product, with no order number: 25,091 rows for
+  #                          25,233 order lines, and in 140 of them two or more orders (282 in all)
+  #                          are added together. Its revenue matches the source to the last digit, yet
+  #                          "how many orders?" has no answer: counting days x customers gives 9,107,
+  #                          not 10,000.
+  # It replaces the classic file's generated star, which DataPallas builds on DuckDB only. Never a
+  # reference answer: Series 3 reconciles with northwind_co_s, and 3 · 60 compares with
+  # northwind_co_dw_s.
   #
-  # THE SERIES 3 SEED. Northwind ships one process; three lessons need more. PART 0 of
-  # practice-template/star.sql generates, from the Northwind rows, into schema `seed`: stock
-  # movements (a second process, and a semi-additive month-end stock that reconciles with
-  # Products.UnitsInStock), monthly sales targets per category (budget vs actual), and employee
-  # territories with allocation weights (a multi-valued dimension). main.* is never touched.
+  # THE OTHER PROCESSES. Three lessons need more than orders, and Northwind Company S ships them
+  # (measured 2026-12-11), so the `seed` schema that PART 0 of practice-template/star.sql built from
+  # the classic rows is no longer needed:
+  #   StockMovements       a second process: 29,264 Receipt, Sale, Return and Adjustment rows whose
+  #                        signed quantities sum to Products.UnitsInStock for all 80 products, so a
+  #                        semi-additive month-end stock reconciles.
+  #   SalesTargets         one row per category per month, January 2020 to January 2025 (budget vs
+  #                        actual; the January 2025 targets have no sales).
+  #   EmployeeTerritories  45 rows, 15 territories shared (a multi-valued dimension). It carries no
+  #                        weights: the learner's bridge computes the allocation factor.
+  # northwind_co_s is never touched.
   #
   # THE SPLIT WITH NEIGHBOURING COURSES. This series DESIGNS the star and proves it on small data.
   # Data Warehousing loads, queries and runs it at scale; its Series 2 owns columnar engines
-  # (sort keys, partitions, star vs one big table measured). Analytics Engineering with dbt builds
+  # (sort keys, partitions, star vs one big table measured). Transforming Data with dbt (Analytics Engineering) builds
   # it as code. Each episode below that meets one of those says so in one line.
   #
   # RESTRUCTURED 2026-09-14 with the owner. The star used to be built first at 30 and again in the
@@ -1041,6 +1179,10 @@ series:
       # Dimensions first, then the fact; loaded through the learner's Series 1 views; and the
       # reconciliation query is written in the same sitting and kept forever after.
       # Boundary: Data Warehousing, Series 1 reads the star from the query side and loads it at scale.
+      # (2026-12-14) The same star is built three more times elsewhere, each for its own reason and each
+      # complete on its own: ETL & Data Pipelines, Series 3 · 05 is the production load; Data Warehousing,
+      # Series 1 · 20 loads it once by hand to see where each column comes from; Transforming Data with
+      # dbt, Series 1 · 35 rebuilds it as models. Here it is built to PROVE THE DESIGN.
       - n: "10"
         slug: the-star-schema
         title: "The Star Schema — Build fact_sales From Your Own Model, and Reconcile It"
@@ -1056,7 +1198,7 @@ series:
           source: northwind_co_s
           tables: ["Customers", "Orders", "Order Details", "Products", "Employees"]
           fit: good
-          reason: "The learner builds the star from Series 1 views and reconciles it to Northwind Company S; the 10,000-order source makes the build meaningful while remaining practical in DuckDB. Minimum: 100 orders, 200 lines, and at least two dimensions with missing/unknown members."
+          reason: "The learner builds the star from Series 1 views and reconciles it to Northwind Company S; the 10,000-order source makes the build meaningful while staying quick to rebuild. Minimum: 100 orders and 200 lines (no order line misses a dimension key; unknown members first matter in 20)."
       # The fact-table half of grain: which measures add up across which dimensions. A price or a
       # discount rate is non-additive; a month-end balance is semi-additive — SUM across products,
       # never across time. Both are silent: SUM runs and returns a plausible, wrong number.
@@ -1073,19 +1215,20 @@ series:
         status: planned
         data:
           source: northwind_co_s
-          tables: ["Order Details", "Orders", "Products"]
+          tables: ["Order Details", "Orders", "Products", "StockMovements"]
           fit: good
-          reason: "Order-line revenue, quantity, unit price, discount, and freight support additive, semi-additive, and non-additive measure decisions; the source has enough repeated products and dates to expose wrong sums. Minimum: 50 lines across 12 months and at least one ratio measure."
+          reason: "Order-line revenue and quantity add up, unit price and discount do not, freight sits on the order and must be allocated to its lines, and month-end stock from StockMovements adds up across products but never across time; the source has enough repeated products and dates to expose wrong sums. Minimum: 50 lines across 12 months, at least one ratio measure and one month-end stock balance."
       # Kimball's shapes, all of them available here with measured data:
       #   TRANSACTION           the order-line fact from 10.
-      #   PERIODIC SNAPSHOT     month-end stock per product, from seed.stock_movements — it must end
+      #   PERIODIC SNAPSHOT     month-end stock per product, from StockMovements — it must end
       #                         at Products.UnitsInStock, which is its reconciliation.
       #   ACCUMULATING SNAPSHOT one row per order, updated as it moves: ordered, required, shipped,
-      #                         with lags. Northwind's lags are 3 to 9 days and exactly ONE order
-      #                         shipped late — finding it is the exercise.
-      #   FACTLESS              coverage: 190 of 380 product-months had no sales, which a
+      #                         with lags. Northwind Company's lags are 2 to 24 days and 193 orders
+      #                         shipped late — finding them is the exercise.
+      #   FACTLESS              coverage: 899 of 4,800 product-months had no sales, which a
       #                         transaction fact cannot even list.
-      # ALSO OWNS THE NO-NULL-FOREIGN-KEY RULE: an unshipped order has no ship date and no shipper,
+      #   (Figures measured 2026-12-11 on Company S.)
+      # ALSO OWNS THE NO-NULL-FOREIGN-KEY RULE: an unshipped order has no ship date (468 of them),
       # so point it at "Unknown" / "Not Applicable" dimension rows (fixed keys 0 and -1).
       - n: "20"
         slug: fact-table-types
@@ -1106,9 +1249,12 @@ series:
       # A generated calendar table beats date_trunc: fiscal periods, week numbering, holidays, and
       # attributes a report can GROUP BY. Merged with role-playing on 2026-09-14 because
       # role-playing IS the date dimension used several ways: OrderDate, RequiredDate, ShippedDate.
-      # The shipped main.dim_time has one row per day for days 1-28 only — a calendar with holes,
-      # judged here as somebody else's work. Time of day: a separate dimension or a timestamp on
-      # the fact, never minutes in dim_date.
+      # their_star.dim_date was made from the days that have orders: 9 days of 2020-2024 are missing,
+      # and 31 ship dates and 165 required dates have no row (THE STAR SOMEBODY ELSE BUILT, above) — a
+      # calendar with holes, judged here as somebody else's work. Time of day: a separate dimension or
+      # a timestamp on the fact, never minutes in dim_date.
+      # Boundary (2026-12-14): Data Warehousing, Series 1 · 40 USES a ready-made date dimension for time
+      # analysis; this episode DESIGNS one.
       - n: "25"
         slug: the-date-dimension-and-role-playing
         title: "The Date Dimension & Role-Playing — One Calendar Table, Used Three Ways"
@@ -1121,15 +1267,17 @@ series:
         core: true
         status: planned
         data:
-          source: [northwind_co_s, generated]
-          tables: ["Orders.OrderDate", "Orders.RequiredDate", "Orders.ShippedDate", "dim_time"]
+          source: northwind_co_s
+          tables: ["Orders.OrderDate", "Orders.RequiredDate", "Orders.ShippedDate", "their_star.dim_date"]
           fit: good
-          reason: "Five years of order, required, and shipped dates support one conformed calendar used in three roles, including NULL/unshipped orders. Minimum: 24 months, one partial boundary period, and at least one missing shipped date. The generated star in the classic northwind.duckdb is judged here: its dim_time stops at day 28 of every month, so an order on the 30th has no date to join to."
+          reason: "Five years of order, required, and shipped dates support one conformed calendar used in three roles, including NULL/unshipped orders. Minimum: 24 months, one partial boundary period, and at least one missing shipped date. their_star.dim_date, built on screen from the days that have orders, is judged here: it lacks 9 days of 2020-2024, so 31 shipped orders and 165 required dates have no date to join to (measured 2026-12-29 on PostgreSQL)."
       # DEGENERATE: the order number lives IN the fact with no table of its own — people invent a
-      # dim_order for it. JUNK: a handful of low-cardinality flags (shipped?, discounted?,
-      # discontinued product?) collapsed into one small dimension instead of columns on the fact.
-      # The shipped main.fact_sales has NO order number at all: "how many orders?" is unanswerable
-      # there. That is the missing degenerate dimension, found in somebody else's star.
+      # dim_order for it. JUNK: a handful of low-cardinality flags (order status, sales channel,
+      # discounted?) collapsed into one small dimension instead of columns on the fact. Discontinued
+      # describes the product, so it stays on dim_product: the counter-example.
+      # their_star.fact_sales has NO order number at all: summed to day x customer x product, it adds two
+      # or more orders together in 140 rows, and "how many orders?" is unanswerable there. That is the
+      # missing degenerate dimension, found in somebody else's star.
       - n: "30"
         slug: degenerate-and-junk-dimensions
         title: "Degenerate & Junk Dimensions — The Order Number With No Table, and the Flags With No Home"
@@ -1142,10 +1290,10 @@ series:
         core: true
         status: planned
         data:
-          source: [northwind_co_s, generated]
-          tables: ["Orders.OrderID", "Orders.Status", "Order Details.Discount", "Products.Discontinued"]
-          fit: partial
-          reason: "Northwind Company S supplies the order number and flags for a correct learner-built degenerate/junk design, while the existing NorthwindOlapDataGenerator star is the deliberately flawed comparison. The old generated star lacks an order number and is not a reconciliation source; retain it only as the judged anti-example."
+          source: northwind_co_s
+          tables: ["Orders.OrderID", "Orders.Status", "Order Details.Discount", "Products.Discontinued", "their_star.fact_sales"]
+          fit: good
+          reason: "Northwind Company S supplies the order number and flags for a correct learner-built degenerate/junk design, and their_star.fact_sales, built on screen from the same rows without the order number, is the deliberately flawed comparison, never a reconciliation source: 140 of its rows add two or more orders together, and counting days x customers gives 9,107 orders, not 10,000 (measured 2026-12-29 on PostgreSQL). Minimum: one customer with two orders of the same product on one day, one discounted line, one discontinued product."
       # Moved AFTER the star exists (2026-09-14): you cannot weigh normalizing a dimension before
       # you have one. Product -> Category and Product -> Supplier are the natural snowflake.
       # Give Kimball's reasoning, then the columnar-era caveat. Boundary: Data Warehousing,
@@ -1166,9 +1314,9 @@ series:
           fit: good
           reason: "Product-category and product-supplier relationships give a real snowflake alternative to compare with a denormalized star. Minimum: 20 products across four categories and at least five suppliers."
       # Moved after grain, fact types and the date dimension (2026-09-14): SCD Type 2 needs all
-      # three. Northwind has NO change history — every product has one price, no customer moves —
-      # so the learner makes the change in their own copy (a customer moves city), exactly as in
-      # Series 1 · 30, and watches last year's revenue-by-city stay put or rewrite itself.
+      # three. Company S HAS change history: 154 CustomerChanges (42 of them a new City) and 255
+      # PriceChanges, the moves Series 1 · 30 found, so last year's revenue-by-city visibly stays
+      # put or rewrites itself.
       # Name that Types 0 and 4-7 exist. Boundary: Data Warehousing, Series 3 queries SCD history;
       # dbt snapshots load it.
       - n: "35"
@@ -1188,8 +1336,8 @@ series:
           fit: good
           reason: "Northwind Company S includes dated customer and price changes plus five years of orders, enough to implement and compare Type 1, Type 2, and Type 3 history. Minimum: 20 customers, 10 products, two changes, and facts before and after a change."
       # An employee covers several territories, so "revenue by territory" cannot come from a fact
-      # keyed on employee. The data is the seed (seed.employee_territories) because Northwind's own
-      # EmployeeTerritories ships empty: three employees, eight territories, New York shared.
+      # keyed on employee. The data is Northwind Company's own EmployeeTerritories: 9 employees,
+      # 21 territories, 15 of them shared (measured 2026-12-11). It carries no weights.
       # The three moves: the bridge; joining through it and watching the total inflate (join
       # fan-out, deliberately this time); an ALLOCATION FACTOR so the total reconciles again.
       - n: "40"
@@ -1206,11 +1354,12 @@ series:
           source: northwind_co_s
           tables: ["Employees", "EmployeeTerritories", "Territories", "Region", "Orders"]
           fit: good
-          reason: "The S seed deliberately populates employee territories, shared territories, and allocation weights, so revenue can be allocated without fan-out. Minimum: three employees, five territories, one shared territory, and weights summing to one per employee."
+          reason: "Company S populates EmployeeTerritories with shared territories (45 rows: 9 employees, 21 territories, 15 shared; measured 2026-12-11). It has no weight column, so the learner's bridge computes the allocation factor, and revenue is then allocated without fan-out. Minimum: three employees, five territories, one shared territory, and weights summing to one per employee."
       # NEW 2026-12-28 (owner: the course stands on its own). Before 45 can put sales, stock and
       # targets on ONE customer and ONE product table, the same customer has to be recognised
       # across systems. The CRM keeps Northwind Company's customers under its own keys (12
-      # duplicates, 3 prospects), and the web shop sends its orders as JSON with its own ids. The
+      # duplicates, 3 prospects), and the web shop sends its orders as JSON, writing the ERP's keys
+      # in its own format (WEB-17, P0054). The
       # decisions: keep every source's key, give the business one key of its own (the durable key
       # of Series 2 · 10), hold the pairs in a key map, and say which system wins for each
       # attribute when they disagree. RECONCILES: every source row is mapped, or set aside with a
@@ -1228,10 +1377,10 @@ series:
           source: [northwind_co_s, crm_export_s]
           tables: ["Customers", "crm_customers", "Orders", "WebOrders"]
           fit: good
-          reason: "The CRM export installs crm_customers: Northwind Company's customers as the sales team keeps them in another system, 135 rows under the CRM's own keys, with 12 duplicates and 3 prospects. WebOrders (2,765 rows) carries the web shop's own WebOrderID and a JSON Payload beside the OrderID. Minimum: one customer in both systems under different keys, one duplicate and one prospect."
+          reason: "The CRM export, installed into crm_export_s, holds 135 customer records under the CRM's own keys: the company's 120 customers, 12 duplicates and 3 prospects, with the ERP's CustomerID typed in on most records but not all (as its install script builds it). WebOrders writes the ERP's own keys the web shop's way, order 17 as WEB-17 and product 54 as P0054, on every valid payload (measured 2026-12-29): a key map by rule, beside the CRM's, which needs a row per record. Minimum: the installed CRM export and the web orders."
       # Kimball's enterprise argument, and the reason the method scales past one star. Northwind
-      # now has three processes: orders, stock movements and sales targets (the last two from the
-      # seed). Conformed product and date dimensions let them sit on one page.
+      # Company has three processes: orders, stock movements and sales targets. Conformed product
+      # and date dimensions let them sit on one page.
       #   BUS MATRIX      processes down the side, conformed dimensions across the top.
       #   DRILL-ACROSS    query each fact at a common grain, then join the RESULTS — never two facts.
       #   CONSOLIDATED    budget vs actual: targets are one row per CATEGORY per MONTH, a different
@@ -1253,7 +1402,7 @@ series:
           source: northwind_co_s
           tables: ["Orders", "Order Details", "Products", "StockMovements", "SalesTargets", "Categories"]
           fit: good
-          reason: "Orders, stock movements, and category-month targets are separate processes with shared product/date/category dimensions; the S seed includes target-only January 2025 rows for a real full drill-across. Minimum: two processes, two dimensions, 12 months, and one target with no sales."
+          reason: "Orders, stock movements, and category-month targets are separate processes with shared product/date/category dimensions; SalesTargets runs to January 2025 and the orders end in December 2024, so its January 2025 rows are targets with no sales, for a real full drill-across. Minimum: two processes, two dimensions, 12 months, and one target with no sales."
       # NOT Kimball — say whose alternative this is, out loud. When auditability and many changing
       # sources demand hubs, links and satellites, and when they only add machinery.
       # TRADEMARK: Linstedt asserts a mark on "Data Vault 2.0" and runs a certification programme;
@@ -1273,9 +1422,10 @@ series:
           source: northwind_co_s
           tables: ["Customers", "Orders", "Order Details", "Products", "CustomerChanges", "PriceChanges"]
           fit: good
-          reason: "Northwind Company S supplies realistic changing-source rows for hubs, links, and satellites; the learner's own reconciled star from this series is the comparison for when a dimensional model is preferable. (Not the generated star: it reconciles with nothing, so it cannot show two models answering the same question.) Minimum: 20 customers, 50 orders, two changed attributes, and one many-to-many relationship."
+          reason: "Northwind Company S supplies realistic changing-source rows for hubs, links, and satellites; the learner's own reconciled star from this series is the comparison for when a dimensional model is preferable. (Not their_star of 25 and 30: it is the anti-example, built to be judged.) Minimum: 20 customers, 50 orders, two changed attributes, and one many-to-many relationship."
       # The analytics-engineering shift, judged honestly: on a columnar engine a wide, denormalised
-      # table is often fine and sometimes best. The shipped main.vw_sales_detail already is one.
+      # table is often fine and sometimes best. A view that joins the star back into one row per order
+      # line already is one.
       # What columnar storage did NOT change: grain, additivity, history — a wide table still needs
       # all of them. Engine mechanics (sort keys, partitions, measured star vs one big table) belong
       # to Data Warehousing, Series 2; this is the modelling decision only. Merged 2026-09-14 with
@@ -1290,7 +1440,7 @@ series:
           source: northwind_co_s
           tables: ["Orders", "Order Details", "Customers", "Products", "Employees"]
           fit: good
-          reason: "A learner-built wide reporting table can be reconciled to the S source while preserving grain, additivity, history, and order number; the existing generated wide view is a useful comparison, not the answer key. Minimum: 100 orders and 200 lines across at least three dimensions."
+          reason: "A learner-built wide reporting table can be reconciled to the S source while preserving grain, additivity, history, and order number; neither schema ships a wide view to copy. Minimum: 100 orders and 200 lines across at least three dimensions."
       # NEW 2026-12-28 (owner: the course stands on its own). Where many learners first meet the
       # words "data model": the semantic model a BI tool lays over a star, with the relationships
       # between facts and dimensions, measures defined ONCE (revenue, margin, average order value),
@@ -1310,13 +1460,16 @@ series:
           source: northwind_co_s
           tables: ["Orders", "Order Details", "Products", "Customers", "Employees"]
           fit: good
-          reason: "The learner's star from this series sits on Company S rows, so every measure (revenue, margin from Products.UnitCost, average order value) can be checked against the same figure computed from the source. Minimum: the reconciled star of this series."
+          reason: "Revenue has four honest totals in Company S: every order line 15,017,031.15, without cancelled orders 14,754,634.63, shipped orders only 14,603,075.49, invoiced 14,327,382.57. Margin can only use today's UnitCost, which makes 694 lines look sold below cost (408 of them even at list price), and the average order value is 1,501.70 per order but 595.13 per line (measured 2026-12-29). Every measure of the learner's star is checked against the source. Minimum: the reconciled star."
       # THE SERIES 3 PROJECT, the dimensional half's last proof. The learner's Series 1 model, through its
       # views, becomes: the order-line star, the accumulating snapshot, the month-end stock
       # snapshot, and budget vs actual — on conformed dimensions, with at least one Type 2 dimension.
-      # Graded by RECONCILES (58153.31 for revenue, Products.UnitsInStock for stock, the order count
+      # Graded by RECONCILES (Company S's order-line total for revenue, Products.UnitsInStock for stock, the order count
       # for the snapshot) plus grain assertions — which is what dbt's unique / not_null tests do, so
-      # this is the bridge into Analytics Engineering with dbt.
+      # this is the bridge into Transforming Data with dbt (Analytics Engineering).
+      # THE SHIPPED STAR (added 2026-12-29). Only once the learner's star is committed, compare it
+      # with northwind_co_dw_s, the star Data Warehousing installs in the same database: where the two
+      # designs agree, where they differ, and which differences are choices rather than mistakes.
       - n: "60"
         slug: project-your-model-becomes-a-star
         title: "Project — From Your Northwind Model to a Star Schema That Reconciles"
@@ -1346,8 +1499,8 @@ series:
   #   15-20  CHOOSE & PROVE      when each shape fits; then three questions, each answered from the
   #                              shape that fits it, with the same numbers as the tables.
   #
-  # THE ENGINES stay DuckDB and PostgreSQL. A document is a JSON column (DuckDB's JSON type,
-  # PostgreSQL's JSONB), a graph is a table of nodes and a table of edges walked with WITH
+  # THE ENGINE stays PostgreSQL. A document is a JSONB column, a graph is a table of nodes and a
+  # table of edges walked with WITH
   # RECURSIVE (taught here as far as the walk needs it), a time series is a plain table of
   # timestamped rows. That is enough to teach the MODELLING decision, which is this course's
   # subject; the engines built for each shape are another subject.
@@ -1377,7 +1530,7 @@ series:
           source: northwind_co_s
           tables: ["Orders", "Order Details", "Customers", "Products", "WebOrders"]
           fit: good
-          reason: "Orders with their lines and ship-to make natural documents, and WebOrders.Payload is the web shop's order already stored as raw JSON. Minimum: orders with several lines and one web order payload."
+          reason: "An order with its lines is a natural document (1 to 6 lines); a customer with every order is not (1 to 541 orders). WebOrders.Payload is a document someone else designed: 2,765 orders as raw JSON, 2 of them not valid JSON, 111 without a ship-to, some prices sent as text with a decimal comma (measured 2026-12-29). Minimum: the orders, their lines and the web payloads."
       # A graph model is nodes, edges and the properties on both, for questions about the
       # connections themselves: who reports to whom and how far up, which products are bought
       # together. Built as a node table and an edge table. The decisions: what is a node and what is
@@ -1393,7 +1546,7 @@ series:
           source: northwind_co_s
           tables: ["Employees", "EmployeeTerritories", "Customers", "Orders", "Order Details", "Products"]
           fit: good
-          reason: "Employees.ReportsTo is a real reporting graph (29 employees, 6 levels, with a planted reporting loop), and order lines link customers to products, so bought-together edges come from real rows. Minimum: a reporting chain several levels deep and two products that share orders."
+          reason: "Employees.ReportsTo is a real reporting graph: 26 employees sit on six levels under one person at the top, none with more than 5 direct reports, and 2 report to each other, out of reach from the top. Order lines make a bought-together graph: 2,405 of the 3,160 possible product pairs share an order, the closest pair 137 orders (measured 2026-12-29). Minimum: the employees and the order lines."
       # A time series is a stream of timestamped rows read by window of time: web orders per hour,
       # each product's stock at the end of each day. The decisions: one row per event or one per
       # period (the fact types of Series 3 · 20, met again), the grain of time, narrow or wide (one
@@ -1410,7 +1563,7 @@ series:
           source: northwind_co_s
           tables: ["WebOrders", "StockMovements", "Orders", "OrderStatusHistory"]
           fit: partial
-          reason: "WebOrders.ReceivedAt, Orders.OrderDate and OrderStatusHistory.ChangedAt are timestamps, and StockMovements adds up to a daily stock per product, so events per hour and stock per day are real series. Readings taken at a fixed rate, like a sensor's, do not exist in this business, so that case is named, not loaded. Minimum: one week of web orders and one product's movements."
+          reason: "WebOrders.ReceivedAt is a series by the minute: 2,765 web orders over five years, all between 08:00 and 17:59, at most 3 in any hour, most hours empty. Orders.OrderDate holds only the day, StockMovements adds up to a daily stock per product, and OrderStatusHistory has 263 orders with two changes at the same minute (measured 2026-12-29). Readings at a fixed rate, like a sensor's, do not exist in this business, so that case is named, not loaded. Minimum: one week of web orders and one product's movements."
       # The map. One set of questions asked of every shape the course has built, relational
       # (Series 1), dimensional (Series 3), document, graph and time series, and when each fits:
       # what is read together, whether the connections are the question, whether time is the axis,

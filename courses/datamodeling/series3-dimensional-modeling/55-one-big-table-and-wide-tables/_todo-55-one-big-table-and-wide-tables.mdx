@@ -14,29 +14,137 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: decide when one wide table is the better model, and what it still needs.
-    MODELS: one big table, wide tables, when the star still earns its joins.
-    BUILDS ON: Series 3 · 15 and 35 — grain and history, which a wide table still has to get right.
+    GOAL: decide when one wide table is the better model for the people who read the data, and
+    build one that keeps what the star got right: its grain, what adds up, its history and the
+    order number.
+    MODELS: one big table (every attribute the readers need, on the fact's own rows); the wide
+    view over a star against the wide table rebuilt from the source; what a wide table cannot
+    hold. The analytics-engineering habit, judged honestly: on a columnar engine a wide table is
+    often fine and sometimes best (curriculum).
+    BUILDS ON: Series 3 · 15 (grain: freight belongs to the order, not the line), 30 (the order
+    number kept on the fact) and 35 (Type 2: the city at the time of the order). A wide table
+    still has to get all three right; that is the lesson.
 
-    Look at main.vw_sales_detail: a one-big-table over the shipped star.
-    Scenario card: three consumers (a BI tool for self-service, a nightly finance reconciliation, a
-    dimension whose history changes) — which gets a star, which a wide table.
-    Point at Data Warehousing, Series 2 for what it measures on columnar engines.
+    A MODELLING DECISION, NOT A BENCHMARK (curriculum). Columnar storage changed the price of
+    repeated values and of wide rows; it did not change grain, additivity or history. Which is
+    faster on which engine, sort keys, partitions, and star against one big table measured, are
+    Data Warehousing, Series 2. This lesson quotes no timing. The one size it shows is
+    PostgreSQL's, a row store, said as that.
 
-    YOUR TURN: build one wide view over your star — it must still reconcile.
-    CARDS: when one big table is the better model, and what grain and history it still needs.
+    THE WIDE VIEW OVER THE STAR ALREADY IS ONE (curriculum). The learner's star joined back into
+    one row per order line gives the readers their one table and keeps the star underneath: the
+    same 25,233 rows, the same 15,017,031.15, and the city the fact points at. The wide TABLE
+    rebuilt each night from the source with today's attributes is the other way to get one, and
+    that is where history goes: 1,896 orders (4,819 lines, 2,839,350.42 of revenue) show a city
+    the customer did not live in when they ordered.
+
+    WHAT REPEATS ON EVERY LINE. Order-level values ride on every line of the order: freight
+    summed over the lines comes out 3.1 times the company's freight, and COUNT(*) counts lines,
+    not orders. So the order number stays on every row and orders are counted distinct (30), and
+    freight is either left at the order or spread over the lines the way 15 decided, never copied.
+
+    WHAT A WIDE TABLE CANNOT HOLD. A dimension row with no fact row: the customer who never ordered
+    is in the star's customer dimension and nowhere in the wide table. "How many customers have we
+    got?" asked of the wide table gives 119; the company has 120. Products: all 80 sold.
+    Employees: 9 of 29 take orders. The readers who ask about customers, not sales, still need
+    the dimension.
+
+    THREE READERS, the decision (scenario card from the old brief, kept): a BI tool for
+    self-service (the wide view over the star); the nightly finance reconciliation (the star,
+    whose fact adds up to the ledger); a dimension whose history changes (the star with Type 2,
+    or a wide view that reads the version the fact points at, never a table rebuilt with today's
+    values). View or table is a separate decision: a view always says what the star says; a table
+    is faster to read and goes stale between rebuilds (one line; a table built from it is a
+    loading job, ETL & Data Pipelines).
+
+    Boundary: Data Warehousing, Series 2 measures star against one big table on columnar
+    engines; Transforming Data with dbt builds wide marts as models and tests them; 57 builds the
+    BI tool's model over the star and owns the definition of revenue.
+
+    THE DATA — WHICH, AND HOW. The learner's reconciled star (schema star), built from their
+    Series 1 views over northwind_co_s, with dim_customer Type 2 since 35; their wide view over it
+    in the same schema; northwind_co_s for the figures the view must reconcile to, read, never
+    changed. The lesson may also build the wide table from the source on screen (one CREATE TABLE
+    ... AS), to show what a rebuild with today's values loses.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - One wide table at the order-line grain, from the source (orders, customers, products,
+        categories, suppliers, employees): 25,233 rows, 26 columns, 15,017,031.15. The same rows
+        as a view over a fact and three dimensions: 25,233 rows, 15,017,031.15.
+      - Show first: order 5, JUNIP's first, 2020-01-01, shipped to Portland, 2 lines, 926.77,
+        freight 18.58; summed over its lines, 37.16.
+      - Freight: 693,052.88 in Orders; summed over the lines of a wide table, 2,161,332.75 (3.119
+        times). COUNT(*) 25,233 lines; distinct order numbers 10,000.
+      - Rebuilt with today's city: JUNIP's 382 orders (954 lines) from before the move to Seattle on
+        2023-10-18 show Seattle; in all 1,896 orders, 4,819 lines, 2,839,350.42.
+      - Missing from the wide table: YARR5, Yarrow Supermarket, AARHUS, Denmark, a customer since
+        2023-12-20 with no order (119 of 120 customers); 9 of 29 employees.
+      - Size on PostgreSQL (row store): the wide table 6,664 kB, the fact and three dimensions
+        3,120 kB. 25,233 rows carry 119 distinct customer names. Columnar engines store repeats
+        differently; how much is not measured here.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally,
+    never as a quiz.
+      - Should analytics data be denormalised: a star, or one wide table? — 27,789 views over 4
+        questions.
+          "Should OLAP databases be denormalized for read performance?" (25,821)
+          "Loading Denormalized Data into a Datawarehouse" (780)
+          "One big and wide table or many not so big for statistics data" (717)
+        HERE, the core: a star is already denormalised next to Series 1's model; the wide view over
+        it is the next step, and grain, additivity and history decide it, not speed.
+      - Is one wide table faster than the joins of a star? — 7,220 views over 3 questions.
+          "traditional star schema vs wide-table performance comparison in Snowflake" (3,567)
+          "What is better/faster: joining many tables or select one big table" (3,323)
+        HERE, one line: it depends on the engine, and Data Warehousing, Series 2 measures it; this
+        lesson answers what the wide table must still get right.
+      Left out: one big table or many small ones in an application database, 91,489 views over 21
+      questions (Series 1 · 25 and 35, Series 2 · 40); long or wide, a column or a row per
+      attribute, 49,826 over 7 (Series 1 · 57, Series 2 · 42); joining tables and join speed,
+      116,415 over 2 (Learn SQL). A thin topic for this lesson, about 35,000 views: most of the
+      search's hits are wide HTML tables and application tables. Keep it short.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate 15 (the grain, and freight at the order) and 35 (the version the fact points at)
+        in a line each: the wide table is judged on them.
+      3: one order first, order 5, two lines and one freight; then JUNIP's 382 orders; then all
+        25,233 lines.
+      7: the wide view and the star agree on every line and on revenue; the rebuilt wide table
+        parts from them on 1,896 orders' city; the wide table and the dimension part on one
+        customer.
+      10: "why does the wide table say we have 119 customers when the company has 120?" must
+        survive: YARR5, one row shown.
+      74: the surprise: freight summed over the wide table, 2,161,332.75 against 693,052.88. Its
+        own moment: predict, run, then keep it at the order.
+      78: the request in business words: "the analysts want one table they can drop into their BI
+        tool, can we just give them that?"
+      K: 15 owns freight's grain, 30 the order number, 35 Type 2; 57 owns revenue's definition
+        (here: every order line, said as that); measured speed is Data Warehousing, Series 2.
+
+    YOUR TURN: build one wide view over the star in star.sql, one row per order line with the
+    customer, product and employee attributes the readers ask for, the order number, and the city
+    of the version the fact points at; leave freight at the order or spread it as 15 did. Then
+    write two lines: view or table for Northwind Company's readers, and which history it shows.
+    CARDS: when one wide table is the better model; what it still needs (grain, additivity,
+    history, the order number); what it cannot hold; view or table. Scenarios both ways.
+    CHECKS this episode adds to series3.sql, in words: the wide view has 25,233 rows, one per order
+    line, and adds up to 15,017,031.15; counted by order number it has 10,000 orders; any freight
+    it carries adds up to 693,052.88 when taken once per order or as spread; the city on each line
+    is the city of the customer version the fact row points at; the star's own checks stay green.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:reconciles
       build:star
       cards
       dataset: northwind:star
-      check suite: series3/StarChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

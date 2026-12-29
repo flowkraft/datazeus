@@ -1,0 +1,311 @@
+---
+title: "Start Here: The Modeling Loop — From What a Business Does to Tables That Prove It"
+description: "You can query Northwind, but can you say what the business does? Run the modeling loop once, from one sentence to a table that loads the real rows and refuses the impossible ones."
+topic: "learn-data-modeling"
+tags: ["data-modeling", "fundamentals", "modeling-loop", "primary-key", "not-null", "er-diagram"]
+level: "beginner"
+module: "series1-modeling-fundamentals"
+order: 0
+date: "2026-09-14"
+published: false
+videoId: "datamodeling-series1-00-start-here"
+---
+
+{/* ==========================================================================
+    BOILERPLATE — not written yet. Everything below is the brief for whoever
+    writes it. Delete these comments as each beat is filled in.
+
+    The track-level method (the modelling loop, the proofs, how an episode is
+    practised — working file, one checks file per series, Anki cards — and which
+    DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
+    Read that header first — it is the argument this lesson is one instance of.
+
+    REDO, NOT A NEW LESSON. 00-start-here.mdx in this folder is written (published: false), with
+    8 scripts, a 12-card deck, a verify spec and a silent draft video. It is the starting point.
+    What still holds: the hook (a list of tables is not what a business does), the three layers
+    taught as stations of the loop, Categories as the worked example with two rules and two
+    refusals, "a refusal is your rule working", the three proofs, and Shippers as the learner's
+    turn. What must change: it was built on the classic Northwind file, `zeus practice` (a DuckDB
+    copy) and the koans. It now runs on Northwind Company S in DataPallas's PostgreSQL database
+    northwind_co, in the learner's own schema practice, and its checks become SQL in
+    courses/datamodeling/checks/series1.sql that reads a view the learner writes. Company S has 4
+    shippers, not 3, and it DECLARES both of the lesson's rules on Categories and on Shippers, so
+    the learner commits them before opening its DDL.
+
+    WHY THIS EPISODE, SPECIFICALLY
+    GOAL: run the modelling loop once, end to end, on one small thing: say what Northwind does in
+    sentences, draw one sentence, build one table with two rules, load the real rows, then try to
+    break it. And meet the tools the whole series uses: the practice schema, the working file, the
+    checks file, the ER Diagram tab and the cards.
+    MODELS: the three layers (conceptual, logical, physical) as stations of the loop; the sentence
+    as the model; a primary key and NOT NULL as business rules; the three proofs (fits, refuses,
+    answers); the view the checks read, with the learner's own tables behind it.
+    BUILDS ON: Learn SQL Series 2, where the learner queried Northwind Company S and learned
+    CREATE TABLE and INSERT ... SELECT. Restate in a line what this lesson needs from it: SET
+    search_path TO northwind_co_s; makes the plain table names read Company S, and INSERT ...
+    SELECT copies rows from one table into another.
+
+    THE HOOK, KEPT AND POINTED RIGHT. "You have queried Northwind for a whole course. What does
+    this company do?" Most people answer with a list of tables. Keep it. But the written lesson
+    links Learn SQL's Series 1 project and says "you found its biggest customer in eleven lines":
+    that series runs on the classic file. The learner met Company S in Learn SQL Series 2. Point the
+    hook there, and check what it claims about that series (the query, its length, how many
+    lessons; the curriculum's "twelve lessons" too) before saying it (checklist 10-11).
+
+    ONE SENTENCE, ONE TABLE. Keep Categories: "every product sits in exactly one category; a
+    category holds many products". Company S has the same 8 categories as the classic file, with
+    the same names and descriptions, and 10 products in each. Two rules: a number no two categories
+    share (PRIMARY KEY), a name every category has (NOT NULL). The description may be empty. That
+    is the whole build.
+
+    THE LAYERS ARE STATIONS, NOT A LECTURE. The sentence is conceptual, the box and the line are
+    logical, the CREATE TABLE is physical. The most-viewed confusion below is exactly "what is the
+    difference": the same idea, written three times, with more decided each time. Keep the written
+    lesson's line: when two people argue about a design, first ask which layer they argue about.
+
+    COMMIT, THEN COMPARE. Company S already declares both rules (measured): PRIMARY KEY
+    ("CategoryID"), NOT NULL on "CategoryName", "Description" nullable; the same pair on Shippers
+    ("ShipperID"; "CompanyName" NOT NULL; "Phone" nullable). So the learner says the rules and
+    builds them first, and only then opens Company S's own DDL: the business's own designers made
+    the same two decisions. Here that is a reward. Do not spend it as a lesson: 15 is where a
+    declared key disagrees with a guess.
+
+    WHERE THE LEARNER BUILDS. No copy, no command, nothing to install. DataPallas seeds northwind_co
+    with northwind_co_s when its PostgreSQL starts; the seeded schema is read, never written. The
+    learner's working file, practice/schema.sql, starts with DROP SCHEMA IF EXISTS practice
+    CASCADE; CREATE SCHEMA practice; and runs in DataPallas's SQL editor (CloudBeaver). A wrong
+    design cannot damage anything, and the file can be run again from the top at any point. CHECK
+    where the learner finds and opens the working file in DataPallas before saying it: today the
+    template is still a DuckDB-era file in the DataZeus folder.
+
+    WHICH NORTHWIND. The plain names read Company S only after SET search_path TO northwind_co_s;
+    (Learn SQL Series 2 · 00's line; restate it, checklist 2). datasets/README.md says PostgreSQL
+    keeps the classic Northwind in public, beside it. CHECK what public holds in DataPallas's
+    northwind_co before the lesson says anything about it. Either way the FITS check below is the
+    guard: Company S has 4 shippers, the classic file 3.
+
+    THE VIEW THE CHECKS READ. The checks never read the learner's table names, only views of fixed
+    name and shape, so any design that passes is a right answer. 00 is where the learner meets this,
+    as one line under their table: a view such as practice.v_shipper (shipper_id, company_name).
+    The name and columns are fixed once, in the checks file's header, for the whole series.
+    Measured on PostgreSQL 16.2: such a one-table view is insertable; through it, a second shipper
+    1 is refused by the table's key (23505) and a shipper with no name by its NOT NULL (23502), and
+    a new shipper 5 gets in and is undone, so nothing is kept. One trap, measured too: an extra NOT
+    NULL column of the learner's that the view does not show makes the "still gets in" check fail
+    (23502 on that column). The check's "what to look at" says so.
+
+    THE CHECKS THIS EPISODE ADDS to courses/datamodeling/checks/series1.sql, named after the
+    business rule, each refusal paired with an acceptance:
+      - FITS: every shipper Northwind uses fits your model (4 rows through the view).
+      - No two shippers share a number: a second shipper 1 is refused; paired with: a new shipper
+        with a new number still gets in. Number 5, not the written check's 4: 4 exists and is
+        refused (measured).
+      - Every shipper has a name: a shipper with no name is refused; paired with: a shipper with no
+        phone number still gets in (the same new shipper 5, measured with no phone).
+
+    Boundary: Learn SQL, Series 2 teaches the CREATE TABLE syntax and INSERT ... SELECT; here they
+    are used, not taught. Which type a column gets is Series 1 · 40's decision; the lesson's VARCHAR
+    with no length is fine for now. Foreign keys are Series 1 · 45's.
+
+    WHAT CHANGES, FILE BY FILE. Lesson files are in this folder. The draft video was read over ssh,
+    read-only, under /var/kraft-internalsystems/projects/all-repos/src/company-biz/flowkraft/www/.
+      - 00-start-here.mdx: front matter stays. "Build it where you cannot break anything" (zeus.bat
+        practice reset, practice/northwind-practice.duckdb, "the same on PostgreSQL in CloudBeaver
+        and on the practice DuckDB copy") becomes CREATE SCHEMA practice in DataPallas's SQL
+        editor, plus the search_path line. The two DuckDB asides after the refusals go; the
+        PostgreSQL messages it already quotes stay. "How you practise": no zeus commands, no "no
+        koans with blanks" aside; the checks file runs in DataPallas; "CloudBeaver's ER Diagram
+        tab" becomes DataPallas's ER Diagram tab. "Your turn: Shippers": 4 shippers, the
+        c:\DataPallas\db\datazeus\practice\schema.sql path and the zeus block go, the four check
+        names become the three pairs above, and the turn ends with the view. Add the
+        commit-then-compare moment. Fix the hook's Learn SQL link and claim. The HANDS-ON comment
+        still says "check suite: series1/NorthwindModelChecks.groovy": this brief's block replaces
+        it.
+      - scripts/ (8: count-categories, create-categories, load-categories, count-your-categories,
+        insert-a-second-category-1, insert-a-new-category, insert-a-nameless-category,
+        list-your-categories): the SQL holds on Company S as written (plain "Categories",
+        practice."Categories") and every result is the same. Add the search_path line where the
+        article first reads Northwind.
+      - cards/cards.yaml (12 cards): card 5, THE PRACTICE COPY ("Why build your tables in a
+        separate schema inside a COPY of the database...?"), becomes "why your own schema, never
+        the seeded one". The header's "practice copy" and koans lines go. Add one card: why the
+        checks read a view and not your table. The production card (practice.shippers) stays.
+      - Verify spec, tests/src/verify/groovy/datazeus/datamodeling/series1/_00/StartHereSpec.groovy:
+        drop the DuckDB engine, run on PostgreSQL with search_path northwind_co_s. "Northwind has 8
+        categories and 3 shippers" becomes 8 and 4. The Categories build, load and refusals keep
+        their figures (8 rows, then 9). "the checks file carries exactly episode 00's four checks"
+        reads check names from checks/series1.sql, not Groovy def names; "every episode 00 check
+        PASSES on the reference solution" and "'#check' FAILS on a model that #flaw" run that SQL
+        file. reference-schema.sql (shared by 00, 15 and 20): Shippers loads 4 rows, and the file
+        ends with the views the checks read.
+      - tests/src/koans/groovy/datazeus/datamodeling/series1/NorthwindModelChecks.groovy, the
+        Episode 00 section (4 methods, "Northwind's 3 shippers fit your table" ... "a new shipper,
+        number 4, still gets in"), and NorthwindModelChecksKoans.groovy: the files go; the rules
+        become the checks above.
+      - courses/datamodeling/practice-template/schema.sql: the header is DuckDB's (zeus practice
+        reset and run, "The Northwind you have been reading declares NO primary keys", false for
+        Company S with 19, the "WHY IT REBUILDS INSTEAD OF ALTERING" paragraph about what DuckDB
+        cannot ALTER, northwind-practice.duckdb): rewrite it for PostgreSQL. The Episode 00 section
+        says "load Northwind's 4 shippers", ends with the view, and loses its zeus lines.
+      - Video, cli-remotion/src/videos/rb/datamodeling-series1-00-start-here/index.tsx (153,684
+        bytes, silent: TTS_AUDIO_ENABLED = false; header "DuckDB and PostgreSQL 16.2 agree"): 7
+        zeus-command, 22 koan and 4 DuckDB mentions. Scenes your-own-schema (.\zeus.bat practice
+        reset), how-you-practise ("Run it: zeus practice run", "zeus koans datamodeling series1",
+        Leo's "No koans with blanks this time?"), hands-on-shippers ("Load Northwind's 3
+        shippers"), your-turn (the four koanChecks names with "number 4", a zeus.bat ctaSql).
+        count-categories, create-categories-sql, load-it, must-bounce, must-still-load and
+        nameless show Categories rows that are the same on Company S: keep their data. ("Zeus" the
+        narrator stays.)
+      - intro.tsx, the trailer (36,616 bytes, INTRO_VO_ENABLED = false): beat 1 "FIFTEEN SHEETS"
+        draws 15 divider tabs, and the series has 17 episodes. Beat 2 shows the shippers (1 Speedy
+        Express, 2 United Package, 3 Federal Shipping, "Speedy Couriers" refused as a second 1):
+        add 4 Northern Freight Lines. Beat 3 borrows 20's lists (1,6 · 3,5 · 1,2,4 · 1,2; "53",
+        really 10) and 15's (1, 1): take 20's and 15's Company S rows from their briefs. Beat 4's
+        8 categories stay.
+      - shorts/datamodeling-series1-00-short-start-here/index.tsx (9,828 bytes): "The table said
+        NO.", a second category 1 and a nameless one refused, "ALL 8 FIT": all still true on
+        Company S. Only its "asserted by StartHereSpec on BOTH engines" line changes.
+      - Pictures: public/assets/rb/datamodeling-series1-00-start-here/art/three-layers.svg and
+        categories-products.svg, byte-identical to the site's
+        reportburster.com/public/images/academy/datamodeling-series1-00/. No classic rows, no
+        DuckDB, zeus or koans in them: keep.
+
+    THE FIGURES, CLASSIC TO COMPANY S (measured, a-1-00.out):
+      - 8 categories: the same rows. Load 8; a second category 1 refused (23505, Key
+        ("CategoryID")=(1) already exists); 9 Frozen Foods accepted; a nameless 10 refused (23502,
+        null value in column "CategoryName"); 9 rows left. In the learner's schema the constraint is
+        named "Categories_pkey", as the article prints it.
+      - 3 shippers: now 4 (adds 4 Northern Freight Lines). The new shipper that must get in: 5.
+      - The trailer's borrowed lists and pairs (20's 53 and 10, 15's (1, 1)): see those briefs.
+      - practice/northwind-practice.duckdb, zeus practice, zeus koans, the c:\DataPallas\db\datazeus
+        path: no equivalent. Replaced by schema practice in northwind_co, the working file opened
+        in DataPallas, and checks/series1.sql.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: Categories for the lesson,
+    Shippers for the learner's turn. The learner's tables are practice."Categories" and
+    practice."Shippers", loaded with INSERT ... SELECT ... ORDER BY the key. The rows the checks
+    try are the checks' own, and nothing they try is kept. Company S's own DDL is opened only after
+    the learner's is written.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - 20 tables: 19 business tables and _dataset_info. 19 PRIMARY KEYs, 74 NOT NULLs, no FOREIGN
+        KEY, UNIQUE or CHECK. The list of tables is the answer most people give in beat 1.
+      - Categories: 8 rows, 10 products in each, no product without one. Declared: PRIMARY KEY
+        ("CategoryID"), "CategoryName" varchar(40) NOT NULL, "Description" varchar(200) nullable.
+      - The lesson's own Categories table refuses a second 1 (23505, Key ("CategoryID")=(1) already
+        exists) and a nameless 10 (23502, Failing row contains (10, null, A category with no
+        name)), and takes 9 Frozen Foods.
+      - Shippers: 1 Speedy Express, 2 United Package, 3 Federal Shipping, 4 Northern Freight Lines.
+        Orders ship via 1: 7,513, 2: 1,145, 3: 831, 4: 511. Declared: PRIMARY KEY ("ShipperID"),
+        "CompanyName" NOT NULL, "Phone" nullable.
+      - The learner's turn: 4 load; a second 1 is refused; a nameless shipper is refused; a new
+        shipper 4 is REFUSED (it exists), 5 gets in.
+      - Through a view (shipper_id, company_name) over that table: insertable; a second 1 refused
+        (23505), no name refused (23502), 5 accepted and undone, 4 rows kept. With an extra NOT
+        NULL column the view does not show, 5 is refused (23502).
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Conceptual vs logical vs physical: what is the difference, and where do a foreign key and
+        an ER diagram belong? — 203,693 views over 12 questions.
+          "What is the difference between logical data model and conceptual data model?" (159,536)
+          "Is it correct to represent a foreign key on a conceptual data model?" (10,581)
+          "Whats the difference between a Conceptual Data Model and an ER Diagram?" (8,550)
+        HERE: the category sentence, its box and line, its CREATE TABLE: one idea, three layers,
+        and the key column appears only at the physical one. The written lesson answers this.
+      - How do I know my design is right, and how do I show it? — 20,854 views over 5 questions.
+          "Database design/ ERD diagram verification" (8,204)
+          "How to present a database design?" (7,539)
+          "Which ERD is more correct re proper Database Design?" (2,832)
+        HERE: nobody grades the drawing; the real rows do. Fits, refuses, and the row that must
+        still get in. The written lesson answers this with its three proofs: keep them.
+      Left out: "Physical vs. logical (hard vs. soft) delete of database record?" (112,980) shares
+      the words and is Series 2 · 30's subject. "Database design for a recursive relationship"
+      (47,478) is 10's. Requests to design a whole application are Series 2 · 00's.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate SET search_path TO northwind_co_s; and INSERT ... SELECT in a line each, both from
+        Learn SQL Series 2: the lesson works for a reader who takes only this course.
+      3: the 8 categories first, all on screen; then the two rules; then the refusals.
+      10-11: every refusal message is PostgreSQL 16.2's, quoted from the run, never DuckDB's; what
+        an insert through the view does was checked there, not assumed.
+      36/82: Company S's 4 shippers, not 3. The rows the checks try (a second 1, a nameless one, a
+        new 5) are the checks' own, said so, never shown as Company S's.
+      74: the first refusal is the surprise: an error that is good news. Told forward: what will
+        happen and why, the run, then "a refusal is your rule working".
+      K: commit-then-compare is a reward here (Company S agrees with the learner); 15 owns the
+        declared key that disagrees with a guess. Types are 40's and foreign keys 45's: name
+        neither here.
+
+    YOUR TURN: build practice."Shippers" with the two rules (a number no two shippers share, a name
+    every shipper has), load Northwind's 4 shippers, write the view the checks read, and run
+    checks/series1.sql: FITS and both pairs pass. Then open Company S's own DDL for Shippers.
+    CARDS: the loop's order; the three layers by name; which layer an argument is about; a refusal
+    as a pass; the row that must still get in; why your own schema; why the checks read a view, not
+    a table; the production card (write the shippers table). Self-contained, no Northwind recall.
+
+    HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
+      check:fits
+      check:refuses
+      tab:er-diagram
+      build:schema.sql
+      cards
+      dataset: northwind:model
+      checks: courses/datamodeling/checks/series1.sql — this episode adds its checks there
+      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
+      NAME THE TAB IN THE PROSE — "er-diagram".
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work where this bites. Never a definition.
+    The hook in the episode title is the one-line version of this paragraph.
+    WRITTEN LESSON: "So what does Northwind actually do?" (a list of tables is not an answer).
+    KEEP; change the Learn SQL link to Series 2 and check its claim. */}
+
+TODO
+
+## TODO — the decision
+
+{/* BEAT 2 — the modeling choice itself, on Northwind — the business, not the tables it happens to ship with.
+    NAME THE ALTERNATIVES YOU DID NOT PICK, and why. The alternatives are the lesson;
+    a single option presented as obvious teaches a rule instead of judgement.
+    WRITTEN LESSON: "Say it before you build it", "One idea, three layers", "The modeling loop",
+    "Listen" and "Draw" on the category sentence. KEEP as written. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The learner proves it: the YOUR TURN decision in their
+    working file, and the checks it adds to the series suite (or the tab, where none).
+    If this beat cannot be written, the episode is not ready to be written.
+    WRITTEN LESSON: "Build it where you cannot break anything" (zeus practice reset: CHANGE to
+    schema practice in DataPallas), "Count first" to "Every category has a name" (KEEP the rows,
+    drop the DuckDB asides, ADD commit-then-compare), "How you practise" (CHANGE: checks file and
+    view, no zeus or koans). */}
+
+TODO
+
+## Your turn
+
+{/* The ONE decision the learner makes in their working file — the YOUR TURN line above.
+    One paragraph and the command that runs the checks. Nothing to install.
+    WRITTEN LESSON: "Your turn: Shippers" with 3 shippers, zeus.bat and four koan names. CHANGE:
+    4 shippers, the view, checks/series1.sql run in DataPallas, the three pairs (new shipper 5). */}
+
+TODO
+
+## What it costs you
+
+{/* BEAT 4 — every modeling choice is a trade. What does this buy, and what will
+    it cost in eighteen months? An episode that presents a choice as free is the
+    academic reflex this track exists to avoid.
+    WRITTEN LESSON: "Why 'no' is good news" (a model that refuses real business is not good
+    either) and "Three ways a model proves itself". KEEP; add the view's cost in a line: one more
+    thing to keep in step with the tables. "What is next" (the person hiding in Customers) KEEPS. */}
+
+TODO

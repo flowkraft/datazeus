@@ -1,0 +1,331 @@
+---
+title: "Grain & Keys — One Row per What, and What Makes It Unique"
+description: "You guess the order number is the key of the order lines, and 193 real rows refuse. Learn to say a table's grain before you choose its key, then build composite keys, compare candidate keys and weigh natural against surrogate."
+topic: "learn-data-modeling"
+tags: ["data-modeling", "fundamentals", "grain", "primary-key", "composite-key", "candidate-key", "surrogate-key"]
+level: "beginner"
+module: "series1-modeling-fundamentals"
+order: 15
+date: "2026-09-15"
+published: false
+videoId: "datamodeling-series1-15-grain-and-keys"
+---
+
+{/* ==========================================================================
+    BOILERPLATE — not written yet. Everything below is the brief for whoever
+    writes it. Delete these comments as each beat is filled in.
+
+    The track-level method (the modelling loop, the proofs, how an episode is
+    practised — working file, one checks file per series, Anki cards — and which
+    DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
+    Read that header first — it is the argument this lesson is one instance of.
+
+    REDO, NOT A NEW LESSON. 15-grain-and-keys.mdx in this folder is written (published: false),
+    with 12 scripts, a 12-card deck, a verify spec and a silent draft video. It is the starting
+    point. What still holds: the hook (orders counted from their lines), "one row per what?" before
+    any key, the guess PRIMARY KEY ("OrderID") built anyway and refused by the real rows with
+    nothing loaded, the pair as the key, the refusal paired with a row that still gets in,
+    candidate keys, natural against surrogate, and the learner keying every table. What must
+    change: every figure is the classic file's (193 lines, order 1 = products 1 and 6, 25
+    customers, ALFKI, Chai), the DuckDB asides go, and the eleven koan checks become checks in
+    courses/datamodeling/checks/series1.sql that read views. On Company S the same refusal happens
+    at the same place (key 1) and the pair loads 25,233 rows. And Company S DECLARES its keys,
+    "Order Details" on (OrderID, ProductID) included, so the learner says the grain and builds the
+    key first and opens Company S's DDL only after the pair has loaded.
+
+    WHY THIS EPISODE, SPECIFICALLY
+    GOAL: say a table's grain (one row per what?) before choosing its key, let the real rows refuse
+    a wrong guess, build a key of two columns, choose between candidate keys, and weigh natural
+    against surrogate.
+    MODELS: grain (Kimball's word, step 2 of his four steps); primary key; composite key;
+    candidate key; natural and surrogate keys; the load as the test (all or nothing).
+    BUILDS ON: Series 1 · 00 (a primary key is a business rule, and a refusal is the rule working)
+    and 10 (an order line sits on a line with many at both ends). Restate both in a line. schema.sql
+    is born here: from now on it holds every table of the learner's model.
+
+    THE HOOK. A count of orders taken over the order lines counts lines. Baltic Kitchen (BALT3)
+    placed 2 orders holding 5 lines, so the count says 5. The written lesson tells this as "eleven
+    orders that were five" and links Learn SQL Series 1's report lesson, which ran on the classic
+    file. Either find the same mistake in Learn SQL Series 2, on Company S, and link that (check it
+    first, checklist 10-11), or tell it on Company S's own rows with no link. Willow Wholefoods (1
+    order, 4 lines) is the plainer variant.
+
+    ONE ROW PER WHAT. Customers: one per customer. Orders: one per order. Products: one per product.
+    "Order Details": one per order? Look at order 1 first: two lines, product 57 (19.96, 22 units,
+    10% off) and product 60 (13.37, 39 units). 7,403 of the 10,000 orders hold more than one line
+    (1 to 6). The grain is one row per product on an order.
+
+    THE GUESS, BUILT ANYWAY, AND THE PAIR (checklist 7). PRIMARY KEY ("OrderID") on the learner's
+    order lines; INSERT ... SELECT every line ORDER BY "OrderID", "ProductID". Measured: refused,
+    23505, duplicate key value violates unique constraint ... Key ("OrderID")=(1) already exists;
+    0 rows loaded, because one statement loads all or nothing. Keyed by ("OrderID", "ProductID"):
+    25,233 load, and 25,233 rows are 25,233 distinct pairs. Order 1 holding product 57 a second time
+    is refused (Key ("OrderID", "ProductID")=(1, 57)); product 57 on order 2 gets in (25,234). The
+    ORDER BY stays so the refusal names key 1 every time; the written reason ("so both engines
+    report the same key") goes with DuckDB.
+
+    COMMIT, THEN COMPARE. Only now open Company S's own DDL for "Order Details": PRIMARY KEY
+    ("OrderID", "ProductID"), the learner's answer. Its other declared keys agree with the grains
+    the learner will say in the your-turn (Customers, Orders, Products, Suppliers, Employees, each
+    on its own ID), and EmployeeTerritories and SalesTargets are keyed by two columns too. 00 used
+    the same move as a reward; here it is the check on the learner's own reasoning.
+
+    A KEY COLUMN CANNOT BE EMPTY. A composite primary key makes each of its columns NOT NULL:
+    measured, a line with no product is refused (23502, null value in column "ProductID"). One line;
+    it answers a confusion below. What an empty cell means elsewhere is Series 1 · 52's.
+
+    CANDIDATE KEYS. Customers: 120 rows, 120 IDs, 120 company names, 120 emails: three candidates
+    today. Pick the one that will stay unique and never change: the business's code, not the name.
+    "Use email address as primary key?" (below) gets its answer here: unique today, but an address
+    the customer can change, and today's rows cannot promise tomorrow's. Employees: three Hugos and
+    three Kellers, 29 distinct (first, last) pairs today; neither name alone is a key. Making a
+    candidate key UNIQUE as well is Series 1 · 50's (a second Highland Cider refused); name it
+    there.
+
+    NATURAL OR SURROGATE. Company S keys customers with codes built from the name (ALPI1 Alpine
+    Stores, ALPI2 Alpine Provisions, ALPI3 Alpine Kitchen): all 120 start with the name's first four
+    letters, and 86 end in a digit, a counter added when the letters ran out (BALT1 to BALT4 and
+    BALTI are five Baltic companies). Products get plain numbers (1 Highland Cider, 2 Stone Chutney,
+    3 Alpine Marzipan). A readable code stops matching when a name changes; Company S's change log
+    records no rename among its 154 changes, so say that as the business's risk, not as a row. A
+    surrogate never changes but cannot stop the same product being entered twice.
+
+    THE GRAIN OF A HISTORY TABLE IS NOT THIS LESSON. OrderStatusHistory has 263 orders with two
+    status changes at the same moment; what identifies an event is Series 2 · 15's trap (K). Do not
+    use it here.
+
+    THE CHECKS THIS EPISODE ADDS to courses/datamodeling/checks/series1.sql, named after the
+    business rule, read through the learner's views, each refusal paired with an acceptance:
+      - FITS: every customer (120), order (10,000), product (80), supplier (20), employee (29) and
+        order line (25,233) of Northwind fits your model.
+      - No two customers share a code: a second ALPI1 is refused; paired with: a new customer
+        NWCO1 still gets in (no code starts NW today, measured).
+      - No two orders share a number: a second order 1 is refused; paired with: a new order number
+        still gets in (the highest today is 10000). The written suite left this one unpaired.
+      - A product appears once per order: product 57 again on order 1 is refused; paired with:
+        product 57 on order 2 still gets in (measured).
+    The views these need: the old suite's v_customer, v_order and v_order_line, plus a product, a
+    supplier and an employee view the old list does not have. Fix their names and columns once, in
+    the checks file's header. A view that hides a column the learner makes NOT NULL (an email,
+    say) turns an acceptance into a refusal (measured in 00): the view's shape must carry the
+    columns the series makes required, or the check says what to look at.
+
+    Boundary: Learn SQL, Series 2 · 15 collects on grain from the query side, as do Data
+    Warehousing and dbt; Learn SQL teaches the CREATE TABLE syntax. A foreign key that points at a
+    two-column key is Series 1 · 45's.
+
+    WHAT CHANGES, FILE BY FILE. Lesson files are in this folder. The draft video was read over ssh,
+    read-only, under /var/kraft-internalsystems/projects/all-repos/src/company-biz/flowkraft/www/.
+      - 15-grain-and-keys.mdx: front matter stays, but its description ("193 real rows refuse")
+        names the classic count; rewrite it when the lesson is redone. "Eleven orders that were
+        five" and its Learn SQL link: see THE HOOK. "Look at order one" (products 1 and 6) becomes
+        57 and 60. "Build the guess anyway": the PostgreSQL message stays as quoted (key 1), the
+        DuckDB aside and the "both engines" reason go; "None, out of 193" becomes 25,233. "The key
+        is the pair": 25,233 and 25,233. "Now try to break it" ((1, 1)) becomes (1, 57); "And a
+        good row still gets in" ((2, 1)) becomes (2, 57). "Two columns could be the key" (25, 25,
+        25) becomes 120 IDs, names and emails. "A code you can read" (ALFKI, ANATR, ANTON; Chai,
+        Chang, Aniseed Syrup) becomes ALPI1 to ALPI3 and Highland Cider, Stone Chutney, Alpine
+        Marzipan. ADD commit-then-compare and the NULL line. "Your turn": the zeus block and the
+        eleven names go; the checks above, run in DataPallas. The HANDS-ON comment names the old
+        suite: this brief's block replaces it.
+      - scripts/ (12): order-1-lines (57, 60), create-order-lines-keyed-by-order, load-order-lines
+        and count-your-order-lines (refused on key 1, 0 rows), drop-order-lines,
+        create-order-lines-keyed-by-pair (unchanged), count-the-pairs (25,233 and 25,233),
+        insert-product-1-on-order-1-again and insert-product-1-on-order-2 (rename for product 57;
+        the values become order 1's real line for 57), candidate-keys (120, 120, 120, plus emails),
+        customer-keys (ALPI1, ALPI2, ALPI3), product-keys (Highland Cider, Stone Chutney, Alpine
+        Marzipan). Plain names hold.
+      - cards/cards.yaml (12 cards): "A load of 193 rows fails ..." and "Your order-lines table has
+        193 rows ..." name the classic count (use a number stated on the card, or 25,233); "all 25
+        rows" becomes 120 or a stated number; ALFKI and Alfreds Futterkiste become ALPI1 and Alpine
+        Stores; "A clerk enters "Chai" twice" becomes Highland Cider. The header's "The checks
+        (NorthwindModelChecks, section 15)" becomes checks/series1.sql. Add a card: can a column of
+        a composite key be empty?
+      - Verify spec, tests/src/verify/groovy/datazeus/datamodeling/series1/_15/
+        GrainAndKeysSpec.groovy: PostgreSQL only, search_path northwind_co_s. "order 1 holds two
+        lines: product 1 at 18, qty 3, 0.05 off — and product 6 at 18.4, qty 5" becomes 57 at
+        19.96, qty 22, 0.10 off, and 60 at 13.37, qty 39, none. "PRIMARY KEY (OrderID) refuses the
+        real order lines on key 1, and nothing is loaded" stays. "keyed by the pair: 193 load, 193
+        pairs, (1, 1) again refused, (2, 1) accepted — 194" becomes 25,233, 25,233, (1, 57), (2,
+        57), 25,234. "25 customers with 25 ids and 25 names; the first codes and the first product
+        numbers" becomes 120, 120, 120 (and 120 emails), ALPI1 to ALPI3, Highland Cider. "the
+        checks file carries exactly episode 15's eleven checks" reads the checks from
+        checks/series1.sql (now twelve, with the new pair); "PASSES on the reference solution" and
+        "FAILS on a model that #flaw" run that SQL file. reference-schema.sql: Customers, Orders,
+        Products, Suppliers, Employees and "Order Details" load Company S's rows, and the views
+        follow.
+      - tests/src/koans/groovy/datazeus/datamodeling/series1/NorthwindModelChecks.groovy, the
+        Episode 15 section (11 methods, "Northwind's 25 customers fit your table" to "the same
+        product on a different order still gets in"): goes; the rules become the checks above.
+      - courses/datamodeling/practice-template/schema.sql, Episode 15 section: the zeus lines go;
+        "Load each from Northwind's real rows (ORDER BY the key)" stays; the order-lines DDL stays.
+        Add the views the checks read.
+      - Video, cli-remotion/src/videos/rb/datamodeling-series1-15-grain-and-keys/index.tsx
+        (146,295 bytes, silent; header "DuckDB and PostgreSQL 16.2 agree"): 3 zeus-command, 14
+        koan and 6 DuckDB mentions. Classic data in the-eleven (Alfreds), order-1-lines (1, 6),
+        load-refused (key 1 holds; its DuckDB comment goes), nothing-loaded (0 of 193), load-fits
+        (193), count-the-pairs (193 and 193), must-bounce ((1, 1)), must-still-load ((2, 1)),
+        candidate-keys (25, 25, 25), customer-codes (ALFKI ...), natural-or-surrogate (Chai,
+        Chang, Aniseed Syrup), your-turn (koanChecks "Northwind's 193 order lines fit your table",
+        "the same product twice on one order is refused", "a second customer ALFKI is refused", "a
+        new customer NWCO1 still gets in"; zeus.bat lines). one-row-per-what, try-the-order-key,
+        the-composite-key, hands-on-keys and the-rule hold.
+      - intro.tsx (25,828 bytes): order 1 = products 1 and 6, key 1, 193, ALFKI and product 1, and
+        the engine line. shorts/datamodeling-series1-15-short-grain-and-keys/index.tsx (9,055
+        bytes): "Wrong grain. Refused.", order 1 = 1 and 6, "ALL 193 FIT", "THE PAIR", and
+        "asserted by GrainAndKeysSpec on BOTH engines".
+      - Pictures: none (no art folder, no site images for 15).
+
+    THE FIGURES, CLASSIC TO COMPANY S (measured, a-1-15.out):
+      - Alfreds Futterkiste, eleven lines counted as orders, really five: Baltic Kitchen (BALT3), 5
+        lines, 2 orders (or Willow Wholefoods, 4 and 1).
+      - Order 1 = product 1 (18, qty 3, 0.05) and product 6 (18.4, qty 5): product 57 (19.96, qty
+        22, 0.10) and product 60 (13.37, qty 39, 0).
+      - Refused on key 1, 0 of 193 loaded: refused on key 1, 0 of 25,233 loaded.
+      - 193 load, 193 pairs; (1, 1) refused; (2, 1) accepted, 194: 25,233 and 25,233; (1, 57)
+        refused; (2, 57) accepted, 25,234. Order 2 holds 8, 56, 71, 75, 79.
+      - 25 customers, 25 IDs, 25 names: 120, 120, 120, and 120 emails.
+      - ALFKI, ANATR, ANTON: ALPI1 Alpine Stores, ALPI2 Alpine Provisions, ALPI3 Alpine Kitchen.
+      - Chai, Chang, Aniseed Syrup: Highland Cider, Stone Chutney, Alpine Marzipan.
+      - The checks' 25, 79, 20, 6, 3, 193: 120, 10,000, 80, 20, 29, 25,233. ALFKI: ALPI1. NWCO1:
+        still free. Product 1 on orders 1 and 2: product 57.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: "Order Details", Orders,
+    Customers, Products, Suppliers, Employees. The learner's model is practice.*, every table
+    loaded with INSERT ... SELECT ... ORDER BY its key; schema.sql rebuilds it from the top. The
+    rows the checks try are kept by nobody. Company S's DDL is opened after the pair has loaded.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - "Order Details": 25,233 lines on 10,000 orders; 7,403 orders hold more than one (1 to 6).
+        Order 1: products 57 and 60.
+      - PRIMARY KEY ("OrderID"), loaded ORDER BY "OrderID", "ProductID": refused, 23505, Key
+        ("OrderID")=(1) already exists; 0 rows in the table afterwards.
+      - Keyed by the pair: 25,233 rows, 25,233 distinct pairs; (1, 57) again refused, Key
+        ("OrderID", "ProductID")=(1, 57) already exists; (2, 57) accepted, 25,234. A line with no
+        product refused, 23502.
+      - Declared by Company S: PRIMARY KEY ("OrderID", "ProductID") on "Order Details"; 19 keys in
+        all, two-column also on EmployeeTerritories and SalesTargets.
+      - Customers: 120 rows, IDs, company names and emails all 120 distinct. Codes: all start with
+        the name's first four letters, 86 end in a digit; ALPI1 Alpine Stores, ALPI2 Alpine
+        Provisions, ALPI3 Alpine Kitchen; no code starts NW.
+      - Products 80, 80 distinct names; Suppliers 20, 20 distinct names; Employees 29, 29 distinct
+        (first, last) pairs, 20 distinct last names.
+      - Orders 1 to 10000. Baltic Kitchen (BALT3): 2 orders, 5 lines; Fjord Foods (FJOR4): 541
+        orders, 1,370 lines.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Why a key of several columns, and when? — 264,821 views over 6 questions.
+          "Why use multiple columns as primary keys (composite primary key)" (207,081)
+          "Why single primary key is better than composite keys?" (31,556)
+          "Use composite keys? Or always use surrogate keys?" (10,699)
+        HERE, the core: the order line's grain is the pair, and the real rows refuse anything less.
+        The written lesson answers this.
+      - How do I find or check which columns are unique? — 25,078 views over 4 questions.
+          "sql - check for uniqueness of COMPOSITE key" (10,682)
+          "How to identify composite primary key in any Mysql Database table?" (8,363)
+          "How to get PRIMARY KEY COLUMNS of a table (in case of COMPOSITE primary key)" (3,642)
+        HERE: count the rows and the distinct pairs (25,233 and 25,233) before declaring; then read
+        Company S's declared key. The written lesson answers the first half; ADD the second.
+      - Surrogate or natural key, and is an email a good key? — 235,397 views over 14 questions.
+          "Surrogate vs. natural/business keys" (97,545)
+          "Use email address as primary key?" (62,621)
+          "Deciding between an artificial primary key and a natural key for a Products table"
+          (19,412)
+        HERE: ALPI1 against product 1, and the email as the third candidate. The written lesson
+        answers the first; ADD the email line.
+      - Can a column of the key be empty? — 49,036 views over 2 questions.
+          "Composite PRIMARY KEY enforces NOT NULL constraints on involved columns" (37,907)
+          "Do I need a primary key for my table, which has a UNIQUE (composite 4-columns), one of
+          which can be NULL?" (11,129)
+        HERE, one line: a line with no product is refused (23502). The written lesson MISSES it.
+      Left out: the syntax of a composite key (Learn SQL, Series 2); keys and ORMs; clustering and
+      the speed of a key (Learn SQL, Series 3; Series 2 · 40); a foreign key to a composite key
+      (Series 1 · 45); surrogate keys in a warehouse (Series 3).
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      3: order 1's two lines first, then the load of all 25,233.
+      7: the row where the order key and the pair part: order 1's second line, product 60. The
+        lesson shows it before the load names it.
+      10-11: the refusal's wording, "nothing loaded", and NOT NULL on a key column were checked on
+        PostgreSQL 16.2; the DuckDB asides go.
+      36/82: the rows the checks try (a second ALPI1, NWCO1, (1, 57) again, (2, 57)) are the
+        checks' own and kept by nobody; never shown as Company S's.
+      74: the surprise, told forward: a whole load of 25,233 rows refused on its second row, and 0
+        rows left. Say what will happen and why, run it, then the pair.
+      K: commit-then-compare is a check here (00 used it as a reward); the event key of
+        OrderStatusHistory is Series 2 · 15's; UNIQUE on a candidate key is 50's; what a key
+        identifies (title, edition, copy) is Series 2 · 10's.
+
+    YOUR TURN: in practice/schema.sql, say the grain of Customers, Orders, Products, Suppliers and
+    Employees in a sentence each, declare a key for each, key "Order Details" by the pair as the
+    lesson did, load every table from Company S ORDER BY its key, write the views the checks read,
+    and run checks/series1.sql in DataPallas. Then compare with Company S's declared keys.
+    CARDS: grain in a sentence; the order line's grain; a refused load leaves 0 rows; counting rows
+    against distinct pairs; candidate keys and how to pick; natural or surrogate (a readable code,
+    a plain number); a column of a composite key cannot be empty; scenarios both ways (a key too
+    strict for the business, a key too loose). Self-contained, no Northwind recall.
+
+    HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
+      check:fits
+      check:refuses
+      build:schema.sql
+      cards
+      dataset: northwind:model
+      checks: courses/datamodeling/checks/series1.sql — this episode adds its checks there
+      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work where this bites. Never a definition.
+    The hook in the episode title is the one-line version of this paragraph.
+    WRITTEN LESSON: "Eleven orders that were five" (Alfreds; a Learn SQL Series 1 link). KEEP the
+    mistake; CHANGE to Baltic Kitchen's 5 lines and 2 orders, and the link (see THE HOOK). */}
+
+TODO
+
+## TODO — the decision
+
+{/* BEAT 2 — the modeling choice itself, on Northwind — the business, not the tables it happens to ship with.
+    NAME THE ALTERNATIVES YOU DID NOT PICK, and why. The alternatives are the lesson;
+    a single option presented as obvious teaches a rule instead of judgement.
+    WRITTEN LESSON: "One row per what?", "Look at order one", "Build the guess anyway", "The key is
+    the pair". KEEP; CHANGE the figures (57 and 60, 25,233), drop the DuckDB aside, ADD
+    commit-then-compare after the pair loads. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The learner proves it: the YOUR TURN decision in their
+    working file, and the checks it adds to the series suite (or the tab, where none).
+    If this beat cannot be written, the episode is not ready to be written.
+    WRITTEN LESSON: "Now try to break it" ((1, 1)), "And a good row still gets in" ((2, 1)), "Two
+    columns could be the key". KEEP; CHANGE to (1, 57), (2, 57), 120 IDs, names and emails; ADD
+    the NULL line. */}
+
+TODO
+
+## Your turn
+
+{/* The ONE decision the learner makes in their working file — the YOUR TURN line above.
+    One paragraph and the command that runs the checks. Nothing to install.
+    WRITTEN LESSON: "Your turn" (keys for five tables, zeus.bat, eleven koan checks). CHANGE: the
+    views, checks/series1.sql in DataPallas, the twelve checks above, then Company S's DDL. */}
+
+TODO
+
+## What it costs you
+
+{/* BEAT 4 — every modeling choice is a trade. What does this buy, and what will
+    it cost in eighteen months? An episode that presents a choice as free is the
+    academic reflex this track exists to avoid.
+    WRITTEN LESSON: "A code you can read, or a number that means nothing" and "Grain first, then
+    the key". KEEP; CHANGE to ALPI1 and Highland Cider. "What is next" (why "Order Details" exists
+    at all) KEEPS. */}
+
+TODO

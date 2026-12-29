@@ -14,30 +14,165 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: make a row that points at nothing impossible.
-    MODELS: FOREIGN KEY, REFERENCES, orphan rows, self-reference, referential actions (PostgreSQL).
+    GOAL: make a row that points at nothing impossible, and decide for every relationship what
+    happens to the children when the parent goes.
+    MODELS: FOREIGN KEY ... REFERENCES, the orphan row, mandatory (NOT NULL) vs optional
+    (nullable) relationships, the self-reference, ON DELETE NO ACTION / RESTRICT / CASCADE / SET
+    NULL, the deferrable key, what a foreign key needs (a unique target, a matching type) and what
+    it does not give (an index, a check on loops).
+    BUILDS ON: Series 1 · 10 and 20 (the relationships drawn as lines and junctions, now declared;
+    restate in a line that a line's optionality becomes NOT NULL or not) and 15 (a key is what a
+    foreign key points at).
 
-    Declare parents before children (the file order matters, and says why).
-    The self-referencing FK on ReportsTo: the top of the hierarchy has NULL, and that is allowed.
-    Checks: an order for a customer that does not exist, a line for a product that does not
-    exist — and the paired accepts.
-    Referential actions (ON DELETE CASCADE / RESTRICT) shown in PostgreSQL, with the question that
-    decides them: when the parent goes, what should happen to the history?
+    COMPANY S DECLARES NONE, AND IT IS CLEAN. 19 primary keys and not one foreign key; measured on
+    21 relationships, there is no orphan anywhere. So every correct foreign key loads, and the
+    payoff is the next bad insert, not an old row (curriculum). Show it both ways in practice.*: an
+    order for customer ZZZZZ goes in before the key and is refused after it; an order for Yarrow
+    Supermarket, who has no orders yet, still gets in.
 
-    YOUR TURN: declare every relationship from your diagram as a foreign key, parents first.
-    CARDS: orphan rows; what ON DELETE should do to history, asked as a business question.
+    PARENTS FIRST: the order of the file says the relationships. Orders loaded before customers are
+    refused at the first one; parents first, all 120 customers, 80 products, 10,000 orders and
+    25,233 lines load. DROP SCHEMA practice CASCADE at the top of schema.sql already takes the drops
+    in the right order.
+
+    THE SELF-REFERENCE. Employees.ReportsTo: Maya Bauer, employee 1, Chief Executive Officer,
+    reports to nobody, and a nullable foreign key accepts her NULL. All 29 in one INSERT ... SELECT
+    load in any row order, because the key is checked at the end of the statement; the same rows one
+    INSERT at a time, a report before her manager, are refused unless the key is DEFERRABLE
+    INITIALLY DEFERRED, which checks at COMMIT (all checked on 16.2).
+    HOW CAN THAT BE (checklist 10): the planted loop loads under the key. Klara Ivanova (28)
+    reports to Anna Nakamura (29), who reports to her; both exist, so the key is satisfied, and
+    neither chain ever reaches the top. A foreign key checks that the parent exists, nothing more.
+    Where "every chain ends at the top" lives is Series 2 · 20 and 27.
+
+    ON DELETE IS A BUSINESS QUESTION: when the parent goes, what happens to its history? Checked on
+    16.2, on Fjord Foods (FJOR4):
+      - NO ACTION, the default: the delete is refused ("is still referenced from table"). RESTRICT
+        refuses too, and at once even when the key is deferred, where NO ACTION waits for COMMIT.
+      - CASCADE: one DELETE takes the customer, 541 orders and, if the lines cascade too, 1,370
+        order lines; if invoices cascade as well, 512 invoices worth 752,643.98.
+      - SET NULL on Orders.CustomerID fails: the column is NOT NULL, as a mandatory relationship's
+        is.
+    The defensible answer: history refuses (an order keeps its customer); a part that cannot
+    outlive its whole cascades (the lines of an order entered by mistake). A customer who leaves is
+    a status, not a DELETE: Series 2 · 30 (soft deletes) takes that further.
+    "DELETE ... CASCADE" does not exist: PostgreSQL reads the word CASCADE as a table alias, and the
+    key still refuses (checked). The action belongs to the key, which is a model decision, not an
+    option of the statement.
+
+    WHAT A FOREIGN KEY NEEDS AND DOES NOT GIVE, checked on 16.2: the target must be a primary key or
+    UNIQUE ("there is no unique constraint matching given keys"; a UNIQUE column that is not the
+    primary key works); the types must be comparable (an integer column cannot reference the
+    customer code, "incompatible types"; text referencing varchar(5) works); a view cannot be
+    referenced ("is not a table"), nor can an array of ids reference anything (20's list again: the
+    junction holds two keys). And the key creates no index on the referencing column: only the
+    primary keys' indexes exist after it. Whether to add one is Series 2 · 40's call and Learn SQL,
+    Series 3's mechanics.
+
+    NOT HERE: a link to one of several tables (a note about a customer or a supplier) cannot have a
+    foreign key, and 35 owns it. What an empty cell means is 52; NOT NULL, UNIQUE and CHECK are 50;
+    the CREATE TABLE and ALTER TABLE syntax is Learn SQL, Series 2; switching keys off to restore a
+    database is Data Ops.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: Customers, Orders, Products,
+    "Order Details" and Employees, and the other children for the cascade count. The keys are
+    declared on the learner's practice.*, loaded with INSERT ... SELECT; the rows that must bounce
+    are tried by the checks file and nothing it tries is kept.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - Declared: 19 primary keys ("Order Details" on (OrderID, ProductID)), 74 NOT NULL columns, no
+        foreign key, UNIQUE or CHECK.
+      - 21 relationships checked, 0 orphans. NULLs in a child column only in Employees.ReportsTo
+        (1, the top) and StockMovements.OrderID (4,422 of 29,264 movements, receipts and
+        adjustments).
+      - Parents with no children: 1 customer with no order (Yarrow Supermarket, YARR5), 20 of the
+        29 employees with no order taken, and 468 orders with no invoice.
+      - FJOR4 has 541 orders, 1,370 order lines, 512 invoices (752,643.98), 1,072 status-history
+        rows, 1,345 stock movements and 1 customer change.
+      - The loop: employees 28 and 29 report to each other; 2 employees' chains never reach the top.
+      - Checked on 16.2: orders before customers refused at VALLE; ZZZZZ refused, YARR5 accepted;
+        after CASCADE on FJOR4, 9,460 orders and 23,863 lines left of 10,001 and 25,233.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Deleting a parent that has children: the error, CASCADE or RESTRICT — 1,925,419 views over
+        13 questions.
+          "CASCADE DELETE just once" (746,602)
+          "Delete rows with foreign key in PostgreSQL" (307,388)
+          "PostgreSQL: FOREIGN KEY/ON DELETE CASCADE" (243,056)
+        HERE, the core: Fjord Foods under each action; DELETE has no CASCADE of its own, the key
+        decides.
+      - Inserting or loading rows the key refuses, and switching the checks off — 786,200 views
+        over 7 questions.
+          "Insert Data Into Tables Linked by Foreign Key" (251,382)
+          "Disable PostgreSQL foreign key checks for migrations" (233,002)
+          "insert or update on table violates foreign key constraint" (204,230)
+        HERE: parents first, or a deferrable key for rows that point at each other; never the key
+        switched off to make a load pass.
+      - NULL in a foreign key: the optional relationship — 452,705 views over 7 questions.
+          "PostgreSQL: NULL value in foreign key column" (129,393)
+          "Nullable Foreign Key bad practice?" (94,787)
+          "Can Foreign Key be null?" (80,027)
+        HERE, one line: Maya Bauer's NULL is the top of the hierarchy, a mandatory relationship adds
+        NOT NULL; what the NULL means is 52.
+      - What a foreign key needs, and what it does not give — 271,833 views over 6 questions.
+          "PostgreSQL array of elements that each are a foreign key" (130,479)
+          "can we have a foreign key which is not a primary key in any other table?" (52,091)
+          "Postgresql foreign key -- no unique constraint" (27,168)
+        HERE: the unique target, the matching type, no view, no array, no index; each one line.
+      - Why declare one at all — 89,306 views over 3 questions.
+          "Sql Server: What is the benefit of using "Enforce foreign key constraint" when it's set to "NO"?"
+            (30,943)
+          "what are the advantages of defining a foreign key" (29,929)
+        HERE: Company S itself, clean today with no key, and the ZZZZZ order that nothing stops.
+      Left out: the syntax of adding a key or an ON DELETE ("PostgreSQL Foreign Key syntax"
+      (272,016), "How to add "on delete cascade" constraints?" (224,804)): Learn SQL, Series 2. A key
+      to one of several tables ("POSTGRESQL Foreign Key Referencing Primary Keys of two Different
+      Tables" (52,453) and five more): 35.
+      Naming keys ("Primary key/foreign Key naming convention" (82,514)): 55. Which side of a 1:1
+      holds the key: 10. Restores and TRUNCATE with keys: Data Ops. ORM annotations and migrations
+      (JPA, Django, Rails, SQLAlchemy): no course here.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate 10's optionality in a line: a mandatory line is a key plus NOT NULL, an optional
+        one a key alone.
+      3: two tables and one bad row first (customers, orders, ZZZZZ); then every relationship of
+        the diagram.
+      7: with and without the key, the model parts on the ZZZZZ order; RESTRICT and CASCADE part on
+        Fjord Foods, 541 orders that stay or go.
+      74: the surprise: one DELETE of one customer removes 541 orders and 1,370 lines and reports
+        "DELETE 1". Its own moment, told forward: the setup, what will happen and why, the run, then
+        the proper way.
+      10-11: every behaviour above was run on 16.2, the loop included; the spec runs them again.
+      K: 35 owns the link to several tables, 52 the meaning of NULL, 50 the other constraints,
+        Series 2 · 20 and 27 the rule about loops.
+
+    YOUR TURN: declare every relationship of your diagram as a foreign key, parents first, and give
+    each one its ON DELETE with the business reason as a comment.
+    The checks this adds to series1.sql, each "must refuse" paired with a "must still accept": an
+    order is for a customer we know (ZZZZZ refused; Yarrow Supermarket, with no orders yet,
+    accepted); an order line is for a product we sell (an unknown product refused; a known one
+    accepted); a manager is one of our employees (an unknown manager refused; nobody, at the top,
+    accepted); orders keep their customer (deleting Fjord Foods refused; deleting a customer with no
+    orders accepted).
+    CARDS: the orphan row; mandatory or optional, as NOT NULL or not; what ON DELETE should do to
+    history, asked as a business question; what a foreign key does not check (a loop, an index).
+    Scenarios both ways.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:refuses
       build:schema.sql
       cards
       dataset: northwind:model
-      check suite: series1/NorthwindModelChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series1.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

@@ -1,0 +1,166 @@
+---
+title: "Store or Compute — Stock on Hand, Order Totals and the Stored Value That Drifts"
+description: "TODO — one sentence, written from THE SITUATION beat below, not from the topic."
+topic: "learn-data-modeling"
+tags: []
+level: "beginner"
+module: "series1-modeling-fundamentals"
+order: 32
+published: false
+---
+
+{/* ==========================================================================
+    BOILERPLATE — not written yet. Everything below is the brief for whoever
+    writes it. Delete these comments as each beat is filled in.
+
+    The track-level method (the modelling loop, the proofs, how an episode is
+    practised — working file, one checks file per series, Anki cards — and which
+    DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
+    Read that header first — it is the argument this lesson is one instance of.
+
+    WHY THIS EPISODE, SPECIFICALLY
+    GOAL: decide, for every value derived from other rows, whether to store it or compute it, and,
+    when it is stored, who keeps it right and how anyone finds out that it is not.
+    MODELS: derived vs stored data, the stored value as a cache with ONE writer, the check that
+    detects drift, the generated column (it sees its own row only), the view.
+    BUILDS ON: Series 1 · 30 (a copy kept because it is history is not a derived value, and
+    Invoices.Amount sits on that line) and 25 (the update that goes half-wrong is the same disease,
+    one table over).
+
+    TWO STORED VALUES THAT LOOK ALIKE AND ARE NOT. Products.UnitsInStock is a cache: it says what
+    the stock movements add up to now. Computed (a view over the movements) it is always right and
+    costs a query; stored, it is fast and needs one writer, every movement updating it in the same
+    transaction, plus a check that compares it with the movements. Invoices.Amount is NOT a cache of
+    the order lines: it is what the invoice said on its day, a point-in-time fact like 30's price. A
+    line corrected after invoicing does not change the invoice; a credit note does. So it is stored
+    and never recomputed.
+
+    UnitsOnOrder is the third case: stored, with nothing in the data to compute it from (Company S
+    has no purchase orders). Name it: model the purchase orders, or accept that the value is only as
+    good as whoever types it.
+
+    An order's total is a sum over its lines and Orders has no total column: compute it in a view,
+    until a read is measured to need it stored (Series 2 · 40 makes that call on the library).
+
+    THE GENERATED COLUMN answers most of the most-viewed questions below: it computes from its own
+    row only, so it fits an order line's amount and never an order's total or a product's stock.
+    CHECKED ON POSTGRESQL 16.2 (checklist 10-11; scratch tables, dropped): a generated column must
+    say STORED; VIRTUAL, and a generated column with neither word, are syntax errors (VIRTUAL comes
+    with version 18). A subquery is refused ("cannot use subquery in column generation expression"),
+    so is an aggregate, and so is a value written into the column; an UPDATE of the row recomputes
+    it. Say it as 16.2 does it, and say that 18 adds VIRTUAL.
+
+    THE CHECKS this episode adds to courses/datamodeling/checks/series1.sql (check:answers), each
+    reading the learner's views, never their tables: stock on hand is what the movements add up to,
+    for every product, before and after the learner's own sale; an order's total is the sum of its
+    lines, on all 10,000 orders; an invoice keeps the amount it was issued for, equal to
+    Invoices.Amount on all 9,532, freight excluded.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed. The learner's model is
+    practice.*, loaded from it with INSERT ... SELECT. The new sale of YOUR TURN is written into
+    practice.*, never into northwind_co_s.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - StockMovements, 29,264 rows, 2020-01-01 to 2024-12-31: Receipt 4,222 (+933,103 units), Sale
+        24,536 (-928,726), Return 306 (+596), Adjustment 200 (+42).
+      - Products.UnitsInStock equals the sum of its movements on all 80 products: no drift today, so
+        the learner's own write is what makes the two designs part (checklist 7). Sale movements
+        follow the order's Status: they equal the quantity on the lines of the 9,720 orders whose
+        Status is Shipped, 928,726 units, and 9,720 orders have sale movements. Counted by
+        ShippedDate it is 911,532: the 17,194 units between are the 188 orders marked Shipped with
+        no ShippedDate (and no invoice). The lesson counts by Status, because the movements do, and
+        names the 188 once.
+      - UnitsOnOrder: 58 products, 1,160 units, nothing to check it against. 4 products are below
+        their ReorderLevel.
+      - Invoices: 9,532, one per order with a ShippedDate (the 468 orders without one have none);
+        281 unpaid. Amount is the order lines' amounts, each rounded to the cent, then summed, on
+        all 9,532; it excludes freight (Invoices.Freight = Orders.Freight on all 9,532).
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - A generated column cannot see other rows or tables: where does a total or a stock go? —
+        773,889 views over 16 questions.
+          "Computed / calculated / virtual / derived / generated columns in PostgreSQL" (219,541)
+          "formula for computed column based on different table's column" (79,123)
+        HERE: same row only, so a line's amount yes, an order's total or a product's stock no: those
+        are a view, or a stored column with a writer.
+      - Stored balance or stock vs derived from the movements — 161,202 views over 5 questions.
+          "Database design: Calculating the Account Balance" (69,084)
+          "Derived account balance vs stored account balance for a simple bank account?" (34,236)
+          "Point of Sale and Inventory database schema" (29,876)
+        HERE, the core: UnitsInStock against StockMovements.
+      - A column filled once from a calculation, which then goes stale — 36,000 views over 1
+        question.
+          "Postgres add column with initially calculated values" (36,000)
+        HERE, one line: a value filled once is a copy with no writer, wrong from the next new row.
+      Left out: using a calculated column's alias in the same query's WHERE. That is writing
+      queries, Learn SQL's subject, not a modelling decision.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate 30's rule in a line (copy what was true at the time), because Invoices.Amount
+        stands on it.
+      3: one product and a handful of its movements first, its stock as their sum; then all 80.
+      7: the two designs agree on every product today; the learner's new sale is the row where they
+        part.
+      10-11: what a generated column can do was checked on PostgreSQL 16.2 (above); the lesson's
+        spec asserts it before the prose says it.
+      74: the surprise: stock right on all 80 products, then one sale written the obvious way (a
+        movement, no update) and the stored stock is wrong. Its own moment, told forward.
+      79: honestly the better way: compute until a read is measured to need the cache; then one
+        writer and a check.
+
+    YOUR TURN: record a new sale of one product in practice.* the way the application would (one
+    movement row), show which design still answers "stock on hand" correctly, then make the stored
+    one right with one writer and a check that compares it with the movements.
+    CARDS: cache or point-in-time fact (stock on hand vs an invoice total); who writes a stored
+    value; what a generated column can and cannot see. Scenarios both ways.
+
+    HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
+      check:answers
+      build:schema.sql
+      cards
+      dataset: northwind:model
+      checks: courses/datamodeling/checks/series1.sql — this episode adds its checks there
+      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work where this bites. Never a definition.
+    The hook in the episode title is the one-line version of this paragraph. */}
+
+TODO
+
+## TODO — the decision
+
+{/* BEAT 2 — the modeling choice itself, on Northwind — the business, not the tables it happens to ship with.
+    NAME THE ALTERNATIVES YOU DID NOT PICK, and why. The alternatives are the lesson;
+    a single option presented as obvious teaches a rule instead of judgement. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The learner proves it: the YOUR TURN decision in their
+    working file, and the checks it adds to the series suite (or the tab, where none).
+    If this beat cannot be written, the episode is not ready to be written. */}
+
+TODO
+
+## Your turn
+
+{/* The ONE decision the learner makes in their working file — the YOUR TURN line above.
+    One paragraph and the command that runs the checks. Nothing to install. */}
+
+TODO
+
+## What it costs you
+
+{/* BEAT 4 — every modeling choice is a trade. What does this buy, and what will
+    it cost in eighteen months? An episode that presents a choice as free is the
+    academic reflex this track exists to avoid. */}
+
+TODO

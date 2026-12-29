@@ -1,0 +1,316 @@
+---
+title: "Entities & Attributes — Is It a Thing, or a Fact About a Thing?"
+description: "The business wants a second contact per customer and the table has room for one. Learn to hear the things in what a business says, and decide with three questions what gets a table and what stays a column."
+topic: "learn-data-modeling"
+tags: ["data-modeling", "fundamentals", "entities", "attributes", "repeating-group", "er-diagram"]
+level: "beginner"
+module: "series1-modeling-fundamentals"
+order: 5
+date: "2026-09-15"
+published: false
+videoId: "datamodeling-series1-05-entities-and-attributes"
+---
+
+{/* ==========================================================================
+    BOILERPLATE — not written yet. Everything below is the brief for whoever
+    writes it. Delete these comments as each beat is filled in.
+
+    The track-level method (the modelling loop, the proofs, how an episode is
+    practised — working file, one checks file per series, Anki cards — and which
+    DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
+    Read that header first — it is the argument this lesson is one instance of.
+
+    REDO, NOT A NEW LESSON. 05-entities-and-attributes.mdx in this folder is written (published:
+    false), with 7 scripts, a 12-card deck, a verify spec and a silent draft video. It is the
+    starting point. What still holds: the hook (the manager wants an accounts contact per customer
+    and the table has room for one), listening for the nouns, the three questions, Category as a
+    thing, Country as a fact for now, the repeating group, the contact as a thing of its own, the
+    packed value and when to unpack it, and a your-turn with no check. What must change: every row
+    and figure is the classic file's (Alfreds Futterkiste and Maria Anders, 25 customers, Germany
+    11, nine titles, 2 accounts contacts, Chang's "24 - 12 oz bottles"), the your-turn runs zeus
+    practice run, and it opens "CloudBeaver's ER Diagram tab". It now reads Northwind Company S in
+    DataPallas's PostgreSQL database northwind_co. The argument stands as written; the redo is the
+    data and the tooling, plus two short lines the written lesson misses: the address, and the
+    contact's own change history.
+
+    WHY THIS EPISODE, SPECIFICALLY
+    GOAL: decide, for each noun the business uses, whether it is a thing the business keeps track
+    of (an entity, a table of its own) or a fact about such a thing (an attribute, a column), with
+    three questions, and see that the decision is about the business, not about today's rows.
+    MODELS: entity and attribute (Chen); the three questions (facts of its own? several of it?
+    looked up on its own?); the repeating group (numbered columns); the composite or packed value,
+    and when to unpack it.
+    BUILDS ON: Series 1 · 00 (the loop starts with sentences; say the business before the tables).
+    Restate in a line: a model is the business written down, and its first station is the sentence.
+
+    THE REQUEST. The manager wants the accounts contact on file for every customer, not only the
+    buyer. Customers has one ContactName and one ContactTitle: room for one person. Keep it. On
+    Company S the first three customers by name are Alpine Fine Foods (Maya Jansen, Marketing
+    Manager), Alpine Kitchen (Maria Fischer, Sales Representative) and Alpine Provisions (Olga
+    Fischer, Accounting Manager): every customer has exactly one contact, and some of them happen to
+    be the accounts person.
+
+    THE ROW WHERE THE TWO DESIGNS PART (checklist 7). "Who handles accounts?" answers for 19 of the
+    120 customers, the ones whose single contact is an Accounting Manager. For the other 101 the
+    answer is not missing from the query; there is nowhere to put it. A second pair of columns
+    (ContactName2, ContactTitle2) answers it for two and fails at the third, and every question
+    must check each copy. A contact table, one row per person with a role, answers it for any
+    number. That is the decision; the alternatives not picked are the numbered columns and the
+    "accounts contact" column of its own (it works until the business names a third role).
+
+    THREE QUESTIONS, THREE ANSWERS FROM ONE SCHEMA. Category: a name and a description of its own,
+    8 of them, browsed on their own: a thing, and Company S gives it a table. Country: 21 values
+    on the customers, Germany and Spain 9 rows each, and nothing stored about a country but its
+    name: a fact, for now, until finance needs a tax rate per country. Contact: a name and a title,
+    several per customer once the business says so: a thing with no table. Segment (Retail 46,
+    Wholesale 39, Restaurant 35) is a second fact-for-now, if the article needs one; turning a list
+    of values into a table of its own is Series 2 · 32's decision, not this one.
+
+    THE CONTACT IS A PERSON, AND PEOPLE CHANGE. Company S's own change log, CustomerChanges, records
+    43 ContactName changes on 39 customers (CEDA1, Cedar Wholefoods: Wim Dubois, then Elena Costa,
+    then Olga Young), and no CompanyName change. The customer stays; the person in the column is
+    replaced. One line, as one more sign that the contact has a life of its own. Whether to keep the
+    old one is Series 1 · 30's and Series 2 · 25's question, not this one (K).
+
+    THE ADDRESS, ONE LINE (the written lesson misses it, and it is the second biggest confusion
+    below). Customers, Suppliers and Employees each carry the same five columns (Address, City,
+    Region, PostalCode, Country), and Orders its own six Ship* columns. Ask the three questions: one
+    address per customer today, read as a whole: a composite fact, kept as columns. It becomes a
+    thing the day a customer has several (deliver here, invoice there). One address table shared by
+    customers, suppliers and employees is the Party decision, Series 1 · 35's. Whether the order's
+    ship-to columns are a copy or a reference is Series 1 · 30's.
+
+    THE PACKED VALUE. QuantityPerUnit holds 10 different texts on the 80 products. Show one that
+    reads right: 41 Nordic Ale, "12 - 550 ml bottles": a count, a size and a container in one box.
+    Not product 1, 2 or 13: the texts were dealt to products at random (Highland Cider "36 boxes",
+    Nordic Couscous "24 - 12 oz bottles"), so check that the product on screen fits its pack. Keep
+    the written rule: unpack only when someone filters on it, computes with it, or a rule must check
+    it. Units as a decision are Series 1 · 42's.
+
+    DATA QUALITY IS NOT THIS LESSON. The 19 accounts contacts include names typed in capitals or
+    with two spaces (BRUNO UEDA, "Maya  Rossi", OMAR LINDQVIST); over all 120, 4 are in capitals,
+    4 have a double space, 3 are untrimmed. Show the rows as they are; no line on cleaning them.
+
+    Boundary: Data Model Patterns hands over contact mechanisms as a settled pattern; this lesson
+    teaches the decision under it. Learn SQL owns the queries the scripts run.
+
+    WHAT CHANGES, FILE BY FILE. Lesson files are in this folder. The draft video was read over ssh,
+    read-only, under /var/kraft-internalsystems/projects/all-repos/src/company-biz/flowkraft/www/.
+      - 05-entities-and-attributes.mdx: front matter stays. Every result table changes to Company
+        S's rows (below). "Who handles accounts?": 19 rows, not 2 (show them or the count and the
+        first few). "Your turn": no zeus block and no c:\DataPallas\db\datazeus path; the comment
+        goes in the working file, run in DataPallas's SQL editor; "CloudBeaver's ER Diagram tab"
+        becomes DataPallas's ER Diagram tab, opened on northwind_co_s. Add the address line and
+        the change-history line. The HANDS-ON comment still names the old Groovy suite: this
+        brief's block replaces it.
+      - scripts/ (7): customer-contacts (LIMIT 3: the three Alpine rows), customers-per-country (21
+        rows, Germany and Spain 9 first), list-categories (unchanged, 8 rows),
+        customer-contact-titles (7 titles), supplier-contact-titles (7 titles over 20 suppliers),
+        who-handles-accounts (19 rows), packed-quantities (today WHERE "ProductID" IN (1, 2, 12,
+        19): Highland Cider, Stone Chutney, Heritage Gouda, Classic Gingerbread, whose texts do not
+        fit them; pick 41 and 49, the two ales, or the 10 texts with their counts). The SQL reads
+        plain names and holds on Company S.
+      - cards/cards.yaml (12 cards): card 2 states "Germany appears on 11 rows": make it a number
+        on the card that is not a Northwind recall, or Company S's 9. The packed-value card's "24 -
+        12 oz bottles" can stay as a stated example (it is on the card) or become "12 - 550 ml
+        bottles". The header's spec line changes with the spec. The rest are generic and stay.
+      - Verify spec, tests/src/verify/groovy/datazeus/datamodeling/series1/_05/
+        EntitiesAndAttributesSpec.groovy: PostgreSQL only, search_path northwind_co_s. "8
+        categories with a description" stays. "25 customers in 10 countries, Germany 11" becomes
+        120 in 21, Germany 9 (Spain 9 too). "the first three as on screen": the Alpine rows. "the
+        pair travels together on BOTH Customers and Suppliers": 120 of 120, 20 of 20. "nine contact
+        titles over the customers, four over six supplier contacts": 7 over 120, 7 over 20. "who
+        handles accounts? ... 2 customers": 19. "quantity per unit packs a count, a size and a
+        unit": on the product the article shows. "the checks file has no Episode 05 section":
+        checks/series1.sql adds nothing for 05.
+      - NorthwindModelChecks.groovy: no Episode 05 section; nothing to move. checks/series1.sql
+        adds no check for 05.
+      - courses/datamodeling/practice-template/schema.sql, Episode 05 section: "Open the ER
+        Diagram tab on Northwind ... write it here" holds; no zeus line in it. The file's header is
+        00's to rewrite.
+      - Video, cli-remotion/src/videos/rb/datamodeling-series1-05-entities-and-attributes/
+        index.tsx (152,728 bytes, silent; header "DuckDB and PostgreSQL 16.2 agree"): 2
+        zeus-command, 12 koan and 4 DuckDB mentions. Classic data in the-second-contact and
+        customer-contacts (Alfreds Futterkiste, Maria Anders), country-count and country-is-a-fact
+        (Germany 11), contact-titles, contact-titles-result and supplier-titles (nine titles; four
+        over six), who-handles-accounts (LILA-Supermercado, QUICK-Stop: 2), contact-two-columns,
+        packed-attribute and when-to-unpack ("24 - 12 oz bottles"), your-turn (.\zeus.bat practice
+        run). listen-for-nouns, the-test, category-is-a-thing and category-facts hold.
+      - intro.tsx (26,985 bytes): Chang's "24 - 12 oz bottles" as the packed value, and the
+        engine line. shorts/datamodeling-series1-05-short-entities-and-attributes/index.tsx (9,424
+        bytes): "The second contact?", Alfreds Futterkiste and Maria Anders, ContactName2 chips,
+        LILA and QUICK, "ONLY 2", and "asserted by EntitiesAndAttributesSpec on BOTH engines".
+        The punchline survives as "only 19 of 120".
+      - Pictures: public/assets/rb/datamodeling-series1-05-entities-and-attributes/art/
+        contact-columns.svg (Alfreds Futterkiste, Maria Anders, Sales Representative,
+        ContactName2/3, 'Accounting Manager') and contact-entity.svg (Alfreds and Maria Anders as
+        the buyer, an accounts person "(to be named)"), byte-identical to the site's
+        reportburster.com/public/images/academy/datamodeling-series1-05/: redraw both on an Alpine
+        customer.
+
+    THE FIGURES, CLASSIC TO COMPANY S (measured, a-1-05.out):
+      - Alfreds Futterkiste / Maria Anders / Sales Representative, then Ana Trujillo and Antonio
+        Moreno: Alpine Fine Foods / Maya Jansen / Marketing Manager, Alpine Kitchen / Maria Fischer
+        / Sales Representative, Alpine Provisions / Olga Fischer / Accounting Manager.
+      - 25 customers in 10 countries, Germany 11: 120 in 21 countries, Germany 9, Spain 9, France 8,
+        Sweden 8. No country table, in either.
+      - Nine customer contact titles: 7 (Sales Representative 26, Accounting Manager 19, Order
+        Administrator 19, Purchasing Manager 17, Sales Agent 17, Marketing Manager 11, Owner 11).
+        Six supplier contacts with four titles: 20 contacts, 7 titles (Owner 5, Accounting Manager
+        4, Marketing Manager 4, Purchasing Manager 2, Sales Agent 2, Sales Representative 2, Order
+        Administrator 1).
+      - Who handles accounts, 2 (LILA-Supermercado, QUICK-Stop): 19, from Alpine Provisions (Olga
+        Fischer) to Zenith Traders (OMAR LINDQVIST).
+      - Every customer and supplier has a contact name and title: true on all 120 and all 20.
+      - 8 categories with descriptions: the same.
+      - Chang "24 - 12 oz bottles" (products 1, 2, 12, 19 shown): 41 Nordic Ale and 49 Golden Ale
+        "12 - 550 ml bottles"; 10 distinct texts, none empty.
+      - ContactName2, a third contact: no data, in either; it is the design the lesson rejects.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: Customers, Suppliers,
+    Categories, Products, CustomerChanges for one line. Nothing is built: the learner's decision is
+    a comment in the working file. The ER Diagram tab is opened on northwind_co_s.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - Customers: 120, each with one ContactName and one ContactTitle (both on all 120); 7 titles.
+        Suppliers: 20, both columns on all 20; 7 titles.
+      - "Who handles accounts?": 19 customers (ContactTitle = 'Accounting Manager'); the other 101
+        have no accounts person on file and nowhere to put one.
+      - Country: 21 values over 120 customers, Germany 9, Spain 9, France 8, Sweden 8, Switzerland
+        7; United Kingdom 2. Nothing else stored about a country.
+      - Categories: 8, each with a name and a description, 10 products each.
+      - CustomerChanges: 43 ContactName changes on 39 customers, 42 City, 69 Segment; no
+        CompanyName change.
+      - The same address columns (Address, City, Region, PostalCode, Country) on Customers,
+        Suppliers and Employees; Orders has ShipName, ShipAddress, ShipCity, ShipRegion,
+        ShipPostalCode, ShipCountry. Every customer has an address and a postal code.
+      - QuantityPerUnit: 10 texts over 80 products, none empty (20 - 1 kg tins 12, 12 - 200 ml jars
+        10, 24 - 250 g pkgs. 10, ...); 41 Nordic Ale and 49 Golden Ale: "12 - 550 ml bottles".
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - A customer with several contacts, phone numbers or addresses: more columns, or a table? —
+        52,694 views over 7 questions.
+          "Mysql database design for customer multiple addresses and default address" (20,452)
+          "How to Set Customer Table with Multiple Phone Numbers? - Relational Database Design"
+          (14,118)
+          "Normalize or Denormalize: Store Contact Details (Phone Numbers) in separate Table? Search
+          Performance?" (6,301)
+        HERE, the core: the accounts contact; 19 answer today, the rest have nowhere to go. A
+        second phone number is the same decision. The written lesson answers this.
+      - Is an address a set of columns on the row or a table of its own? — 130,454 views over 10
+        questions.
+          "How to best design address locations in any SQL Database?" (22,187)
+          "Is this a good way to model address information in a relational database?" (20,918)
+          "Best way to model Customer <--> Address" (17,732)
+        HERE, one line: one address per customer today, read whole, so a composite fact in five
+        columns; a table the day there are several. The written lesson MISSES it.
+      - Entity or attribute: multivalued and composite attributes — 35,703 views over 5 questions.
+          "Create a composite attribute in My sql ER diagram?" (25,059)
+          "How can I differentiate between a Multivalued Attribute and an Entity?" (3,476)
+          "What is better: make "Date" composite attribute or atomic?" (3,094)
+        HERE: the three questions on Category, Country and Contact; "12 - 550 ml bottles" as the
+        packed value. The written lesson answers this.
+      - One address or contact table shared by customers, suppliers and employees? — 30,527 views
+        over 7 questions.
+          "Same data from different entities in Database - Best Practice - Phone numbers example"
+          (12,197)
+          "have address columns in each table or an address table that is referenced by the other
+          tables?" (6,016)
+          "One Address Table for Many entities?" (4,933)
+        HERE, one line: Company S repeats the same columns on three tables; whether they are one
+        thing is Series 1 · 35's decision (the Party). The written lesson MISSES it.
+      Left out: the length and type of a phone number or an address column ("What's the longest
+      possible worldwide phone number I should consider in SQL varchar(length) for phone"
+      (219,461), "How to store phone numbers on MySQL databases?" (149,829)) is Series 1 · 40's.
+      Entity-attribute-value tables ("How to pivot a MySQL entity-attribute-value schema", 34,131)
+      are Series 1 · 57's. "Use email address as primary key?" (62,621) is 15's. Attributes on a
+      relationship ("Difference between associative entity and associative relationship
+      attribute?", 62,698) are 20's.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      3: three customers and their one contact first; then the 7 titles; then all 120 behind "who
+        handles accounts?".
+      7: the row where one contact per customer and a contact table part: a customer whose accounts
+        person is not the one contact. 101 of them, said with the 19 that answer.
+      36/82: the accounts contact the business asks for is not in Company S; the lesson never shows
+        an invented second contact as Company S's row. The names on screen are Company S's, messy
+        ones included, as they are.
+      72: unpack QuantityPerUnit only in words; the lesson does not build a pack table to show it.
+      78-79: the manager's request in business words opens the lesson; the contact table is
+        honestly the better design, and the cost of every extra table is said.
+      K: history of the contact (30, Series 2 · 25), the shared address (35), types (40), units
+        (42) and lookups (Series 2 · 32) are each one line and a pointer, kept there.
+
+    YOUR TURN: open DataPallas's ER Diagram tab on northwind_co_s, list the things you hear in the
+    business, and decide the contact: two columns, or a thing of its own. Write the list and the
+    reason as a comment under Episode 05 in practice/schema.sql. Nothing is built and no check runs:
+    the reason is the work.
+    CARDS: thing or fact (category, country, contact) with the three questions; a repeating group
+    and why numbered columns fail; when a fact becomes a thing (a tax rate per country); a packed
+    value and when to unpack it; scenarios both ways (a column that should be a table, a table
+    that should stay a column). Self-contained, no Northwind recall.
+
+    HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
+      tab:er-diagram
+      build:schema.sql
+      cards
+      dataset: northwind:read
+      NO CHECK — practised in the working file, the diagram and the cards. See the note above.
+      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
+      NAME THE TAB IN THE PROSE — "er-diagram".
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work where this bites. Never a definition.
+    The hook in the episode title is the one-line version of this paragraph.
+    WRITTEN LESSON: "Where does the second contact go?" (the accounts contact; room for one).
+    KEEP; the three rows become Company S's Alpine customers. */}
+
+TODO
+
+## TODO — the decision
+
+{/* BEAT 2 — the modeling choice itself, on Northwind — the business, not the tables it happens to ship with.
+    NAME THE ALTERNATIVES YOU DID NOT PICK, and why. The alternatives are the lesson;
+    a single option presented as obvious teaches a rule instead of judgement.
+    WRITTEN LESSON: "Listen: circle the nouns", "Thing, or fact about a thing?", "Category: a
+    thing", "Country: a fact, for now", "Two columns that travel together", "The obvious fix". KEEP
+    the argument; CHANGE the figures (21 countries, Germany 9, 7 titles); ADD the address line. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The learner proves it: the YOUR TURN decision in their
+    working file, and the checks it adds to the series suite (or the tab, where none).
+    If this beat cannot be written, the episode is not ready to be written.
+    WRITTEN LESSON: "Who handles accounts?" (2 rows), "Give the contact a home", "Three facts in
+    one box". CHANGE: 19 of 120, Nordic Ale's pack; ADD the change-history line. */}
+
+TODO
+
+## Your turn
+
+{/* The ONE decision the learner makes in their working file — the YOUR TURN line above.
+    One paragraph and the command that runs the checks. Nothing to install.
+    WRITTEN LESSON: "Your turn" (a comment in schema.sql, then zeus.bat practice run; CloudBeaver's
+    ER Diagram tab). CHANGE: run in DataPallas, its ER Diagram tab; no check to run. */}
+
+TODO
+
+## What it costs you
+
+{/* BEAT 4 — every modeling choice is a trade. What does this buy, and what will
+    it cost in eighteen months? An episode that presents a choice as free is the
+    academic reflex this track exists to avoid.
+    WRITTEN LESSON: "When to unpack" (every extra column costs a load and a rule) and "Thing or
+    fact: three questions". KEEP; say the contact table's own cost (a join for every question, and
+    a key for the contact, which 15 gives). "What is next" (does every customer have an order?)
+    KEEPS: 10 answers it, and on Company S one customer has none. */}
+
+TODO

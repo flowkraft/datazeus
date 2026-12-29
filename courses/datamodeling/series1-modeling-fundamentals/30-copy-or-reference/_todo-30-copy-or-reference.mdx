@@ -14,30 +14,134 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: tell redundancy apart from a point-in-time fact, and choose copy or reference.
-    MODELS: snapshot vs reference, derived vs stored, the fact as it was at the time.
+    GOAL: tell redundancy apart from a point-in-time fact, and choose, for each value stored twice,
+    a copy (what was true when the event happened) or a reference (what is true now).
+    MODELS: copy (snapshot) vs reference, the point-in-time fact, a dated history as the third
+    design, the rule: copy what was TRUE AT THE TIME of the event, reference what is true NOW.
+    BUILDS ON: Series 1 · 25 (a value stored twice goes half-wrong on update, so a copy needs a
+    reason; restate it in a line) and 20 (the order line is a link that carries facts of its own,
+    the price among them).
 
-    Measured: today the order-line UnitPrice equals Products.UnitPrice on all 193 lines, and
-    Orders.ShipAddress equals the customer's address on all 79 orders — so the copies LOOK redundant.
-    DO NOT seed a difference in the dataset. Have the learner change a price and a customer's
-    address in THEIR practice schema, then predict what last year's invoices say under each design:
-    the reference design rewrites history, the copy design keeps it.
-    Name the rule of thumb: copy what was TRUE AT THE TIME of the event; reference what is true NOW.
+    THE DATA PARTS THE DESIGNS BY ITSELF. Company S keeps history: 255 dated PriceChanges, on all 80
+    products, and 17,356 of the 25,233 order lines (in 8,008 of the 10,000 orders) carry a price
+    other than the product's price today. Drop the copy, reference Products.UnitPrice, and every
+    year's revenue moves: 2020 from 2,474,139.21 to 2,749,410.37. Do not seed anything; the rows
+    the learner loaded already disagree (checklist 7).
 
-    YOUR TURN: decide copy or reference for the order-line price and the ship-to address, then change a product's price and confirm last year's revenue did not move.
-    CARDS: copy what was true at the time of the event, reference what is true now — scenarios both ways.
+    SHOW ONE PRODUCT FIRST (checklist 3). Highland Cider, product 1, 7.27 today, changed three
+    times: 6.15, then 6.55 (2021-06-02), 6.93 (2022-03-21), 7.27 (2022-09-11). Its 69 lines: 13 at
+    6.15, 9 at 6.55, 5 at 6.93, 42 at 7.27. The reference design prices all 69 at 7.27.
+
+    THE THIRD DESIGN, CONSIDERED HONESTLY: reference plus the price history, looking up the price in
+    effect on the order date. On Company S it reproduces all 25,233 line prices, if a change counts
+    from its own day; count it from the next day and 52 lines get another price. So the history
+    design and the copy agree today, and the lesson makes them part: the history needs a rule for
+    when a change takes effect (a date against an order's moment), and a correction to the history
+    rewrites old orders. The copy just keeps what was charged. The order line keeps its copy; the
+    history is still worth keeping, for questions about prices. Effective dating as a pattern is
+    Series 2 · 25 (business time, on the library).
+
+    THE SHIP-TO IS THE SAME DECISION. 42 City changes for 39 customers, 2020-06-23 to 2024-09-09.
+    1,896 orders ship to a city that is not the customer's city today, and every one of them is
+    explained by a later move (the order's city is the one the customer had before the change); all
+    1,452 orders placed after a customer's last move ship to today's city. Dune Provisions (DUNEP)
+    moved from Paris to Marseille on 2020-06-23, with 16 orders before and 212 after: the reference
+    design sends those 16 to Marseille. 1,839 of the 1,896 orders were invoiced; an invoice is a
+    document of its day, which is 32's point about Invoices.Amount.
+    CHECK BEFORE SAYING "ADDRESS" (checklist 10-11): only the city moved in Company S. ShipAddress
+    equals the customer's Address today on all 10,000 orders, and ShipName the CompanyName, so the
+    lesson shows the city, never the street.
+
+    THE RULE, AND ITS COST. Copy what was true at the time of the event; reference what is true
+    now. A copy is not free: a typo copied into an order stays there, and a correction to a past
+    order is a decision the business makes, not an UPDATE the model makes for it.
+
+    NOT THIS EPISODE: a value derived from other rows and stored (an order's total, stock on hand)
+    is 32. Rows that say when each address was valid are Series 2 · 25. The same question for an
+    analytics dimension is Series 3 · 35 (slowly changing dimensions). Boundary: Data Model
+    Patterns hands over order-to-cash as a finished design; here the learner makes the call.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: Products, "Order Details",
+    Orders, PriceChanges, Customers and CustomerChanges. The learner's model is practice.*, loaded
+    with INSERT ... SELECT; the price change of YOUR TURN is written into practice.*, never into
+    northwind_co_s.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - PriceChanges: 255 rows, all 80 products, 2020-03-05 to 2024-11-04, 210 rises and 45 cuts;
+        every product's price today is the NewPrice of its last change.
+      - 17,356 of 25,233 order lines (8,008 orders) are at a price other than today's; 7,877 are at
+        today's price.
+      - Revenue by year, line price (copy) against today's price (reference): 2020 2,474,139.21 /
+        2,749,410.37; 2021 2,728,699.14 / 2,966,152.41; 2022 2,903,360.34 / 3,106,458.21; 2023
+        3,282,259.91 / 3,405,066.03; 2024 3,628,572.55 / 3,678,739.24. All years 15,017,031.15 /
+        15,905,826.26.
+      - Price in effect on the order day, from PriceChanges: equal to the line on all 25,233 when a
+        change counts from its own day; 52 lines differ when it counts from the next day.
+      - 1,896 orders (34 customers) ship to a city other than today's; all 1,896 explained by a later
+        move; 1,452 orders after a last move, all to today's city; 1,839 of the 1,896 invoiced.
+      - ShipAddress = Customers.Address and ShipName = CompanyName on all 10,000 orders.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - The price changed: copy it into the order line, or look it up in a price history? — 32,332
+        views over 10 questions.
+          "Changes of product price in database design" (10,682)
+          "How to properly relate items to pricing data, taking price change history into account"
+            (3,788)
+          "Adding price field to both products and order_details tables" (2,053)
+        HERE, the core: Highland Cider's four prices, then the 17,356 lines and the yearly revenue,
+        then the history design and its 52 lines.
+      - The customer's address on an order or an invoice: copy it, or point at the customer? —
+        12,639 views over 3 questions.
+          "Invoice & Invoice lines: How do you store customer address information?" (7,167)
+          "Customer has multiple shipping addresses, each order can have a different address"
+            (1,661)
+        HERE: Dune Provisions' 16 orders to Paris. These three are filed under the 1-05 key of the
+        survey; they belong here.
+      The key's own list is thin and mostly off-topic (sort order, ORDER BY, COPY): the decision is
+      asked about far less than it is needed. Left out: the type of a price ("Which SQL Server field
+      type is best for storing price values?" (56,112)): 1·42. Whole order and invoice schemas
+      ("What is suggested database schema for order/invoice information?" (23,622)): Data Model
+      Patterns, order-to-cash. Storing an order's total: 1·32. A price in a fact table: Series 3.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate 25's half-done update in a line: a value stored twice needs a reason, and history
+        is the reason here.
+      3: Highland Cider's 69 lines and four prices first, then all 25,233.
+      7: copy and reference part on 17,356 lines; copy and history agree on all 25,233 and part on
+        52 once the effective day moves. Show both, never a product whose price never changed (there
+        is none).
+      74: the surprise: change one price today in the reference design and 2020's revenue moves.
+        Its own moment, told forward.
+      10-11: only the city moved; say "city", and check every address claim against the rows.
+      K: 25 pointed here for the price on the line; 32 takes derived values; Series 2 · 25 and
+        Series 3 · 35 take history further. None is taught here.
+
+    YOUR TURN: decide copy or reference for the order line's price and the order's ship-to city in
+    schema.sql, with the reason as a comment on each; then change one product's price in practice.*
+    and show that no earlier year's revenue moved.
+    The checks this adds to series1.sql: revenue by year from the learner's order lines equals
+    northwind_co_s's, 2020 to 2024; a new price for a product moves no earlier year's revenue (the
+    check changes one price and keeps nothing); every order ships to the city it shipped to, the
+    1,896 to a former city included.
+    CARDS: copy what was true at the time of the event, reference what is true now; why a price
+    history needs an effective-time rule; a copy can be wrong from the start. Scenarios both ways
+    (the address on an invoice; the phone number on the customer screen).
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:answers
       build:schema.sql
       cards
       dataset: northwind:model
-      check suite: series1/NorthwindModelChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series1.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

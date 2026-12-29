@@ -1,0 +1,180 @@
+---
+title: "One Business, Several Systems — Source Keys, a Key Map and Which System Wins"
+description: "TODO — one sentence, written from THE SITUATION beat below, not from the topic."
+topic: "learn-data-modeling"
+tags: []
+level: "advanced"
+module: "series3-dimensional-modeling"
+order: 42
+published: false
+---
+
+{/* ==========================================================================
+    BOILERPLATE — not written yet. Everything below is the brief for whoever
+    writes it. Delete these comments as each beat is filled in.
+
+    The track-level method (the modelling loop, the proofs, how an episode is
+    practised — working file, one checks file per series, Anki cards — and which
+    DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
+    Read that header first — it is the argument this lesson is one instance of.
+
+    WHY THIS EPISODE, SPECIFICALLY
+    GOAL: model one business fed by several systems: keep every source's key, give the business one
+    key of its own, map the two, and decide which system wins for each attribute.
+    MODELS: source key vs durable business key vs surrogate key; the key map (system, source key ->
+    business key); survivorship per attribute; the record set aside with a reason; reconciliation
+    across sources.
+    BUILDS ON: Series 2 · 10 (the durable key, and choosing what a key identifies) and Series 3 · 35
+    (a dimension row found by its business key, its history by the surrogate). Before 45, which
+    needs ONE customer and ONE product table for every process.
+
+    THREE SYSTEMS, THREE HABITS. The ERP (northwind_co_s.Customers, keyed by CustomerID), the sales
+    team's CRM (crm_export_s.crm_customers, keyed by crm_id, every column text) and the web shop
+    (WebOrders.Payload, which writes the ERP's own keys its way: order 17 as WEB-17, product 54 as
+    P0054).
+
+    THE KEY MAP: one row per (system, source key), pointing at the business's key. A CRM record
+    linked to the ERP gets that customer's key; a duplicate gets the key of the record it
+    duplicates; a prospect gets a key of its own and no ERP row; a record nobody can place yet is
+    set aside with a reason, never dropped. The web shop's keys map by rule, the cheapest kind, and
+    still need a row per key the day the shop renumbers. A payload that is not JSON at all (2 of
+    them) is set aside with its reason, like a CRM record nobody can place.
+
+    WHICH SYSTEM WINS, PER ATTRIBUTE, not per row. On the 116 records that carry the ERP account,
+    the two systems disagree on 3 company names, 16 contact names and 15 cities: that is where the
+    rule bites (checklist 7). For example the ERP for the company name and the address, the CRM for
+    the contact; the credit limit is held by the CRM alone, so there is nothing to decide. The
+    learner decides, and writes the rule down beside the map.
+
+    BOUNDARY, said once: finding the 16 records that carry no ERP account (names, phones) is ETL &
+    Data Pipelines Series 2 · 15. Here the learner models where a match is recorded, and maps the 4
+    duplicates that carry the ERP account by the key alone. Cleaning the CRM's text (the yes and no
+    spellings, the two date formats, the credit limits with separators) is ETL's too: one line.
+
+    RECONCILES: every source record is in the map or set aside, none twice, and the counts per
+    system add up. "How many customers do we have?" The ERP says 120, the CRM 135: the map is what
+    explains the 15.
+
+    THE CHECKS this episode adds to courses/datamodeling/checks/series3.sql (check:reconciles),
+    reading the learner's key map and set-aside views, never their tables: every one of the 135 CRM
+    records is in the map or set aside with a reason, and none is in both or twice; every one of the
+    2,765 web orders is mapped to its order and customer or set aside with a reason; no business
+    customer carries two ERP keys; per system, the records mapped plus the records set aside equal
+    the records the system holds.
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star) and its key map, built from their
+    Series 1 views over northwind_co_s. The CRM export is installed into crm_export_s by
+    datasets/scripts/academy-crm-export-install.groovy, from DataPallas's Seed Data tab, into the
+    PostgreSQL database that holds northwind_co_s; both are read, never changed. Never
+    northwind_co_dw_s. crm_export_s._plants, the install script's own list of what it planted, is
+    for whoever writes the lesson, never for the learner: it is the answer key of the matching.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S and the CRM export installed by DataZeus's own
+    academy-northwind-co-install.groovy and academy-crm-export-install.groovy at scale S, the way
+    DataPallas seeds them. A lesson quotes a figure only once its spec asserts it (checklist 36,
+    82).
+      - The CRM export: 135 records = the company's 120 customers + 12 duplicates + 3 prospects.
+        erp_account is filled on 116 records, naming 112 customers (4 accounts sit on two records:
+        the duplicates that carry it); 8 ERP customers have no record carrying their account. So
+        116 records map by the key, 16 need matching (8 customers, 8 duplicates), 3 are prospects
+        with no ERP account.
+      - Every CRM column is text: active in eight spellings of yes and no (Y/N, yes/no, 1/0,
+        true/false), created_on in two date formats (98 dd/mm/yyyy, 37 yyyy-mm-dd), credit_limit as
+        12500, 12,500 or 12,500.00, email as an address, '' (6), NULL (5) or 'n/a' (2), country as
+        an ISO code (78) or a name (57), and two different customers whose names a loose match
+        merges: Golden Food Hall (GOLDE, Helsinki) and Golden Foods (GOLD1, Brussels).
+      - WebOrders: 2,765, each on its own order, and every order of channel Web has one. 2 payloads
+        are not valid JSON on PostgreSQL (IS JSON and a cast to jsonb agree). On every one of the
+        2,763 valid payloads, order_ref is 'WEB-' plus the OrderID and customer is the order's
+        CustomerID; every one of their 6,898 items' sku is 'P' plus the ProductID in four digits,
+        and matches a line of the order. Those orders have 6,915 lines: 17 lines, on 6 orders, are
+        in no payload.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Keys when rows come from several sources: surrogate, business, composite — 33,065 views over
+        7 questions.
+          "How to handle late arriving dimension and NULL business key in Kimball Data Mart?"
+            (8,451)
+          "Datawarehouse duplicate dimension rows" (4,031)
+        HERE, the core.
+      - Master data management — 9,951 views over 2 questions.
+          "Master Data Management Strategies in Microservices paradigm" (7,020)
+        HERE, one line: the key map and the rule of which system wins ARE master data, at its
+        smallest; the products sold for it are another subject.
+      - Matching and de-duplicating records from two systems — 100,532 views over 8 questions.
+          "Best machine learning approach to automate text/fuzzy matching" (28,499)
+          "Fuzzy matching deduplication in less than exponential time?" (13,979)
+        ETL & Data Pipelines Series 2 · 15 does the matching. Here: where a match is recorded.
+      - Rows deleted or changed in the source — 12,825 views over 3 questions.
+          "How do I handle rows that were deleted from the source using SSIS Slowly Changing
+            Dimension" (5,624)
+        ONE LINE HERE: a source key that disappears stays in the map, marked. Loading on a schedule
+        is ETL's.
+      A small topic on Stack Overflow, about 156,000 views in all: keep the lesson short and on the
+      data.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate the durable key (Series 2 · 10) in two lines.
+      3: one customer in two systems first (CRM-000001, Nordic Delicatessen, NORD1), then all 135.
+      7: the key join and the key map agree on 116 records; they part on the 16 without a key and
+        the 3 prospects. Show it there; and which system wins, on the 16 contacts the two disagree
+        on.
+      72: no matching machinery: the 16 are left to ETL, or placed by hand with a reason.
+      78: the request in business words: "how many customers do we have?"
+      K: the matching is ETL's; 45 uses this map and does not rebuild it.
+
+    YOUR TURN: build the key map for the CRM export and the web shop: every one of the 135 CRM
+    records and every web order's keys either mapped to the business's own customer and product
+    keys, or set aside with a reason, and make the RECONCILES check pass (nothing dropped, nothing
+    counted twice).
+    CARDS: source key, business key, surrogate key; the key map; which system wins, per attribute;
+    set aside with a reason, never dropped.
+
+    HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
+      check:reconciles
+      build:star
+      cards
+      dataset: northwind:star
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
+      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work where this bites. Never a definition.
+    The hook in the episode title is the one-line version of this paragraph. */}
+
+TODO
+
+## TODO — the decision
+
+{/* BEAT 2 — the modeling choice itself, on the learner's own Northwind star.
+    NAME THE ALTERNATIVES YOU DID NOT PICK, and why. The alternatives are the lesson;
+    a single option presented as obvious teaches a rule instead of judgement. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The learner proves it: the YOUR TURN decision in their
+    working file, and the checks it adds to the series suite (or the tab, where none).
+    If this beat cannot be written, the episode is not ready to be written. */}
+
+TODO
+
+## Your turn
+
+{/* The ONE decision the learner makes in their working file — the YOUR TURN line above.
+    One paragraph and the command that runs the checks. Nothing to install. */}
+
+TODO
+
+## What it costs you
+
+{/* BEAT 4 — every modeling choice is a trade. What does this buy, and what will
+    it cost in eighteen months? An episode that presents a choice as free is the
+    academic reflex this track exists to avoid. */}
+
+TODO

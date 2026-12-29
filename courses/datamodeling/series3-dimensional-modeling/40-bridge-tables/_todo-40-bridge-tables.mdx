@@ -14,30 +14,140 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: report a fact across a multi-valued dimension without double-counting.
-    MODELS: bridge table, allocation factor, multi-valued dimension, ragged hierarchies (named).
-    BUILDS ON: Series 1 · 20 and Series 2 · 15 — many-to-many, now between a fact and a dimension.
+    GOAL: report a fact across a dimension that has several values per fact row, without counting
+    it several times: a bridge table, an allocation factor the business can stand behind, and an
+    honest name for what the allocated number means.
+    MODELS: the bridge table for a multi-valued dimension (Kimball's); the allocation factor; the
+    weighted report against the impact report; the hierarchy bridge, named only.
+    BUILDS ON: Series 1 · 20 (a many-to-many needs a table of its own: EmployeeTerritories is a
+    plain junction of 45 rows) and Series 3 · 10 and 15 (the order-line fact, whose revenue adds up
+    across employees, and adds up wrongly across a join that repeats rows).
 
-    Card: revenue by territory through the bridge WITHOUT weights — what total comes out, and by
-    how much is it inflated?
-    Reconciliation check: weighted revenue by territory totals 58153.31. The allocation weights sum to
-    1.00 per employee in the seed; say who would own those weights in a real business.
-    Name in one line: the same technique carries ragged hierarchies (Series 2 · 20's trees).
+    THE SITUATION IN THE DATA. Revenue sits on the order-line fact, keyed on the employee who took
+    the order. Each of the 9 order-taking employees covers 5 territories, and 15 territories are
+    shared by 2 to 5 employees. "Revenue by territory" cannot come from a fact keyed on employee
+    without passing through EmployeeTerritories, and the order itself names no territory.
 
-    YOUR TURN: report revenue by territory through a bridge that still totals 58153.31.
-    CARDS: bridge tables; why unweighted joins inflate totals; who owns the allocation weights.
+    THE THREE MOVES (curriculum): the bridge, employee to territory; the join through it, and the
+    total inflating, deliberately this time (exactly five times, because everyone covers five);
+    then an ALLOCATION FACTOR on each bridge row so the total reconciles again. Company S carries
+    no weights: the learner computes them, and decides the rule.
+
+    THE DECISION IS THE WEIGHT, and two reports are both right. The WEIGHTED report splits each
+    sale across the territories of the rep who made it and adds up to the company's revenue. The
+    IMPACT report gives each territory the whole of every sale its reps made: "how much business
+    did people covering Lyon bring in?", a fair question whose column must never be summed. Name
+    both (Kimball does), label each, and let the check hold the weighted one.
+
+    THE ALTERNATIVES NOT PICKED: a "primary territory" per employee (one value, no bridge, but it
+    throws coverage away); copying the order line once per territory into the fact (the fan-out,
+    stored); and attributing each sale to the territory it shipped to. That last one answers a
+    different question: only 4,424 orders ship to a city that is a territory, and on 725 of them
+    the rep covers it. A territory here is SALES COVERAGE, not where the goods went.
+
+    WHO OWNS THE WEIGHTS (checklist 79). Equal shares are the plain default, not a fact about the
+    business; in a real company sales operations sets them, and the bridge stores what they set.
+    Equal shares here are 0.2, exact in a NUMERIC column; with 3 territories the share would be
+    1/3, which no decimal holds exactly, and the rounding has to land somewhere on purpose.
+
+    A RULE NO CHECK CONSTRAINT CAN HOLD (tried on PostgreSQL 16.2). "Each employee's weights add up
+    to 1" spans rows; CHECK refuses a subquery ("cannot use subquery in check constraint"), so the
+    rule is a check query in series3.sql. Series 2 · 27 decided where such rules live; one line.
+
+    COVERAGE THAT CHANGES gets valid-from and valid-to on the bridge rows, 35's half-open dates.
+    Company S's coverage has no dates, so it is named, not built.
+
+    THE SAME TECHNIQUE, NAMED: the HIERARCHY BRIDGE, for "revenue of everyone under this manager"
+    on Employees.ReportsTo (6 levels; 27 employees reached from the top, 2 in a planted loop).
+    Series 2 · 20 chose how to store a tree and Series 4 · 05 walks the graph and guards the loop;
+    here it is one line. The product-supplier pairs of Series 1 · 20 are the same multi-valued
+    shape, but the order line does not say which supplier it came from: named, not built (72).
+
+    Boundary: Data Warehousing loads, queries and runs the star at scale, its bridge included.
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star): the order-line fact and
+    dim_employee from their Series 1 views over northwind_co_s, plus a bridge built from Company
+    S's EmployeeTerritories, with Territories and Region for the territory dimension. northwind_co_s
+    is read, never changed; the new rep of YOUR TURN is a row the learner adds to their own model
+    in practice.*, then reloads the star.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - EmployeeTerritories: 45 rows, 9 employees, 21 of the 30 territories; 15 territories shared
+        (by 2 to 5 employees; 39 of the 45 rows are on shared ones). Every employee covers exactly
+        5 territories, in 2 to 4 of the 4 regions. No pair repeats.
+      - The 9 employees with territories are the 9 who take orders: today no sale falls outside the
+        bridge.
+      - Revenue, every order line: 15,017,031.15. Through the bridge with no weights: 75,085,155.77,
+        exactly five times. With a weight of 1/5 on each row: 15,017,031.15 again.
+      - Show first: Ravi Keller, 1,503 orders, 2,262,633.06, five territories (Copenhagen, Lyon,
+        Munich, Rotterdam, Seville) in all 4 regions.
+      - Lyon, shared by 5 employees: 8,036,616.30 in the impact report, 1,607,323.26 allocated;
+        58,342.30 was shipped to Lyon, on 31 orders.
+      - 55.6% of revenue ships to cities that are no territory at all: the order's ship city cannot
+        stand in for a territory.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally,
+    never as a quiz.
+      - A fact row that belongs to several dimension rows: a bridge, or what else — 34,785 views
+        over 9 questions.
+          "How to solve this? Use a bridge table?" (10,309)
+          "How to handle Bridge table in Star Schema" (7,771)
+          "Many to Many relationship between dimensions in a DW - The better modeling?" (2,990)
+        HERE, the core: employee to territory through the bridge, the five-fold total, the weight.
+      - Many-to-many in a BI tool's model (SSAS, Power BI) — 6,375 views over 3 questions.
+          "SSAS many to many dimension hierarchy" (2,545)
+          "Power BI Report with Bridge Table" (2,190)
+        HERE, one line: a tool's many-to-many setting is this bridge, and whether it weights is the
+        same decision.
+      - A bridge whose links change over time — 2,595 views over 1 question.
+          "Data Warehouse - Slowly Changing Dimensions with Many to Many Relationships" (2,595)
+        HERE, one line: dated bridge rows, half-open as in 35; Company S's coverage has no dates.
+      Left out: the junction table of an application database (its key, joins through it, ORMs),
+      89,370 views over 21 questions: Series 1 · 20 and Learn SQL. A list of values kept in one
+      column, 155,778 views over 6 questions (the top one, "SQL: multi valued attributes",
+      101,148): Series 1 · 20 and 25.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate 1 · 20 (a many-to-many gets a table of its own) and 15 (revenue adds up across
+        employees) in a line each.
+      3: one employee first, Ravi Keller and his five territories; then all nine.
+      7: the weighted and impact reports part on every shared territory, and the totals show it:
+        75,085,155.77 against 15,017,031.15. Coverage and delivery part on Lyon.
+      10: "how can Lyon have 1.6 million when 58,342.30 was shipped there?" must survive: a
+        territory here is coverage, and the lesson says so before the number appears.
+      74: the surprise: through the bridge, revenue is exactly five times the company's. Its own
+        moment: predict, run, then why.
+      79: the allocation is an assumption the business owns; equal shares are the default, said as
+        a default.
+      K: 15 owns additivity and 1 · 20 the junction table; the hierarchy bridge is named here, and
+        2 · 20 and 4 · 05 own trees and the walk.
+
+    YOUR TURN: build bridge_employee_territory with an allocation factor, report revenue by
+    territory weighted (it must total 15,017,031.15) and the impact report beside it, labelled as
+    not to be summed. Then add a new rep to their own model who sells before being given any
+    territory, reload, watch the weighted total fall short, and decide where that revenue goes (an
+    "Unassigned" territory row, say) so the check passes again.
+    CARDS: the bridge table and the multi-valued dimension; why the plain join inflates the total;
+    weighted report against impact report; who owns the weights; coverage against delivery.
+    Scenarios both ways.
+    CHECKS this episode adds to series3.sql, in words: revenue allocated to territories adds up to
+    the company's revenue; each employee's weights add up to 1; every employee with sales has at
+    least one bridge row.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:reconciles
       build:star
       cards
       dataset: northwind:star
-      check suite: series3/StarChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

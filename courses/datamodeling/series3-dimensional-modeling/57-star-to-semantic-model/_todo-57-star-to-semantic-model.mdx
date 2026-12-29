@@ -1,0 +1,177 @@
+---
+title: "From Star to Semantic Model — Relationships, Measures and One Definition of Revenue"
+description: "TODO — one sentence, written from THE SITUATION beat below, not from the topic."
+topic: "learn-data-modeling"
+tags: []
+level: "advanced"
+module: "series3-dimensional-modeling"
+order: 57
+published: false
+---
+
+{/* ==========================================================================
+    BOILERPLATE — not written yet. Everything below is the brief for whoever
+    writes it. Delete these comments as each beat is filled in.
+
+    The track-level method (the modelling loop, the proofs, how an episode is
+    practised — working file, one checks file per series, Anki cards — and which
+    DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
+    Read that header first — it is the argument this lesson is one instance of.
+
+    WHY THIS EPISODE, SPECIFICALLY
+    GOAL: put ONE definition of each business measure on top of the star, with the relationships and
+    grains that make it right, so every report gets the same revenue.
+    MODELS: the semantic model (relationships, measures, hierarchies); a measure vs a column; the
+    grain a measure is computed at; additive, semi-additive and non-additive measures; role-playing
+    relationships, one active path at a time.
+    BUILDS ON: Series 3 · 15 (grain and additivity), 25 (role-playing dates) and 45 (conformed
+    dimensions).
+
+    FOUR HONEST REVENUES. Company S has four defensible totals, and a semantic model gives ONE of
+    them the name Revenue and the others names of their own: every order line, without cancelled
+    orders, shipped orders only, invoiced. The learner decides which is Revenue, and why. Two of
+    them part for a reason worth a line: 188 orders are marked Shipped but carry no ShippedDate and
+    no invoice (275,698.44 of revenue), so "shipped" by status and "shipped" by date are not the
+    same set of orders.
+
+    MARGIN WITH TODAY'S COST. Products.UnitCost has no history, so a margin computed with it makes
+    old lines look sold below cost. The measure is labelled "margin at today's cost", or not built;
+    the lesson says which and why (checklist 79). A cost history is a Type 2 question the learner
+    already met in 35.
+
+    THE GRAIN OF A MEASURE. Average order value is one number per order and another per line: the
+    grain the measure is computed at decides it. That is the most-asked confusion below.
+
+    ROLE-PLAYING: order date, required date and shipped date all relate to the one date dimension,
+    one path active at a time, and each measure names the date it uses. Non-additive measures
+    (distinct customers, a ratio) are computed from the base rows, never summed across rows.
+
+    BUILT AS SQL: views, and one view of measures that the checks read, so no BI tool is needed. A
+    BI tool's model makes the same decisions in its own screens; say so in a line (checklist 78).
+
+    northwind_co_dw_s.fact_order sums to yet another figure. It is not opened here: it is the answer
+    key until 60 (curriculum.yaml, NEVER THE ANSWER KEY).
+
+    THE CHECKS this episode adds to courses/datamodeling/checks/series3.sql (check:reconciles,
+    check:answers), reading the learner's measures view, never their tables: Revenue equals the
+    source total of the definition the learner named, and each of the other three named revenues
+    equals its own source total; the average order value per order equals that revenue over the
+    count of its orders, not the average of the lines; the margin's name says which cost it uses,
+    and its value equals the source computed with today's UnitCost; the distinct customer count
+    equals the source's, not a sum of counts per year or per category.
+
+    THE DATA — WHICH, AND HOW. The learner's reconciled star (schema star) and, for the reference
+    figures, northwind_co_s. Never northwind_co_dw_s. Not their_star of 25 and 30 either: it is the
+    anti-example, built to be judged, and with no order number it cannot carry a measure per order
+    (its 10,000 orders fall into 9,107 day x customer groups).
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - Revenue (Quantity x UnitPrice x (1 - Discount), summed): every order line 15,017,031.15;
+        without cancelled orders 14,754,634.63; shipped orders only (Status Shipped, 9,720 orders)
+        14,603,075.49; invoiced (Invoices.Amount, 9,532 invoices) 14,327,382.57.
+      - Margin with today's UnitCost, revenue minus Quantity x UnitCost on every order line:
+        2,947,680.92 (2,895,256.59 without cancelled orders). 694 order lines are sold below the
+        product's current cost after their discount; 408 of them already at list price. 387 of the
+        694 are from 2020, 6 from 2024. UnitPrice - UnitCost runs from 1.93 to 24.29 today.
+      - Average order value: 1,501.70 per order, 595.13 per line.
+      - Orders by channel: Sales rep 3,749, Web 2,765, Phone 2,485, EDI 1,001.
+      - Distinct customers: 119 with orders. Counted per order year 85, 89, 91, 99, 94: 458 if
+        summed. Counted per category and summed: 845. Per customer country they do add up to 119,
+        since a customer has one country.
+      - Role-playing, the same orders (those with a ShippedDate): 2024 revenue is 3,156,877.31 by
+        order date and 3,190,371.64 by shipped date; 118 orders were shipped in a later year than
+        ordered.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Measure or calculated column, and a measure's grain (the sum or average of a measure) —
+        127,210 views over 10 questions.
+          "How to divide each row of a calculated column by the total of another calculated column?"
+            (28,592)
+          "Average of a Measure in DAX" (17,988)
+        HERE: the average order value at two grains.
+      - Relationships: the one side and the many side, direction, one active path — 119,070 views
+        over 6 questions.
+          "Get 'not allowed for columns on the one side of a many-to-one relationship' errors"
+            (53,176)
+          "USERELATIONSHIP function can only use the two columns references participating in
+            relationship" (25,747)
+          "You can't create a direct active relationship between A and B because that would
+            introduce ambiguity" (12,008)
+        HERE: role-playing dates, one active path.
+      - Measures that do not add up: distinct counts, year to date — 67,159 views over 2 questions.
+          "Creating a Measure that returns DISTINCT COUNT by Country and Brand in Power BI" (44,299)
+        HERE: distinct customers per year add up to 458, the company has 119.
+      - What a measure is in a star — 8,597 views over 1 question.
+          "What is exactly a measure in star schema in data warehouse design?" (8,597)
+        HERE: the opening.
+      Almost all of it is asked in Power BI's words. The lesson answers the modelling question in
+      SQL views, names no tool, and says that a BI tool makes the same decisions.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate additivity (15) in a line.
+      7: the four revenues are where definitions disagree: run them side by side.
+      10: "why is the margin negative on 694 lines?" must survive: today's cost, and on 286 of them
+        the discount as well.
+      74: the surprise: one word, four numbers. Its own moment.
+      78-79: the request in business words, "what is our revenue?", and the honest label on the
+        margin.
+      K: 15 owns additivity; this one defines measures on it and does not teach it again.
+
+    YOUR TURN: write the measures view on the learner's star: one Revenue, the other three
+    definitions under names of their own, margin labelled with the cost it uses, average order value
+    at the order's grain, and every measure reconciled with the same figure computed from
+    northwind_co_s.
+    CARDS: measure or column; the grain of a measure; additive, semi-additive, non-additive; one
+    active relationship; one name, one definition.
+
+    HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
+      check:reconciles
+      check:answers
+      build:star
+      cards
+      dataset: northwind:star
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
+      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work where this bites. Never a definition.
+    The hook in the episode title is the one-line version of this paragraph. */}
+
+TODO
+
+## TODO — the decision
+
+{/* BEAT 2 — the modeling choice itself, on the learner's own Northwind star.
+    NAME THE ALTERNATIVES YOU DID NOT PICK, and why. The alternatives are the lesson;
+    a single option presented as obvious teaches a rule instead of judgement. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The learner proves it: the YOUR TURN decision in their
+    working file, and the checks it adds to the series suite (or the tab, where none).
+    If this beat cannot be written, the episode is not ready to be written. */}
+
+TODO
+
+## Your turn
+
+{/* The ONE decision the learner makes in their working file — the YOUR TURN line above.
+    One paragraph and the command that runs the checks. Nothing to install. */}
+
+TODO
+
+## What it costs you
+
+{/* BEAT 4 — every modeling choice is a trade. What does this buy, and what will
+    it cost in eighteen months? An episode that presents a choice as free is the
+    academic reflex this track exists to avoid. */}
+
+TODO

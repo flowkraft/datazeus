@@ -14,28 +14,153 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: keep the order number in the fact, and give stray flags one small home.
-    MODELS: degenerate dimension, junk dimension.
-    BUILDS ON: Series 3 · 10 — the fact built there already carries the order number; this names why.
+    GOAL: keep the order number in the fact, with no table of its own, and give the sale's stray
+    flags one small home.
+    MODELS: the degenerate dimension (Kimball: a dimension key with no dimension table); the junk
+    dimension (low-cardinality flags and indicators of the transaction, collapsed into one small
+    dimension); what is a flag of the sale and what is an attribute of a dimension row.
+    BUILDS ON: Series 3 · 10 (the fact built there already carries the order number: this names
+    why) and 05 (the grain, one row per product on an order). Restate the grain in a line.
 
-    Your turn, on the shipped main.fact_sales: can it count orders? (It cannot — no order number.)
-    Card: a dim_order with one row per order and nothing but the id — what does it cost?
-    Build a junk dimension from shipped / discounted / discontinued and count its real combinations.
+    IT OPENS ON THE SAME STAR SOMEBODY ELSE BUILT as 25: their_star, built on screen from
+    northwind_co_s by the CREATE TABLE ... AS statements written out in 25's brief. Reuse them
+    exactly, nothing added (a learner who starts here runs them first). 25 judged its calendar;
+    this lesson judges its fact.
 
-    YOUR TURN: keep the order number in the fact, and give the stray flags one junk dimension.
-    CARDS: degenerate and junk dimensions; what the shipped star lost by having no order number.
+    WHAT IS WRONG WITH THEIR FACT: their_star.fact_sales is summed to day x customer x product,
+    and the order number is gone. It looks like the order-line grain and is not:
+      - 25,091 rows for 25,233 order lines: in 140 rows two or more orders (282 in all, at most 3
+        in one row) are added together.
+      - Its revenue matches the source to the last digit (15,017,031.1535), and its quantity too
+        (955,168). Every total reconciles, which is why nobody noticed (checklist 10: "it
+        reconciles, so what is wrong?" must survive).
+      - "How many orders?" has no answer. The best guess, distinct day x customer, gives 9,107, not
+        10,000: on 819 customer-days one customer placed two or more orders (1,712 orders, up to 4
+        in one day).
+      - Show the first such row first (checklist 3): 2020-01-03, customer JUNIP, product 56,
+        quantity 110, revenue 1,301.52. In the source it is two orders, 10 and 11, of 43 and 67
+        units, both Shipped, both taken by a sales rep.
+      - No status, no channel: the 175 cancelled orders' 262,396.52 is inside their revenue, and
+        nothing in their star can take it out.
+    That is the missing degenerate dimension, and the missing junk dimension, found in somebody
+    else's work. Judge it fairly (Series 1 · 57's rule): summing to the day saved 142 rows; it cost
+    every question about orders.
+
+    THE DECISION, DEGENERATE: the order number lives IN the fact, as a plain column with no table.
+    Not picked:
+      - a dim_order with one row per order and nothing but its number: 10,000 rows (one per 2.52
+        fact rows), a join that adds nothing; the order's real descriptions (customer, employee,
+        shipper, date) are dimensions already;
+      - dropping it: their_star.
+    With it, "how many orders" is COUNT(DISTINCT order number) = 10,000, and the number is half of
+    the fact's key (15).
+
+    THE DECISION, JUNK: what is left of the order once its dimensions are taken out is a few
+    low-cardinality flags of the sale: the order's status (3 values, Orders.Status), its channel
+    (4, Orders.Channel) and whether the line was discounted (2). The curriculum's "shipped?" is one
+    value of status, so status carries it. One junk dimension of their real combinations: here all
+    24 occur, so it is 24 rows, and the fact carries one key to it. Not picked:
+      - three text columns on the fact (25,233 rows repeating words, and a fact that is no longer
+        only keys and numbers);
+      - three tiny dimensions (three keys on every fact row for 9 values in all);
+      - leaving them out (their_star, above).
+    Built from the real combinations or from every possible one: here both give 24. They part the
+    day a new combination appears: the full set already has its row; the other needs the load to
+    add it (ETL & Data Pipelines'). Name it in a line.
+    DISCONTINUED IS NOT A JUNK FLAG: it describes the product (6 of 80 products, 272 order lines),
+    not the sale, so it belongs on dim_product. The curriculum lists it beside the flags; the lesson
+    uses it as the counter-example: a flag that already has a home.
+
+    THE COST (beat 4): status changes after the line is loaded (Open, then Shipped or Cancelled).
+    star.sql rebuilds from the top, so the junk key is today's status; a fact loaded once and kept
+    would have to re-point it, or leave the journey to 20's accumulating snapshot.
+
+    THE CHECKS IT ADDS to courses/datamodeling/checks/series3.sql (in words), read through the
+    learner's view of the order lines, now with the order's status and channel:
+      - "The star can count orders": 10,000.
+      - "A cancelled order can be told from a shipped one": order lines by status, Cancelled 440,
+        Open 257, Shipped 24,536.
+
+    Boundary: Data Warehousing queries degenerate and junk dimensions at scale; tools that build
+    cubes over them are its subject too. Loading a junk dimension as new combinations arrive is
+    ETL & Data Pipelines'.
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star): the order number already in
+    fact_sales (10), a junk dimension built in star.sql from their Series 1 views of orders and
+    order lines (status and channel are the order's, the discount the line's). their_star,
+    built from northwind_co_s by 25's statements, is the deliberately flawed comparison, never a
+    reconciliation source. northwind_co_s is read, never changed.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - their_star.fact_sales: 25,091 rows for 25,233 lines; 140 rows add 2 or 3 orders (282
+        orders); revenue 15,017,031.1535 and quantity 955,168, equal to the source's.
+      - Orders: 10,000; distinct day x customer: 9,107 (819 customer-days with 2 or more orders,
+        1,712 orders in them, at most 4).
+      - With the order number: 25,233 rows, a primary key on (order number, product) accepted,
+        10,000 distinct orders.
+      - Status by orders and lines: Cancelled 175 and 440, Open 105 and 257, Shipped 9,720 and
+        24,536. Cancelled revenue 262,396.52; revenue without it 14,754,634.63.
+      - Channel by orders: Sales rep 3,749, Web 2,765, Phone 2,485, EDI 1,001.
+      - Discount: 12,559 discounted lines, 12,674 not (rates 0, 0.05, 0.10, 0.15).
+      - Junk combinations: 24 possible (3 x 4 x 2), 24 occur; every line finds its row, revenue
+        unchanged.
+      - Discontinued: 6 products, 272 lines in 268 orders.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - The order number: a dimension with one row per fact row, or a column on the fact? — 15,420
+        views over 6 questions.
+          "Fact and Dimension Tables: One-to-One Relationship" (5,795)
+          "How do I handle this scenario related to degenerate/fact dimension in SSAS cube?"
+            (5,052)
+          "star schema design - one column dimensions" (2,944)
+        HERE, the core: dim_order would hold 10,000 rows of nothing; their_star shows the price of
+        dropping it.
+      - Junk dimensions: what goes in, and how the fact joins it — 1,733 views over 4 questions.
+          "Mini/Junk Dimension Advice" (930)
+          "How to Join a Fact Table to Junk Dimension" (561)
+          "How can we connect a junk dimension to the whole dimensional model without snowflaking
+            or increasing the size of one of the dimensions?" (146)
+        HERE: 24 rows, one key on the fact; Discontinued stays on dim_product.
+      The key's own list is almost all off-topic (degenerate triangles, matrices, trees); both
+      groups were found by hand among the few on-topic questions. Keep the lesson short and on the
+      data.
+      Left out: "Poor Performance of Mondrian w/ Degenerate Dimensions" (2,528): one tool's speed,
+      Data Warehousing's.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate the 05 grain in a line: their fact claims it and does not have it.
+      3: the JUNIP row on 2020-01-03 first, orders 10 and 11 behind it, then the 140.
+      7: their fact and the learner's agree on every total; they part on "how many orders" (9,107
+        against 10,000) and on "without the cancelled ones". Run both on both stars.
+      10: "it reconciles, so what is wrong?" must survive: reconciliation checks the totals, not
+        the grain.
+      72: no dim_order and no mini-dimension machinery: the order number is a column, the flags
+        one small table.
+      K: their calendar was 25's; the fact's key 15's; the four revenues 57's (here only: their
+        star cannot drop the cancelled orders).
+
+    YOUR TURN: keep the order number in your fact and give the sale's flags (status, channel,
+    discounted) one junk dimension; then answer "how many orders?" on your star and on their_star,
+    and say why theirs cannot.
+    CARDS: degenerate and junk dimensions; what a dim_order with only the number would cost; a flag
+    of the sale or an attribute of a dimension (Discontinued). Scenario: "every total reconciles,
+    yet the order count is wrong" -> what the star lost.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:answers
       build:star
       cards
       dataset: northwind:star
-      check suite: series3/StarChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

@@ -14,29 +14,213 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: build a calendar table, and use one date dimension in several roles.
-    MODELS: dim_date, fiscal attributes, role-playing views, time of day kept separate.
-    BUILDS ON: Series 1 · 10 — ShipVia was a role name for Shippers; these are role names for dates.
+    GOAL: build a calendar table that has every day a report can ask about, and use that one date
+    dimension in several roles.
+    MODELS: the date dimension (generated, never typed, never taken from the data), its key, its
+    attributes (ISO week, quarter, weekday, the fiscal columns a business adds), its special rows;
+    role-playing dimensions (order date, required date, ship date); time of day kept out of it.
+    BUILDS ON: Series 3 · 20 (the accumulating snapshot carries three dates; the 468 orders with no
+    ship date point at "Unknown" or "Not applicable" rows) and Series 1 · 10 (ShipVia was a role
+    name for a shipper; these are role names for dates). Restate both in a line.
 
-    Generate dim_date for the whole Northwind range (2022-12 to 2024-06) — never type the rows.
-    Your turn, on the shipped main.dim_time: which days are missing, and which report breaks?
-    Your turn: the one line that joins the accumulating snapshot to dim_date as "ship date".
-    Boundary: Data Warehousing, Series 1 · 40 uses the date dimension for analysis.
+    IT OPENS ON A STAR SOMEBODY ELSE BUILT (owner, 2026-12-29; curriculum.yaml, Series 3, THE STAR
+    SOMEBODY ELSE BUILT): small, deliberately flawed, built from Company S in plain sight by a few
+    CREATE TABLE ... AS statements. Judging a star you did not design is a real work situation. The
+    lesson runs these statements on screen, in the learner's own database, beside their star
+    (schema their_star; 30 reuses it unchanged):
 
-    YOUR TURN: generate dim_date for the whole range and join it as order date, required date and ship date.
-    CARDS: why a calendar table beats date functions; role-playing; time of day kept out of dim_date.
+      DROP SCHEMA IF EXISTS their_star CASCADE;
+      CREATE SCHEMA their_star;
+
+      CREATE TABLE their_star.dim_date AS
+      SELECT DISTINCT CAST("OrderDate" AS date)              AS date_key,
+             CAST(EXTRACT(YEAR    FROM "OrderDate") AS int)   AS year,
+             CAST(EXTRACT(QUARTER FROM "OrderDate") AS int)   AS quarter,
+             CAST(EXTRACT(MONTH   FROM "OrderDate") AS int)   AS month
+      FROM northwind_co_s."Orders";
+
+      CREATE TABLE their_star.dim_customer AS
+      SELECT "CustomerID" AS customer_key, "CompanyName" AS company_name, "Country" AS country
+      FROM northwind_co_s."Customers";
+
+      CREATE TABLE their_star.dim_product AS
+      SELECT p."ProductID" AS product_key, p."ProductName" AS product_name,
+             c."CategoryName" AS category
+      FROM northwind_co_s."Products" p
+      JOIN northwind_co_s."Categories" c ON c."CategoryID" = p."CategoryID";
+
+      CREATE TABLE their_star.fact_sales AS
+      SELECT CAST(o."OrderDate" AS date) AS date_key,
+             o."CustomerID"              AS customer_key,
+             d."ProductID"               AS product_key,
+             SUM(d."Quantity")           AS quantity,
+             SUM(d."UnitPrice" * d."Quantity" * (1 - d."Discount")) AS revenue
+      FROM northwind_co_s."Orders" o
+      JOIN northwind_co_s."Order Details" d ON d."OrderID" = o."OrderID"
+      GROUP BY 1, 2, 3;
+
+    Run exactly as written, as scratch tables, on PostgreSQL 16.2: 1,818, 120, 80 and 25,091 rows.
+    Each mistake is one people make, and each is judged by the episode that owns it: here the
+    calendar made from the days that have orders; in 30, the fact with no order number. Their keys
+    are the source's own and their tables have no primary keys: not judged in either lesson (10
+    and 35 own those). Never a reference answer: the learner's star reconciles with
+    northwind_co_s, and northwind_co_dw_s stays closed until 60.
+
+    WHAT IS WRONG WITH THEIR CALENDAR, found by using it in a role it was not built for:
+      - It has holes: 1,818 of the 1,827 days of 2020-2024. Nine days had no order, scattered
+        (orders come in on every day of the week), so nobody sees them missing.
+      - It ends at the last order: the required dates run to 2025-01-14.
+      - Joined as SHIP date: 31 shipped orders fall out of an inner join (shipped on a missing day).
+        "Orders shipped per year" loses 12 in 2020, 7 in 2021, 4 in 2022, 8 in 2024.
+      - Joined as REQUIRED date: 165 orders have no row, 38 on missing days and 127 due in January
+        2025. "Orders due in 2025" says 0; the orders say 127.
+      - A daily sales report can never show the 9 days with nothing sold: there is no row to put
+        the zero on.
+
+    THE DECISION: generate the calendar, every day of a fixed range that covers every role, never
+    from the data. Here 2020-01-01 to 2025-12-31, whole years: 2,192 rows, in which every order
+    date, required date, ship date, stock movement and sales target month finds its row.
+    THE ALTERNATIVES NOT PICKED:
+      - No table at all: the date on the fact and date functions in every report. Fine for "by
+        month"; but every report re-derives weeks and quarters, and nothing holds a fiscal year, a
+        holiday or a "Not applicable".
+      - The days from the data: their_star's, above.
+      - Minutes inside the date table: see TIME OF DAY.
+
+    THE KEY: the date itself, a YYYYMMDD integer, or a meaningless surrogate. Kimball's exception:
+    the date dimension may have a meaningful key, because the calendar never changes. Pick the
+    integer: it sorts and reads like a date, and it has room for 20's special rows (0 and -1),
+    which a DATE column can only fake with a sentinel date (1900-01-01) that then poisons every
+    "days to ship". The learner may pick otherwise and say why.
+
+    THE ATTRIBUTES, computed once in the table, never in reports: year, quarter, month, month name,
+    ISO year and ISO week, weekday, weekend flag. Company S's data names no fiscal year and no
+    holidays: they are columns a business adds, filled from its own rule or list; the lesson shows
+    where they go and invents no rule for Company S.
+    CHECK BEFORE SAYING IT (checklist 10-11), all measured on PostgreSQL 16.2:
+      - generate_series over dates returns timestamp with time zone: cast each value to date.
+      - EXTRACT returns numeric: cast to int.
+      - ISO weeks are not calendar years: 2021-01-01 is in ISO week 53 of 2020, and 2024-12-30 and
+        2024-12-31 are in week 1 of 2025. Pair ISOYEAR with WEEK, never YEAR with WEEK: 11 days of
+        2020-2025 have an ISO year that is not their calendar year.
+
+    ROLE-PLAYING: one table, three roles. Three views over dim_date with renamed columns (order
+    date, required date, ship date), or one alias per role in the query. Joining the calendar ONCE
+    for two roles asks for orders shipped the day they were placed: 0 rows, because every order
+    takes 2 to 24 days. That empty result is the moment the roles click. The 468 orders with no
+    ship date join through their special rows (20's decision), so all 10,000 stay.
+
+    TIME OF DAY: Orders carry no time (all 10,000 at midnight); WebOrders.ReceivedAt has minutes on
+    all 2,765 web orders (08:00 to 17:59). Minutes in dim_date would make 2,192 x 1,440 =
+    3,156,480 rows; a separate time-of-day dimension is 1,440, or the timestamp stays on the fact.
+    One line here; Series 4 · 10 models that series.
+
+    THE CHECKS IT ADDS to courses/datamodeling/checks/series3.sql (in words), read through the
+    learner's calendar view (date, year, quarter, month, ISO year, ISO week, weekday) and the order
+    pipeline view from 20:
+      - "The calendar has no holes": one row per day from its first day to its last.
+      - "Every order finds its dates": order, required and ship date (or its special row) for all
+        10,000.
+      - "Orders due in January 2025": 127.
+      - "1 January 2021 is in week 53 of 2020."
+
+    Boundary (2026-12-14): Data Warehousing, Series 1 · 40 USES a ready-made date dimension for time
+    analysis; this episode DESIGNS one. A dbt seed or macro that generates it is Transforming Data
+    with dbt's.
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star): dim_date generated in star.sql,
+    joined to their fact_sales and the order pipeline in three roles. their_star, built on screen
+    from northwind_co_s by the statements above, beside it. northwind_co_s is read, never changed;
+    northwind_co_dw_s is never opened.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - their_star: dim_date 1,818 rows (2020-01-01 to 2024-12-31), dim_customer 120, dim_product
+        80, fact_sales 25,091.
+      - The 9 missing days: 2020-02-01, 2020-02-28, 2020-03-15, 2020-06-04, 2021-06-27, 2021-12-17,
+        2022-06-27, 2024-01-15, 2024-09-02 (a Saturday, two Sundays, three Mondays, a Thursday, two
+        Fridays). Ship dates on them: 31 orders (8 on 2020-02-28, show that day first).
+      - The roles' ranges: order 2020-01-01 to 2024-12-31; required 2020-01-15 to 2025-01-14;
+        shipped 2020-01-04 to 2024-12-29, 468 with none.
+      - Through their dim_date: 31 shipped orders and 165 required dates without a row (127 in
+        January 2025). Orders shipped per year through it: 1,574, 1,747, 1,936, 2,149, 2,095;
+        from the orders: 1,586, 1,754, 1,940, 2,149, 2,103.
+      - The learner's dim_date, 2020-2025: 2,192 rows, 0 order, required or ship dates missing, 0
+        stock movements or target months missing. 127 orders placed in December 2024 are due in
+        2025.
+      - Time of day: 0 of 10,000 order dates have a time; 2,765 of 2,765 web orders do.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - How do I build a calendar table, with every day, far enough ahead? — 314,031 views over 24
+        questions.
+          "How to create a Calendar table for 100 years in Sql" (161,879)
+          "How to populate calendar table in Oracle?" (37,895)
+          "How to create a calendar table (date dimension) in pandas" (29,222)
+        HERE, the core: generated with generate_series, never from the data, over a range that
+        covers every role; their_star shows the other way.
+      - Why a date table at all, and what is its key? — 94,474 views over 4 questions.
+          "Time and date dimension in data warehouse" (53,466)
+          "Using a DATE field as primary key of a date dimension with MySQL" (30,960)
+          "Surrogate key for date dimension?" (6,632)
+        HERE: the attributes and the special rows a date column cannot hold; the YYYYMMDD key.
+      - Several dates on one fact: one date table, joined several times — 34,775 views over 10
+        questions.
+          "Multiple Joins from one Dimension Table to single Fact table" (10,282)
+          "I have 3 tables with dates to which I want to join to a date dimension table but it is
+            returning many duplicates with left joins" (5,019)
+          "Less data in cube than in fact table: Facts with corresponding member in all of the
+            role-playing Date-Dimensions are considered only" (1,983)
+        HERE: the three role views, the empty one-join result, and their_star losing 31 shipped
+        orders for want of a row.
+      - ISO weeks, fiscal years, working days — 26,732 views over 5 questions.
+          "How to calculate iso_week_start_date and iso_week_end_date for date dimension?" (12,235)
+          "GCP BigQUery Calendar Table - Fiscal Year and Month" (6,619)
+          "Calculating working days including holidays between dates without a calendar table in
+            oracle SQL" (4,524)
+        HERE, one line each: ISOYEAR with WEEK (2021-01-01 in week 53 of 2020); fiscal and holiday
+        columns are the business's rule, kept in the table.
+      - Time of day: in the date table or not? — 18,865 views over 6 questions.
+          "date/time dimension" (6,035)
+          "Generate a calendar table with hours of the day using SQL Server 2012" (5,056)
+          "Time of the day dimension" (3,155)
+        HERE, one line: 3,156,480 rows against 2,192 + 1,440.
+      Left out: snowflaking the date table (2,296 over 2): Series 3 · 32. A NULL date in a fact
+      (SSAS questions): Series 3 · 20. Dropped as off-topic: "Role Playing Game" titles and web-page
+      calendar widgets (PHP, jQuery, JavaScript).
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate 20's special rows and Series 1 · 10's role name in a line each.
+      3: their_star's dim_date on one missing day first (2020-02-28, 8 orders shipped that day, no
+        row), then the 31 and the 165.
+      7: their calendar and the generated one agree on every order date; they part on ship dates,
+        required dates and the days with no sale. Run the same report through both.
+      10-11: generate_series's type, EXTRACT's numeric, ISO week 53: checked on PostgreSQL 16.2.
+      74: the surprise: a calendar that looks complete (no order date is missing from it) loses
+        orders the moment it plays another role. Its own moment, told forward.
+      K: the special rows' meaning is 20's; the missing order number in the same star is 30's;
+        snowflaking 32's; one active role in a BI tool 57's.
+
+    YOUR TURN: generate dim_date for 2020 to 2025 in star.sql (with the special rows 20 needs) and
+    join it as order date, required date and ship date; then run "orders due per month" through
+    their_star.dim_date and through yours, and name the 127 orders theirs cannot place.
+    CARDS: why a generated calendar beats date functions and beats the days in the data; the date
+    key; role-playing; ISO week vs calendar year; time of day kept out of dim_date. Scenario: "a
+    report of sales per day shows no zero days" -> where the calendar came from.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:answers
       build:star
       cards
       dataset: northwind:star
-      check suite: series3/StarChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

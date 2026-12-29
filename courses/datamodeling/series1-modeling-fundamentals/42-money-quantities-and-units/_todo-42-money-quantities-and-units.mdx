@@ -1,0 +1,178 @@
+---
+title: "Money, Quantities & Units — Decimal or Float, Which Currency, and Where Rounding Happens"
+description: "TODO — one sentence, written from THE SITUATION beat below, not from the topic."
+topic: "learn-data-modeling"
+tags: []
+level: "beginner"
+module: "series1-modeling-fundamentals"
+order: 42
+published: false
+---
+
+{/* ==========================================================================
+    BOILERPLATE — not written yet. Everything below is the brief for whoever
+    writes it. Delete these comments as each beat is filled in.
+
+    The track-level method (the modelling loop, the proofs, how an episode is
+    practised — working file, one checks file per series, Anki cards — and which
+    DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
+    Read that header first — it is the argument this lesson is one instance of.
+
+    WHY THIS EPISODE, SPECIFICALLY
+    GOAL: choose the types and the rules that keep money, quantities and units right: exact
+    decimals, ONE place where rounding happens, and the currency and the unit kept as data.
+    MODELS: DECIMAL(p, s) vs floating point, the rounding rule and where it is applied (per line or
+    per document), the amount with its currency beside it, the rate of the day as a point-in-time
+    fact, the unit of measure as data.
+    BUILDS ON: Series 1 · 40 (types as decisions; this is where the wrong one costs money), 30 (the
+    rate of the day is copied, like the price) and 32 (the invoice total is stored, so its rounding
+    is frozen with it).
+
+    THE ROUNDING RULE IS A BUSINESS RULE, NOT A TYPE. Company S's invoices round every line to the
+    cent, then add. Rounding the order's exact total instead gives another amount on 884 invoices.
+    Neither is wrong; the model says which, in one place, or two reports disagree by a cent forever.
+    Order 34 shows it on two lines: 349.095 and 327.6075 round to 349.10 and 327.61, so the invoice
+    says 676.71, while the order's exact 676.7025 rounds to 676.70.
+
+    FLOATING POINT on the real ledger: summed as numeric, all order lines come to 15,017,031.1535.
+    Summed as double precision, 15017031.153499914 in order-number order and 15017031.153500136 in
+    the reverse order: the same rows, two totals, neither the ledger. 8,012 of the 25,233 line
+    amounts are not the exact decimal in double precision (order 5's 272.47 comes out as
+    272.46999999999997). Show it once, then never again: money is DECIMAL with a scale the business
+    decides.
+
+    ROUND, CHECKED ON POSTGRESQL 16.2 (checklist 10-11): round() on numeric rounds a half away from
+    zero (0.125 to 0.13, 2.5 to 3, -2.5 to -3). round() on double precision rounds a half to even
+    (2.5 to 2, 3.5 to 4) and takes no second argument: round(x, 2) on a double precision is an error
+    ("function round(double precision, integer) does not exist"). That error answers the
+    most-viewed question below on this engine.
+
+    THE MONEY TYPE, CHECKED ON POSTGRESQL 16.2: it carries no currency. Its symbol and decimals come
+    from the lc_monetary setting, which is en_US.utf8 here (de_DE, en_GB and fr_FR are refused as
+    values), so every amount prints in dollars, '€12.50' is refused, and '12,50' is read as
+    1,250.00. It rounds to the cent on the way in ('0.005' becomes 0.01), and money divided by money
+    is double precision. So: DECIMAL with the currency in a column beside it.
+
+    THE CURRENCY. Company S sells in 21 countries and no column names a currency. The design: an
+    amount always travels with its currency; a sale in another currency keeps the rate of that day
+    with it (a point-in-time fact, 30) and is converted in one place. Built with rows the learner
+    adds; the lesson says the second currency is invented, and why (checklist 82).
+
+    UNITS in one decision, not a section: QuantityPerUnit keeps the unit in free text (10 different
+    texts with kg, g, ml and oz). A unit used in a calculation is data, a quantity and its unit, or
+    one fixed unit per product; a unit only shown can stay text. Stack Overflow asks little about it
+    (below).
+
+    THE CHECKS this episode adds to courses/datamodeling/checks/series1.sql, each reading the
+    learner's views, never their tables: FITS, every order line, invoice and freight loads with no
+    digit lost (a price keeps its four decimals, an invoice its cents); ANSWERS, the invoice total
+    of the learner's model equals Invoices.Amount on all 9,532 invoices; ANSWERS, no amount in the
+    learner's invoice view is double precision or money, and every amount has its currency beside
+    it.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed; the learner's types and rules
+    are in practice.*, and the check compares their invoice totals with Invoices.Amount. The second
+    currency and its rates are rows the learner adds to practice.*.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - Invoices: 9,532. Amount = the sum of the lines, each rounded to the cent, on all 9,532;
+        rounding the order's exact total differs on 884 of them, by at most 0.02 (570 by +0.01, 310
+        by -0.01, 3 by +0.02, 1 by -0.02). Amount excludes freight.
+      - All 25,233 order lines: exact 15,017,031.1535; rounded per order 15,017,034.28; rounded per
+        line 15,017,036.97. Invoiced orders only: 14,327,382.57.
+      - UnitPrice numeric(19,4), Discount numeric(8,4) with only 0, 0.05, 0.10 and 0.15,
+        Orders.Freight numeric(19,4), Invoices.Amount and Freight numeric(19,2). No price, cost or
+        freight uses more than two decimals, so a price's scale of 4 is room, not need.
+      - Customers in 21 countries, suppliers in 14, no currency column anywhere.
+      - QuantityPerUnit: 10 different texts on 80 products; kg on 19, g on 18, ml on 16, oz on 4.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Rounding: how ROUND behaves, and why two totals differ — 1,775,317 views over 9 questions.
+          "Rounding off to two decimal places in SQL" (1,307,326)
+          "Rounding to 2 decimal places in SQL" (208,175)
+        HERE: the 884 invoices. The totals differ because of where the rounding happens, and the
+        model decides where; and round(x, 2) needs numeric on PostgreSQL.
+      - Float or decimal for money, and what precision and scale — 1,486,445 views over 10
+        questions.
+          "Why not use Double or Float to represent currency?" (471,427)
+          "Which datatype should be used for currency?" (228,516)
+        HERE: the double precision sum of Company S's own lines, two totals for one ledger.
+      - The MONEY type — 209,053 views over 6 questions.
+          "In SQL how can I convert a money datatype to a decimal?" (80,014)
+          "When to use Money data or Decimal Data type in sql server to store costing values?"
+            (27,244)
+        HERE, one line: DECIMAL with the currency beside it, and why PostgreSQL's money type is not
+        that.
+      - Several currencies: what to store and when to convert — 16,325 views over 1 question.
+          "Multi currency - what to store and when to convert?" (16,325)
+        HERE: the currency design.
+      Left out: units of measure, which has no question in the survey's ranked list (one decision
+      and one line here, no more); rounding dates and times, which is writing queries, Learn SQL's
+      subject.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      3: one invoice whose two roundings differ, order 34, before the 884.
+      7: the two rounding rules disagree on 884 invoices: compare them there, never on an invoice
+        where they agree.
+      10-11: round() on halves, round(x, 2) on double precision, and the money type were run on
+        PostgreSQL 16.2 (above); the lesson's spec asserts each before a word is said.
+      74: the surprise: the double precision sum of five years of sales is not the ledger, and
+        changes with the order the rows are added in. Its own moment.
+      82: the second currency is invented, not loaded, and the lesson says so.
+
+    YOUR TURN: make the invoice total of the learner's model equal Invoices.Amount on all 9,532
+    invoices, with the rounding done in one place, and give every amount its currency.
+    CARDS: decimal or float; rounding per line or per document; an amount with its currency; the
+    rate of the day kept with the sale; a unit as data or as text. Scenarios both ways.
+
+    HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
+      check:fits
+      check:answers
+      build:schema.sql
+      cards
+      dataset: northwind:model
+      checks: courses/datamodeling/checks/series1.sql — this episode adds its checks there
+      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work where this bites. Never a definition.
+    The hook in the episode title is the one-line version of this paragraph. */}
+
+TODO
+
+## TODO — the decision
+
+{/* BEAT 2 — the modeling choice itself, on Northwind — the business, not the tables it happens to ship with.
+    NAME THE ALTERNATIVES YOU DID NOT PICK, and why. The alternatives are the lesson;
+    a single option presented as obvious teaches a rule instead of judgement. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The learner proves it: the YOUR TURN decision in their
+    working file, and the checks it adds to the series suite (or the tab, where none).
+    If this beat cannot be written, the episode is not ready to be written. */}
+
+TODO
+
+## Your turn
+
+{/* The ONE decision the learner makes in their working file — the YOUR TURN line above.
+    One paragraph and the command that runs the checks. Nothing to install. */}
+
+TODO
+
+## What it costs you
+
+{/* BEAT 4 — every modeling choice is a trade. What does this buy, and what will
+    it cost in eighteen months? An episode that presents a choice as free is the
+    academic reflex this track exists to avoid. */}
+
+TODO

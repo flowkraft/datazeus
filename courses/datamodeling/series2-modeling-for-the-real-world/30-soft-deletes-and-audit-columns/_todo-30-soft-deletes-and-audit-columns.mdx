@@ -14,32 +14,186 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: record when a row changed, know what soft delete breaks, and mark personal data.
-    MODELS: audit columns, soft delete, partial unique index, personal-data classification.
-    BUILDS ON: Series 1 · 52 — what absence means; deleted_at is absence with a timestamp.
+    GOAL: decide what the model records about its own rows (when each was written, changed or
+    hidden, and by whom), what a soft delete costs before choosing one, and which columns hold
+    personal data.
+    MODELS: system time (when a row was written, not when a fact was true); audit columns
+    (created_at, updated_at, updated_by) and their one writer; hard delete, soft delete
+    (deleted_at) and the business state that only looks like a delete; what soft delete breaks
+    (UNIQUE, foreign keys, every later query) and the partial unique index that repairs UNIQUE;
+    an audit trail (every change) against audit columns (the last one); classifying personal data.
+    BUILDS ON: Series 1 · 30 (the past kept on purpose, as a copy on the order line) and goes past
+    it: here the past is the row's own, when it was written, changed and hidden. Uses Series 1 · 52
+    (deleted_at is an empty cell with a meaning: still here) and Series 2 · 25 (business time:
+    when a fact was true; this is the other axis, and 25 named the pair once).
 
-    Material: Jonah Whitfield `left`, but his two loans are still in the file — a soft delete done by
-    hand in a spreadsheet; last_edited / edited_by holding initials — audit columns as they appear in
-    the wild; email addresses and free-text notes as personal data.
-    Check: a new member re-using a soft-deleted member's email.
-    Conclusion to land: a real technique with a real price; "we might need it back" is not by itself
-    a reason to pay it.
+    THE SPREADSHEET ALREADY DOES ALL OF IT, BY HAND. Jonah Whitfield is `left` and his two loans
+    are still in the file: a soft delete, done by typing a word. last_edited and edited_by are audit
+    columns someone added because they needed them: two staff initials (TB on 15 of the 26 rows, HP
+    on 11). Read what they really hold: last_edited equals the return date, or the borrow date while
+    the book is out, on every row; it is the day of the last thing that happened to the loan, not
+    when the row was typed, and a day, not a time. edited_by says who touched the row last and
+    nothing about who touched it before.
 
-    YOUR TURN: add audit columns, decide on soft delete for members, and mark the personal-data columns.
-    CARDS: what soft delete breaks (UNIQUE, foreign keys, every later query); which columns are personal data.
+    THREE WAYS FOR A MEMBER TO GO AWAY, the decision of the episode:
+      - hard delete: the row is gone. With loans pointing at it, the foreign key refuses it, so it
+        means deleting the loans too, and "how often was Dune lent in 2021?" changes after somebody
+        leaves.
+      - soft delete: a deleted_at on the row; every reader filters it out.
+      - a state the business already has: Jonah did not get deleted, he left. That is 17's
+        lifecycle (17 named member_status and left `left` to this episode), with the day it
+        happened.
+    Whether the model calls it deleted_at or a dated status, the row stays and the same three costs
+    follow. Honestly the better design here: a member who left stays, because the loans are the
+    library's history; a row keyed by mistake goes, with a hard delete, when nothing points at it.
+    "We might need it back" is not, by itself, a reason to pay for soft delete.
+
+    WHAT SOFT DELETE BREAKS, each seen on PostgreSQL 16.2 before it is said (checklist 10-11):
+      - UNIQUE: with email UNIQUE and Jonah soft-deleted, Jonah rejoining with the same address is
+        refused. The repair is 27's tool, restated in a line: a partial unique index, unique WHERE
+        deleted_at IS NULL, accepts him and still refuses a second current member with that
+        address. And a foreign key cannot point at a column only a partial index makes unique
+        ("there is no unique constraint matching given keys"): email cannot be what other tables
+        refer to, one more reason for 10's surrogate key.
+      - FOREIGN KEYS: the foreign key cannot see deleted_at. A new loan for the soft-deleted Jonah
+        is accepted. Whether the model must refuse it is the librarian's answer to get, 00's habit;
+        if it must, it is a rule across rows, 27's kind.
+      - EVERY LATER QUERY: "how many members do we have?" A count that forgets the filter includes
+        the 39 people in the full log who told the library they left. One view of current members
+        is the one place the filter lives.
+
+    THE ROW THAT STAYS FOR A REASON (checklist 74). In the full log, four people who are no longer
+    active still hold a book on 2026-07-21. One of them left: Lucia Carter, with Paper Years: A
+    Memoir, out since 2020-10-17. Delete her and the only record of where that book is goes with
+    her. Its own moment, told forward: who would you expect to be safe to delete, then the query.
+
+    WHO WRITES updated_at. In PostgreSQL, DEFAULT now() fills a column on INSERT only; an UPDATE
+    leaves updated_at as it was, and MySQL's ON UPDATE CURRENT_TIMESTAMP is a syntax error here
+    (both measured). So updated_at needs one writer, Series 1 · 32's rule (restate it in a line): a
+    BEFORE UPDATE trigger, or the application, never both. now() is the start of the transaction:
+    every row one transaction touches gets the same time. updated_by is harder: the database knows
+    the role the application logs in as (a DEFAULT current_user filled in the login role), not the
+    librarian at the desk, so the application fills it unless each librarian logs in as
+    themselves.
+
+    AUDIT COLUMNS OR AN AUDIT TRAIL. The columns keep the last change only. "Who changed Tom's fine
+    from 2.40, and to what?" needs every change: a history table, one row per change with the old
+    and the new values, written by a trigger or the application. Decide per table, by whether the
+    library must answer that question: fines are money, so the fines may need a trail; the
+    category list does not. Boundary: 17 kept a status history only as far as the status needs it,
+    and 25 owns valid time; this episode owns system time and audit.
+
+    PERSONAL DATA, decided at design time and written where a pipeline can read it. member and
+    email name a person; the loans become personal data through them (what someone reads); free
+    text (notes) is where personal data hides unclassified. PostgreSQL keeps a COMMENT ON COLUMN
+    beside the column (measured), one place to write the classification down. A soft delete is not
+    erasure: the soft-deleted row still holds the name and the email. Boundary: ETL & Data
+    Pipelines, Series 2 · 22 masks the classified columns, and Data Ops, Series 3 · 35 deletes them
+    on request; this episode only decides and writes down which they are.
+
+    THE CHECKS this episode adds to series2.sql (check:refuses): a second current member with an
+    email already in use is refused, paired with a returning member using the email of one who left,
+    which must still load; and the loans of a member who left still answer after the member is
+    marked gone (Jonah's two loans and his 0.80 fine).
+
+    THE DATA — WHICH, AND HOW. The brief's lending-log.csv, loaded into the learner's own library
+    schema in practice.* as in 05; the history and the counts come from library_s.lending_log_full,
+    the whole spreadsheet since 2019, installed from DataPallas's Seed Data tab and read, never
+    changed. Never Northwind.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    the Riverside Library installed by DataZeus's own academy-library-install.groovy at scale S, the
+    way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist 36,
+    82).
+      - The brief's 26 rows: 10 members, 8 active (22 loans), 1 lapsed (Danny O'Shea, 2 loans), 1
+        left (Jonah Whitfield: Sapiens 2026-02-03 to 02-24, and Dune copy 3 2026-03-01 to 03-19,
+        fine 0.80). edited_by: TB 15, HP 11. last_edited = the return date, or the borrow date
+        while out, on all 26.
+      - The full log: 13,993 loans by 574 people, of whom 453 are active, 82 lapsed and 39 left;
+        the 39 who left have 658 loans behind them. Jonah alone has 26, from 2021-08-13.
+        last_edited follows the same rule on all 13,993 rows.
+      - Still holding a book on 2026-07-21 although not active: 4. Lucia Carter (left), Paper
+        Years: A Memoir, out 2,103 days since 2020-10-17; three lapsed members, out 624 to 889
+        days.
+      - PostgreSQL 16.2 in scratch: hard delete of a member with loans refused by the foreign key;
+        email UNIQUE refuses the soft-deleted member's return; a new loan for the soft-deleted
+        member accepted; the partial unique index accepts the return and refuses a second current
+        member; a foreign key to the partially unique email refused; DEFAULT now() leaves
+        updated_at unchanged on UPDATE, a BEFORE UPDATE trigger moves it; now() is the same
+        within one transaction.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Audit columns: why have them, and who fills updated_at — 196,659 views over 5 questions.
+          "How to add 'created_at' and 'updated_at' columns?" (148,596)
+          "Why do we need Audit Columns in Database Tables?" (24,151)
+          "Audit fields(CreatedBy, UpdatedBy) in tables. Is it good idea?" (8,152)
+        HERE: DEFAULT now() fills on insert only, PostgreSQL has no ON UPDATE, so one writer; and
+        updated_by is the login role unless the application fills it.
+      - A full audit trail: every change, not only the last — 168,364 views over 4 questions.
+          "Database design for audit logging" (106,579)
+          "Ideas on database design for capturing audit trails" (34,604)
+          "Effective strategy for leaving an audit trail/change history for DB applications?"
+            (20,354)
+        HERE: Tom's 2.40 corrected tomorrow is gone from the columns; a trail keeps it. Per table,
+        by the question the library must answer.
+      - Soft delete or hard delete, and is it worth it — 155,713 views over 3 questions.
+          "Physical vs. logical (hard vs. soft) delete of database record?" (112,980)
+          "Soft delete best practices (PHP/MySQL)" (34,961)
+          "how to properly implement soft delete in postgresql?" (7,772)
+        HERE, the core: Jonah left, Lucia Carter left holding a book, a member keyed twice.
+      - What happens to the children when a parent is soft-deleted — 151,550 views over 7
+        questions.
+          "Soft delete on a intermediate table for many-to-many relationship" (41,242)
+          "How to soft delete related records when soft deleting a parent record in Laravel?"
+            (33,017)
+          "Cascading Soft Delete" (19,130)
+        HERE: nothing cascades; the foreign key cannot see deleted_at, and a loan for a deleted
+        member loads. The loans stay because they are history, not because a framework forgot them.
+      - Soft delete against UNIQUE and foreign keys — 33,604 views over 3 questions.
+          "MySQL with Soft-Deletion, Unique Key and Foreign Key Constraints" (16,740)
+          "Laravel Soft Delete Unique column name" (15,155)
+        HERE: Jonah rejoining, the partial unique index, and the foreign key that cannot use it.
+      Left out: framework timestamp settings (Laravel, Rails, Mongoose, Sequelize: renaming,
+      disabling or formatting created_at), which are the frameworks', not a modelling decision; the
+      type and time zone of a timestamp column, Series 1 · 40's; an audit dimension in a warehouse,
+      Series 3 and Data Warehousing. The key has no question on classifying personal data: that part
+      is the lesson's own. Three of the questions above were found under other keys of the survey
+      (1-00, 1-45, 2-27); they are about this decision.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate in a line each: 25's business time (this is the other axis), 27's partial unique
+        index, and Series 1 · 32's one writer for a stored value.
+      3: Jonah's two rows first, then the 39 who left in the full log.
+      7: hard and soft delete agree on a member with no open loan; they part on Lucia Carter, who
+        left holding a book. Plain UNIQUE and the partial index agree until Jonah rejoins.
+      10-11: every PostgreSQL behaviour above was run on 16.2 in scratch; the lesson's spec asserts
+        each before the prose says it.
+      74: the updated_at that never moves after an UPDATE, and the person who left holding a book:
+        each its own moment, told forward.
+      K: business time is 25's (the pair was named there), the lifecycle of member_status is 17's,
+        the partial unique index was taught in 27: restate, never re-teach.
+
+    YOUR TURN: decide what "Jonah left" is in the learner's model (a soft delete, a dated status,
+    or a deleted row) and write down why; make the email rule hold for current members only; give
+    the loans created_at, updated_at and updated_by with one writer; and mark the personal-data
+    columns with a comment.
+    CARDS: system time or business time (scenarios both ways); the three costs of soft delete and
+    the repair for UNIQUE; who writes updated_at in PostgreSQL; audit columns or an audit trail;
+    soft delete is not erasure ("a member asks to be forgotten" against "a member keyed twice by
+    mistake").
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
-      cloudbeaver
       check:refuses
       build:library
       cards
       dataset: library
-      check suite: series2/LibraryChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series2.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

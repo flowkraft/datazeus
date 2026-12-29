@@ -1,0 +1,166 @@
+---
+title: "Graph Modeling — Nodes, Edges and the Questions That Walk Them"
+description: "TODO — one sentence, written from THE SITUATION beat below, not from the topic."
+topic: "learn-data-modeling"
+tags: []
+level: "advanced"
+module: "series4-beyond-tables"
+order: 5
+published: false
+---
+
+{/* ==========================================================================
+    BOILERPLATE — not written yet. Everything below is the brief for whoever
+    writes it. Delete these comments as each beat is filled in.
+
+    The track-level method (the modelling loop, the proofs, how an episode is
+    practised — working file, one checks file per series, Anki cards — and which
+    DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
+    Read that header first — it is the argument this lesson is one instance of.
+
+    WHY THIS EPISODE, SPECIFICALLY
+    GOAL: model a graph: decide what is a node, what is an edge and what lives on each, and walk it
+    with a recursive query that knows its depth and stops on a cycle.
+    MODELS: nodes and edges as tables; properties on the edge; the walk (WITH RECURSIVE); depth; the
+    cycle guard; when the graph shape pays and when joins are enough.
+    BUILDS ON: Series 2 · 20 (hierarchies: a tree is a graph with rules) and Series 1 · 20 (a
+    junction table is already an edge table). 2 · 20 chose a tree technique for the library; this
+    one models graphs that are not trees, and does not teach nested sets again.
+
+    TWO GRAPHS IN THE SAME COMPANY. The reporting line (Employees.ReportsTo), a tree with a defect,
+    and bought-together: products as nodes, a shared order as an edge, with its weight, how many
+    orders, on the edge.
+
+    THE WALK: WITH RECURSIVE taught as far as the walk needs it, each part explained when it is
+    first used: the anchor, the recursive step, UNION against UNION ALL, a depth column, the path
+    kept as a list, and the guard that stops at a node already on the path. PostgreSQL also has a
+    CYCLE clause for this, from version 14: the guard by hand first (checklist 3), then the clause.
+
+    CHECKED ON POSTGRESQL 16.2 (2026-12-29), walking up from employee 28, so the lesson can say it:
+      - UNION ALL with a depth column and no guard goes round 28, 29, 28... until something stops
+        it: here a depth cap of 10, reached;
+      - UNION without a depth column ends after 2 rows, because the third row repeats the first and
+        UNION drops it. It hides the loop rather than finding it: with a depth column the rows are
+        no longer equal, and UNION goes round until the same cap of 10;
+      - the guard by hand (the path as an array, stop when the next node is already in it) and the
+        CYCLE clause (CYCLE id SET is_cycle USING path) give the same 3 rows, the third marked as the
+        cycle;
+      - the SEARCH DEPTH FIRST clause orders the walk down from the top: 27 rows.
+
+    THE DEFECT IS THE LESSON. Employees 28 and 29 report to each other. A walk down from the top
+    never meets them; a walk up from either, with UNION ALL, never ends without the guard. Told
+    forward (checklist 74): the setup, what will happen, run it with a limit, then the guard.
+
+    WHEN IT DOES NOT PAY: one level up is a join, and a depth known in advance is a few joins. The
+    graph shape pays when the depth is not known. "The ten closest product pairs" is a GROUP BY;
+    "products two steps from this one" is a walk.
+
+    THE CHECKS this episode adds to courses/datamodeling/checks/series4.sql (check:answers),
+    reading the learner's node and edge views in practice.*, never their tables: the reporting line
+    has 29 nodes and 28 edges, one per ReportsTo; "everyone under this manager, and how far down"
+    gives, for every employee, the same people and levels as a walk over Employees (26 under
+    employee 1, on 5 levels below); the walk up from employee 28 ends and marks the loop; the
+    bought-together edges are the 2,405 pairs, each weight equal to the orders the two products
+    share in Order Details.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s, read; the node and edge tables are built in
+    practice.* from the learner's Series 1 model, in practice/shapes.sql.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - Employees: 29, so 28 edges (one ReportsTo each, the top excepted). 27 of them are reached
+        from the one at the top, Maya Bauer (employee 1, Chief Executive Officer), on six levels (1,
+        4, 12, 5, 2 and 3 a level, the top included); none has more than 5 direct reports (employee
+        2 has 5); employees 28 (Klara Ivanova) and 29 (Anna Nakamura) report to each other. A chain
+        of four from the top: employees 1, 13, 15, 18. 9 employees take orders.
+      - Bought together: 80 products, so 3,160 possible pairs; 2,405 share at least one order (11.8
+        orders a pair on average), 398 share 20 or more. The closest pair, Island Sausages and
+        Rustic Granola, share 137 orders; Island Sausages and Orchard Salami 136. From product 1, 45
+        products are one step away and all the other 79 within two steps.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Walking a graph in SQL: recursive queries, depth, the endless loop — 357,669 views over 11
+        questions.
+          "What is the equivalent PostgreSQL syntax to Oracle's CONNECT BY ... START WITH?" (60,394)
+          "Is it possible to make a recursive SQL query?" (58,073)
+          "How to select using WITH RECURSIVE clause" (53,296)
+        HERE: the walk, its depth, and the guard on 28 and 29.
+      - Storing a graph in a relational database — 105,925 views over 4 questions.
+          "How to model Graph data in Postgresql?" (60,948)
+          "How to store graph data in a database?" (16,717)
+        HERE, the core: a node table and an edge table.
+      - When a graph database is worth it — 74,163 views over 4 questions.
+          "What are the use cases of Graph-based Databases (http://neo4j.org/)?" (35,475)
+          "When to not use neo4j?" (12,183)
+        HERE in a line; 15 decides.
+      Cypher and Gremlin are the Neo4j course's.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate 1 · 10's recursive line (an employee's manager is an employee) in a line.
+      3: a chain of four people first: employees 1, 13, 15, 18.
+      7: the walk with and without the guard agree on the 27; they part on 28 and 29.
+      10-11: the CYCLE clause and UNION's quiet stop were checked on 16.2 (above); a lesson that
+        shows them runs them there.
+      74: the walk that never ends, told forward.
+      K: 2 · 20's tree techniques are not taught again. If 2 · 20 already walks the subject tree
+        with WITH RECURSIVE (an adjacency list's subtree needs one), restate that walk in two lines
+        and teach here only what a graph adds: the loop, a node reached twice, a property on the
+        edge.
+
+    YOUR TURN: build the node and edge tables for the reporting line and for bought-together in
+    practice/shapes.sql, answer "everyone under this manager, and how far down" from the graph, and
+    make the walk stop on the loop of employees 28 and 29.
+    CARDS: node, edge, a property on the edge; depth; the cycle guard; when a graph pays and when
+    joins are enough.
+
+    HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
+      tab:er-diagram
+      check:answers
+      build:shapes
+      cards
+      dataset: northwind:model
+      checks: courses/datamodeling/checks/series4.sql — this episode adds its checks there
+      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
+      NAME THE TAB IN THE PROSE — "er-diagram".
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work where this bites. Never a definition.
+    The hook in the episode title is the one-line version of this paragraph. */}
+
+TODO
+
+## TODO — the decision
+
+{/* BEAT 2 — the modeling choice itself, on the rows of the learner's own Northwind model, in this episode's shape.
+    NAME THE ALTERNATIVES YOU DID NOT PICK, and why. The alternatives are the lesson;
+    a single option presented as obvious teaches a rule instead of judgement. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The learner proves it: the YOUR TURN decision in their
+    working file, and the checks it adds to the series suite (or the tab, where none).
+    If this beat cannot be written, the episode is not ready to be written. */}
+
+TODO
+
+## Your turn
+
+{/* The ONE decision the learner makes in their working file — the YOUR TURN line above.
+    One paragraph and the command that runs the checks. Nothing to install. */}
+
+TODO
+
+## What it costs you
+
+{/* BEAT 4 — every modeling choice is a trade. What does this buy, and what will
+    it cost in eighteen months? An episode that presents a choice as free is the
+    academic reflex this track exists to avoid. */}
+
+TODO

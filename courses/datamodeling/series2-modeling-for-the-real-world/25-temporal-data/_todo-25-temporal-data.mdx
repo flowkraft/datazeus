@@ -14,30 +14,157 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: answer a question as of a date in the past.
-    MODELS: effective dating, valid_from / valid_to, current vs history, point-in-time queries.
-    BUILDS ON: Series 1 · 30 — the copy that keeps the past; now the past is modelled on purpose.
+    GOAL: model business time, when a fact was true, so the model can say what was true on any
+    date in the past; and name the pattern, effective dating.
+    MODELS: valid time (business time); a status that keeps only now against dated rows; one
+    effective date against a from/to pair; PostgreSQL's daterange; open ends and half-open periods;
+    "current" as a query; bitemporal, named once.
+    BUILDS ON: Series 1 · 30, where the past was kept by copying it: the price on the order line,
+    frozen at the moment of the sale. A copy answers one moment. Here a fact is true over a period
+    and the question can name any date: "was Danny a member on 1 June?". That is how it goes past
+    Series 1 · 30.
 
-    Material: member_status active / lapsed / left; the planted ambiguity "do memberships lapse and
-    restart, or run continuously?"; the annual membership fee.
-    Check (answers): the model says whether Danny (lapsed) was a member on a given date.
-    Name the traps: open-ended valid_to (NULL or 9999-12-31?), overlapping periods, and what
-    "current" means in a query.
+    THE SPREADSHEET KEEPS ONLY NOW. One joined date and one member_status per member, never two
+    (none of the 574 members in the full log has two). So the sheet cannot say when anything
+    changed, and it contradicts itself in plain sight.
 
-    YOUR TURN: model membership periods, and answer "was Danny a member on 1 June?".
-    CARDS: valid_from / valid_to traps: open ends, overlaps, and what "current" means.
+    "HOW CAN THAT BE?" (10-11), ITS OWN MOMENT, told forward (74): Danny O'Shea is "lapsed", yet he
+    borrowed Dune from 2026-05-30 to 06-21 and Good Omens from 07-02 to 07-20. He is not alone: 14
+    lapsed members borrowed in 2026. Either he lapsed after his last loan, or the library lends to
+    lapsed members, or the word is wrong. The sheet cannot tell which, because it stores the status
+    and not when it became true. That is the problem this episode solves, and 00's open question
+    comes back: "Do memberships lapse and restart, or run continuously?"
+
+    THE PERIODS COME FROM THE LIBRARIAN, NOT THE DATA. Nothing in the library's data holds a
+    membership period. The lesson gives Danny's periods as the librarian's answer to 00's question
+    and says so; their dates are decided with the owner when the lesson is written, and the spec
+    asserts them. Never present them as found in the sheet.
+
+    THE DESIGNS, each with the question it fails:
+      A status column (the sheet's design): answers "who is a member now"; cannot answer 1 June.
+      One effective date per row (valid_from only, the end being the next row's start): one fact per
+        row, but every "on a date" question needs the next row, and the last row's end is implied.
+      A from/to pair, or one daterange column, per period: EFFECTIVE DATING, the pattern by its
+        name: each row says when it was true; "on 1 June" is one predicate.
+    And a second fact with a history the learner meets in the brief: the fine rate. One rate
+    today (20p a day after 21 days, and the data shows no change in it). When the librarian
+    announces a new rate from a date, an old fine must still be explained at the old rate: a rate
+    row with a valid-from. The example change is the lesson's and is said to be one: use the one
+    32's brief names, "the fine becomes 25p from April", so 32 can point back here for it and not
+    teach it again.
+
+    THE TRAPS, each run on PostgreSQL 16.2 before it is said:
+      THE OPEN END: a current period has no end. NULL as the end makes BETWEEN find nothing; a
+        daterange with no upper bound finds it. 'infinity' is a date PostgreSQL knows, after
+        9999-12-31.
+      HALF-OPEN: daterange is '[)' by default, so one year ending on 2026-02-02 and the next
+        starting that day do not overlap; with '[]' they do. Say which the library means.
+      OVERLAPS: a plain table takes two overlapping periods for one member. The rule that refuses
+        them lives across rows: 27's, pointed at in a line.
+      CURRENT IS A QUERY: "is a member now" is the period that contains today, not a stored flag
+        that someone must remember to flip (Series 1 · 32's drifting value, restated in a line).
+
+    WHAT POSTGRESQL DOES NOT HAVE: the SQL:2011 temporal syntax (PERIOD FOR, PRIMARY KEY ... WITHOUT
+    OVERLAPS, WITH SYSTEM VERSIONING) is refused on 16.2, and neither temporal_tables nor periods
+    ships with it.
+    Business time is modelled by hand, with dates or ranges: say it in one line, as a fact of the
+    version DataPallas ships.
+
+    BITEMPORAL, NAMED ONCE: valid time is when a fact was true in the library (here); transaction
+    time is when a row was written or changed in the database (30, and the sheet's last_edited and
+    edited_by already hint at it). Both together are bitemporal (Snodgrass). Named, not built.
+
+    THE LOAN WAS A PERIOD ALL ALONG: borrowed and returned are its from and to. 17 already asked
+    "overdue on 2026-07-01?" from those dates; 25 does not ask it again. It only says, in a line,
+    that the same technique fits the loan.
+
+    Boundary: Data Model Patterns, Series 1 owns effective dating as a pattern; this is the
+    technique. Series 3 · 35 meets valid-from and valid-to again on a dimension row (Type 2),
+    pointed at in one line. Writing temporal queries in general is Learn SQL's.
+
+    THE CHECKS IT ADDS to courses/datamodeling/checks/series2.sql, in words (ANSWERS):
+      "membership is known on any date": was Danny a member on 2026-06-01, and on the day he
+        borrowed Good Omens, by the periods the lesson supplies.
+      "a member now is a period that contains today": the members today come from the periods,
+        not from a stored flag.
+      "a fine is charged at the rate in force on its date": after the example rate change, a fine
+        from before it still comes back at 20p a day.
+    They read a membership view (member, valid from, valid to) and a rate view of fixed name and
+    shape, whatever columns or ranges the learner chose.
+
+    THE DATA — WHICH, AND HOW. library_s.lending_log (the brief's 26 rows) and
+    library_s.lending_log_full (read only, for how often the status disagrees with the loans).
+    Membership periods and the example rate change are the lesson's, entered by the learner into
+    their own schema in practice.*. Never Northwind.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with the
+    Riverside Library installed by DataZeus's own datasets/scripts/academy-library-install.groovy at
+    scale S, the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - Full log: 574 members, none with two statuses or two joined dates; 453 active, 82 lapsed,
+        39 left. In 2026, 14 lapsed members borrowed (latest 2026-07-02) and 3 who left did (latest
+        2026-03-16).
+      - Danny O'Shea: joined 2023-02-02, lapsed, 15 loans from 2023-05-23 to 2026-07-02; in 2026
+        Dune 05-30 to 06-21 (edited by HP) and Good Omens 07-02 to 07-20 (edited by TB).
+      - Fines in the full log, 2019-04-01 to 2026-07-18: 1,672 at 20p a day after 21 days, one at
+        40p and one at 24p (Tom Béres's Dune and Elena Fischer's The Silk Roads, both in the
+        brief's rows, and 17's). The rate never changes.
+      - Ranges on 16.2: daterange('2026-02-02', NULL) shows as [2026-02-02,), contains 2026-06-01,
+        upper_inf true; default bounds [); touching years do not overlap under [), do under [];
+        'infinity' sorts after 9999-12-31; BETWEEN with a NULL end finds 0 rows, the range finds 1.
+      - PERIOD FOR, WITHOUT OVERLAPS and WITH SYSTEM VERSIONING: syntax errors (42601) on 16.2;
+        neither temporal_tables nor periods is an available extension. A plain table took two
+        overlapping periods for one member.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - One effective date or a from/to pair, and the row in force on a date — 77,740 views over 9
+        questions.
+          "SQL where clause uses MAX Effective Date and NULL values" (22,542)
+          "Should I use Effective Date or Start Date and End Date for historical recording?"
+            (20,558)
+          "How to write a query to get the latest employee record given the effective date in
+            oracle?" (14,955)
+        HERE, the core: Danny's periods and the fine rate, as one date or a pair; the row in force on
+        1 June is a predicate on a pair and a "latest before" search on a single date.
+      - Do I need a temporal database: valid time, transaction time, bitemporal — 70,844 views over
+        9 questions.
+          "Why do we need a temporal database?" (37,040)
+          "How to implement temporal data in MySQL" (11,370)
+          "Temporal database design, with a twist (live vs draft rows)" (9,740)
+        HERE: business time is modelled by hand on 16.2; bitemporal named once, with 30.
+      Left out: the queries themselves on other engines (Oracle, SQL Server), and the
+      temporal_tables and periods extensions, which stock 16.2 does not ship: not this decision.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate Series 1 · 30 in two lines (the past kept as a copy, frozen at one moment), because
+        this episode keeps it as periods instead.
+      7: a status column and dated periods agree on "who is a member now" and part on "was Danny a
+        member on 1 June?": ask that.
+      10-11: "how can a lapsed member borrow in July?" is the opening; the ranges, open ends and the
+        missing SQL:2011 syntax are run on 16.2, not assumed.
+      74: the BETWEEN that finds nothing on an open end: its own moment, told forward, then the
+        range that finds it.
+      K: loan states on a past date are 17's; refusing overlapping periods is 27's; system time is
+        30's; the rate as an editable row is 32's, which points back here.
+
+    YOUR TURN: give membership its periods in your schema, enter Danny's from the librarian's answer,
+    answer "was Danny a member on 1 June?" and "who is a member today?" from them, and give the fine
+    rate a valid-from so an old fine keeps its old rate.
+    CARDS: valid time against transaction time; a status against dated rows; one effective date
+    against a pair; half-open periods and the open end; current as a query. Scenarios both ways.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:answers
       build:library
       cards
       dataset: library
-      check suite: series2/LibraryChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series2.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

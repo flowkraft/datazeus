@@ -14,22 +14,138 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: build a first star from your own model, and prove it with reconciliation.
-    MODELS: fact table, dimension tables, surrogate keys, reconciliation.
-    BUILDS ON: Series 1 · 60 — the views your project ended with are this star's source.
+    GOAL: build the first star from your own Series 1 model, and prove it with reconciliation in
+    the same sitting.
+    MODELS: fact table, dimension tables, surrogate key vs business key, foreign keys from the fact
+    to its dimensions, reconciliation (RECONCILES, the proof this series adds).
+    BUILDS ON: Series 3 · 05 (the grain, declared there: one row per product on an order) and
+    Series 1 · 60 (the views the learner's project ended with are this star's source). Restate the
+    grain in a line.
 
-    star.sql: dim_customer, dim_product, dim_date (simple for now — 25 does it properly), then
-    fact_sales at the order-line grain from 05.
-    RECONCILE: sum of the fact's net amount = 58153.31, row count = 193. Write the check next to the DDL.
-    Look at the result in the ER Diagram tab: one fact in the middle, dimensions around it.
+    THE BUILD, in star.sql (schema star), rebuilt from the top on every run: dimensions first, each
+    with a surrogate key and the business key it came from (dim_customer, dim_product,
+    dim_employee), then fact_sales at the 05 grain, loaded with INSERT ... SELECT that joins each
+    dimension on its business key to get its surrogate key. The order number stays on the fact
+    (30 names why). THE DATE, FOR NOW: the order date is a DATE column on the fact; 25 decides the
+    calendar table, and judges one somebody else made from the orders.
 
-    YOUR TURN: build the first star from your Series 1 views, and write the reconciliation query beside it.
-    CARDS: fact vs dimension; surrogate keys in a dimension; why reconciliation is the test.
+    THE SOURCE IS THE LEARNER'S OWN MODEL: loaded through their Series 1 views, never from
+    northwind_co_s directly, so this series reshapes what they built. The views 1 · 60 fixes
+    (customers, orders with their status and channel, order lines, products, categories,
+    suppliers, shippers, employees, contacts, product suppliers) carry everything the star needs,
+    dim_product and dim_employee included. The figures below are measured on northwind_co_s, whose
+    rows the views carry.
+
+    RECONCILE, written beside the DDL and kept forever after: the star's order lines, quantity and
+    revenue equal the source's, to the last digit. Three ways a load goes wrong, each caught by it
+    (the surprise of the episode, checklist 74: build it the obvious way, run the reconciliation,
+    watch it fail, then fix the load):
+      - DROPPED ROWS: dim_product built from today's catalogue (not discontinued) and joined with
+        an inner join: the 272 lines of the 6 discontinued products vanish, 151,133.24 of revenue.
+      - FAN-OUT: dim_customer built through the contacts view, where a customer has two contacts
+        (Series 1 · 05's requirement): every line of that customer loads twice. Accidental here;
+        40 makes a fan-out on purpose and fixes it with weights.
+      - ROUNDING: net_amount rounded to the cent on each line before it is summed adds up to 5.82
+        more than the source's exact total. Not a broken join: compare like with like, and round
+        in one place only (Series 1 · 42).
+
+    FOREIGN KEYS IN THE STAR: declare them. PostgreSQL refuses a fact row whose product has no
+    dimension row (checked), and a row whose keys all exist still loads. That is the cheapest
+    second check after reconciliation. At warehouse scale teams often drop them for load speed:
+    Data Warehousing's decision, named in a line.
+
+    NO UNKNOWN MEMBERS YET: on the order-line fact every key is filled (no order without customer,
+    employee or shipper, no product without category). The first NULL key is the ship date of an
+    unshipped order, 20's.
+
+    THE TAB: in the ER Diagram tab, the result is one fact in the middle and its dimensions around
+    it, next to the learner's Series 1 diagram.
+
+    Boundary (2026-12-14): the same star is built three more times elsewhere, each for its own
+    reason: ETL & Data Pipelines, Series 3 · 05 (the production load), Data Warehousing, Series
+    1 · 20 (loaded once by hand to see where each column comes from), Transforming Data with dbt,
+    Series 1 · 35 (as models). Here it is built to PROVE THE DESIGN.
+
+    THE CHECKS IT ADDS to courses/datamodeling/checks/series3.sql (in words), read through the
+    learner's view of the order lines (one row per order line: order number, product, order date,
+    quantity, net amount):
+      - "Every order line of the business is in the star, once": count, quantity and revenue equal
+        the source's.
+      - "No order line is lost to a missing dimension row": every line has its customer, product
+        and employee.
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star) in star.sql, loaded with INSERT ...
+    SELECT from their Series 1 views and practice.* tables; northwind_co_s is read, never changed,
+    for the reconciliation's source side. Never northwind_co_dw_s.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - The star: dim_customer 120, dim_product 80, dim_employee 29, fact_sales 25,233 rows.
+      - Reconciliation: 25,233 lines, quantity 955,168, revenue 15,017,031.1535 on both sides,
+        difference 0.
+      - Dropped rows: 74 current products and 6 discontinued; built from the 74 with an inner join,
+        the fact keeps 24,961 lines and loses 272 lines and 151,133.24.
+      - Fan-out: customer ALPI1 has 410 lines (240,109.11). One extra contact for it, and the load
+        through the contacts brings 25,643 lines and 15,257,140.27.
+      - Rounding: 10,091 lines carry fractions of a cent; rounded per line, the sum is
+        15,017,036.97, against 15,017,031.15 for the exact sum rounded once.
+      - Keys: CustomerID is 5 characters of text on all 120 customers; no NULL customer, employee
+        or shipper on any order, no product without a category or supplier.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - From my tables to a star: how? — 76,997 views over 5 questions.
+          "Star-Schema Design" (37,223)
+          "How to design a star schema" (15,603)
+          "creation of dimension and fact table through source tables" (9,976)
+        HERE, the core: the learner's own model in, a star out, reconciled.
+      - The order of loading, and how the fact gets the surrogate keys — 48,361 views over 6
+        questions.
+          "How can I populate my Fact table?" (14,170)
+          "How to populate fact table with Surrogate keys from dimensions" (11,586)
+          "PostgreSQL: Loading data into Star Schema efficiently" (8,468)
+        HERE: dimensions first; the fact's INSERT ... SELECT joins each dimension on its business
+        key. Loading it nightly is ETL & Data Pipelines'.
+      - Foreign keys between the fact and its dimensions? — 56,324 views over 4 questions.
+          "Is it good practice to have foreign keys in a datawarehouse (relationships)?" (31,136)
+          "In a star schema, are foreign key constraints between facts and dimensions neccessary?"
+            (12,317)
+          "Dimensional Modeling: should a fact table have a foreign key?" (8,447)
+        HERE: declared, and PostgreSQL refusing the orphan line; dropping them at scale is Data
+        Warehousing's call.
+      - Names: fact_ and dim_, keys — 34,629 views over 2 questions.
+          "Star-schema naming conventions" (24,468)
+          "Naming standards for dimensional modeling" (10,161)
+        HERE, one line: fact_sales, dim_product, product_key beside product_id.
+      Left out: "What are the types of dimension tables in star schema design?" (53,749): each type
+      has its episode (25, 30, 35, 45). A star or one flat table ("Data Warehousing - Star Schema
+      vs Flat Table", 17,245): 55. One fact row and several dimension rows (33,971 over 4): 40.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate the 05 grain in a line; the reconciliation's row count stands on it.
+      7: the correct load and each wrong one disagree on a number the reconciliation prints: 272
+        lines, 410 lines, 5.82. Show the row where they part (a discontinued product's line; ALPI1's
+        line, twice).
+      10-11: "5.82 off, yet every row is there" must survive: rounding per line. The foreign key's
+        refusal is checked on PostgreSQL, not assumed.
+      36,82: reconcile to the last digit; the figure on screen is the one the spec asserts.
+      74: the surprise: the obvious build, a reconciliation that fails, then the fix. Its own
+        moment, told forward.
+      K: the date table is 25's, the order number's name 30's, history 35's, the deliberate fan-out
+        40's.
+
+    YOUR TURN: build the first star from your Series 1 views (dimensions with surrogate keys, then
+    fact_sales at one row per order line) and write the reconciliation query beside it: lines,
+    quantity and revenue equal to the source's, to the last digit.
+    CARDS: fact or dimension, in a built star; surrogate key and business key; why reconciliation is
+    the test; dropped rows, fan-out and rounding, each with the number that gives it away.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       tab:er-diagram
@@ -37,7 +153,7 @@ published: false
       build:star
       cards
       dataset: northwind:star
-      check suite: series3/StarChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
       NAME THE TAB IN THE PROSE — "er-diagram".
    ========================================================================== */}

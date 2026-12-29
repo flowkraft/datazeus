@@ -14,30 +14,126 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: recognise a relationship whose rows are events, and give it an identity its pair of keys cannot.
-    MODELS: event vs association, repeated pairs, renewal as a new row or a changed row.
-    BUILDS ON: Series 1 · 20 — Order Details, where the pair of keys was the key.
+    GOAL: recognise a relationship whose rows are events, and give each one an identity its pair
+    of foreign keys cannot.
+    MODELS: an event against an association; the loan's own key; a surrogate with a natural UNIQUE
+    beside it; the grain of an event.
+    BUILDS ON: Series 1 · 20. There Order Details joined an order and a product, and the pair of
+    keys WAS the key: an order lists a product once. A loan joins a member and a copy too, but the
+    same member borrows the same copy again a year later, so the pair is not a key. A junction whose
+    pair is not its key is how it goes past Series 1 · 20.
 
-    Check: with PRIMARY KEY(member, copy), the second, perfectly valid loan of the same copy
-    to the same member is refused.
-    The planted ambiguity pays off: is a renewal a new loan or a changed due date? One keeps history,
-    one does not — the choice decides whether "how often is this renewed?" is answerable.
-    Your turn: the one line that gives a loan its own identity.
+    THE 26 ROWS HIDE IT. In the brief's spreadsheet nobody borrowed the same title twice, so
+    PRIMARY KEY (member, copy) loads all 26 and looks right. That is the lesson's setup, told
+    forward (74): a key that passes on the sample and fails on the year. The library's whole lending
+    log, library_s.lending_log_full, is where it breaks, so this episode loads the brief's ten
+    members' loans from it (224 loans) into the learner's schema, or all of it.
 
-    YOUR TURN: give a loan its own identity, so the same copy lent twice to the same member loads.
-    CARDS: an event vs an association; a renewal as a new row or a changed row, and what each keeps.
+    THE ROW THAT BREAKS IT: Aisha Rahman borrowed Beyond the Summer Orchard, copy 3, in October 2021
+    and again in February 2025. PRIMARY KEY (member, copy) refuses the second. Then the one the brief
+    shows: Tom Béres has Dune Messiah out since 2026-07-10, and he had it in 2022 too (no copy
+    number: the learner's 10 decided what that means). With history loaded, the brief's own open
+    loan is the one refused.
+
+    THREE KEYS, EACH WITH WHAT IT REFUSES. Name the ones not picked, and why.
+      PRIMARY KEY (member, copy): refuses a valid second loan. The curriculum's own words: "The
+        old brief's 'composite PK' is exactly the bug this episode teaches."
+      PRIMARY KEY (member, copy, borrowed): loads every loan, and it is a real key of the event.
+        It costs three columns in every table that points at a loan (a renewal at 17, a fine).
+      A loan id alone (an identity column): loads everything, including the same loan typed twice,
+        two rows for one event. So it is not enough on its own.
+    The choice shown: a loan id for the rows that point at it, plus UNIQUE (copy, borrowed): a copy
+    is lent at most once on a given day. It refuses the duplicate and accepts Tom's 2022 loan. It is
+    a business rule, so it is asked, not assumed: no loan in the full log came back on the day it
+    went out, and the librarian confirms it. Whether one copy may be out twice OVER TIME is 27's.
+
+    THE GRAIN OF THE EVENT: one row per copy lent. Aisha with two books out on 2026-07-21 is two
+    loans. A visit to the desk with several books would be a header table, and the sheet records no
+    visit (its 16 columns have none): a table for it would be invented. Say so in a line; the Stack
+    Overflow group on "one booking of several rooms" asks exactly this.
+
+    HANDED ON, ONE LINE EACH: is a renewal a new loan or a changed due date? 17 decides it with the
+    loan's states; here only the loan id it will point at. One copy out on two overlapping loans is
+    27's rule. A reservation, the event before a loan, is 60's.
+
+    THE CHECKS IT ADDS to courses/datamodeling/checks/series2.sql, in words (REFUSES, each paired):
+      "a member may borrow the same copy again": Aisha's second loan of Beyond the Summer Orchard
+        copy 3 must still load; so must Tom's open loan of Dune Messiah beside his 2022 one.
+      "one loan is recorded once": the same copy lent on the same day, typed twice, is refused;
+        a different copy to the same member on the same day still loads.
+      "a loan may still be open": a loan with no return date loads.
+    They read the loan view (loan id, copy, member, borrowed, returned), never the learner's tables.
+
+    THE DATA — WHICH, AND HOW. library_s.lending_log (the brief's 26 rows) and
+    library_s.lending_log_full (the library's whole log, read only), both installed by
+    datasets/scripts/academy-library-install.groovy from DataPallas's Seed Data tab. The learner
+    loads them into their own schema in practice.* with INSERT ... SELECT. Never Northwind.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with the
+    Riverside Library installed by DataZeus's own datasets/scripts/academy-library-install.groovy at
+    scale S, the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - The 26 rows: no member/title pair repeats; 9 copies were lent more than once, each time to
+        someone else. The brief's ten members have 224 loans in the full log.
+      - Full log: 345 member/title pairs repeat, over 725 loans, one pair 4 times. On numbered
+        copies, 104 member/copy pairs repeat, over 212 loans, one pair 3 times.
+      - The brief's members who repeat: Aisha Rahman (Beyond the Summer Orchard copy 3,
+        2021-10-12 and 2025-02-15), Marcus Lindqvist (Murder at the Orchard copy 2, 2023), Sarah
+        Okonkwo (Learning Networking copy 3, 2021 and 2025), Tom Béres (Dune Messiah, 2022-09-15
+        and 2026-07-10, open).
+      - PRIMARY KEY (member, copy) refuses Tom's second loan (23505). A loan id alone takes the
+        same loan typed twice (2 rows). UNIQUE (copy, borrowed) refuses that duplicate (23505) and
+        accepts Tom's 2022 loan.
+      - Full log: no copy lent twice on one day, no member/copy/day twice, no loan returned the day
+        it was borrowed.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - A booking, a reservation or a rental: what table is it, and what is its key — 102,227
+        views over 10 questions.
+          "Database design for bus reservation" (19,159)
+          "Database design for a booking system" (18,283)
+          "Database Design for a Hotel Reservation System" (15,393)
+        HERE, the core: a loan is the library's rental; it is an event, with an id and a natural
+        UNIQUE beside it.
+      - One booking of several rooms or nights: the grain of the event — 9,589 views over 3
+        questions.
+          "Database Design for Multiple Room Reservation: One To Many" (3,891)
+          "Hotel reservation system: How to store individual price for each night of a
+            reservation?" (3,170)
+          "Hotel booking system design - Reservation which uses multiple rooms" (2,528)
+        HERE: one row per copy lent; a visit table only if the library records visits.
+      Left out: double booking and concurrency (10,517 views over 4 questions, "How to prevent
+      double booking of a room in this hotel booking database design?" among them): 27 owns it,
+      with the copy that cannot be out twice at once.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate Series 1 · 20 in two lines (a junction carries facts; there its pair of keys was
+        its key), because this episode is the case where it is not.
+      3: the plain form first, on Aisha's two loans of one copy; then the full log.
+      7: PRIMARY KEY (member, copy) and a loan id agree on all 26 rows of the brief and part on
+        Aisha's second loan: the brief's rows alone cannot tell them apart.
+      74: the refusal is the surprise: the key passes the brief's 26 rows, then history refuses the
+        brief's own open loan. Told forward, then run.
+      K: renewals are 17's; overlapping loans of one copy are 27's; reservations are 60's.
+
+    YOUR TURN: load the brief's ten members' loans from the full log into your schema, see where
+    your loan key refuses a valid loan, and give a loan its own identity with a natural UNIQUE beside
+    it, so Aisha's second loan loads and a loan typed twice does not.
+    CARDS: an event against an association; why (member, copy) is not a loan's key; a surrogate
+    and the natural UNIQUE it needs; the grain of a loan. Scenarios both ways.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:refuses
       build:library
       cards
       dataset: library
-      check suite: series2/LibraryChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series2.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

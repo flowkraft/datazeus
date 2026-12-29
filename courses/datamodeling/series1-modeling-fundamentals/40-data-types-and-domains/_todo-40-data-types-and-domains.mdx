@@ -14,31 +14,151 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: choose column types you will not regret, and constrain a value's domain.
-    MODELS: exact vs approximate numbers, date vs timestamp, text, boolean, ENUM, CREATE DOMAIN.
+    GOAL: choose column types you will not regret, and declare a value's domain once, for every
+    column that means the same thing.
+    MODELS: text vs varchar(n); integer sizes; date vs timestamp vs timestamptz; the code that looks
+    like a number; CREATE DOMAIN, a type with its rule built in; ENUM named, its choice handed on.
+    BUILDS ON: Series 1 · 15 (the key: a readable code or a number that means nothing was chosen
+    there; its type is chosen here, restated in a line) and 25 (one meaning stored once; a domain
+    is the same idea applied to types).
 
-    Northwind's types, as shipped: money DECIMAL(19,4); Discount DECIMAL(8,4); OrderDate a TIMESTAMP
-    that only ever holds a date; Discontinued a BOOLEAN; Picture a BLOB; Quantity SMALLINT.
-    Walk them as decisions: which would you keep, and what does each cost when it is wrong?
-    COST beat: a type is the hardest thing to change once rows and code depend on it. Money is the
-    example everyone understands.
+    THE FIRST PHYSICAL EPISODE. Since 15 the learner has used Company S's types as given; now each
+    one is a decision, read in the Database Schema tab and defended or changed in schema.sql. Money
+    is not here: DECIMAL, its scale and rounding are 42's, the next episode. One line, and hand it
+    on; never teach it twice.
 
-    YOUR TURN: give every column a type you would defend; money must stay exact.
-    CARDS: exact vs approximate numbers for money; date vs timestamp; ENUM vs domain.
+    WALK COMPANY S'S TYPES AS DECISIONS, each on its own rows:
+      - THE DAY OR THE MOMENT. OrderDate, RequiredDate and ShippedDate are timestamps, and not one
+        of the 10,000 orders has a time of day in them: they are days. CreatedAt and UpdatedAt carry
+        times on all 10,000, as do WebOrders.ReceivedAt (2,765) and OrderStatusHistory.ChangedAt
+        (19,897), all without a time zone, for a company selling in 21 countries. Checked on 16.2:
+        '2024-03-10 10:00:00+05' stored as timestamp keeps 10:00 and drops the +05; as timestamptz
+        it is 05:00 UTC, shown as 06:00+01 in a Copenhagen session. The decision: a business day is
+        a date; a moment something happened is timestamptz.
+      - THE CODE THAT LOOKS LIKE A NUMBER. 9 customers' postal codes start with 0 (00481, 03110),
+        42 hold letters, spaces or dashes (W73 E2T4, 3936 BF, 2477-048); no phone is digits only and
+        52 start with "+". A code nobody adds up is text.
+      - TEXT OR VARCHAR(N). The same storage on 16.2 ('Fjord Foods' is 15 bytes either way), and n
+        counts characters ('Zürich', 6 characters and 7 bytes, fits varchar(6)). So n is a rule, not
+        a saving: varchar(5) refuses a six-character customer code on insert, yet an explicit cast
+        cuts it to five without a word ('FJORD4'::varchar(5) is 'FJORD'). Company S's columns use
+        well under their lengths (the longest CompanyName is 20 of 40): give an n only where the
+        business has a length.
+      - ONE MEANING, TWO TYPES. A product's units are smallint in "Order Details".Quantity,
+        UnitsInStock, UnitsOnOrder and ReorderLevel, and integer in StockMovements.Quantity.
+        smallint stops at 32,767 (checked); the largest single receipt is 3,876, so both fit today.
+        The point is that one meaning got two decisions.
+
+    THE DOMAIN, DECLARED ONCE. The customer code is varchar(5) in Customers, Orders and
+    CustomerChanges. A domain customer_code AS varchar(5) with CHECK (VALUE ~ '^[A-Z0-9]{5}$') loads
+    all 120 customers and 10,000 orders and refuses 'fjor4' (checked). Its rule must fit the real
+    codes: 34 are five capitals, 86 are four capitals and a digit (FJOR4), so "five capital
+    letters" would refuse 86 real customers; a rule the rows break is 50's lesson, named here in a
+    line. A domain has costs too, checked on 16.2: ALTER DOMAIN cannot change the base type, and a
+    constraint added to it later is checked against every stored value and refused if one breaks it.
+
+    THE COST BEAT (the title): a type is the hardest choice to undo once rows and code depend on it.
+    On 16.2, varchar to integer is refused without USING ("cannot be cast automatically to type
+    integer"), and with USING it fails on a postal code that is not a number ('AS2 3UA');
+    shrinking CompanyName to varchar(10) fails on the longer names. In schema.sql that costs a
+    rerun, because it rebuilds; once the library goes live (Series 2 · 50) it is a migration, and
+    running one on a live database is Data Ops.
+
+    WHAT A TYPE DOES NOT DO, one line each, as boundary notes: free text takes any spelling (58
+    spellings of the customers' cities, 45 once trimmed and cased: 'AARHUS', ' Rotterdam',
+    'munich'); cleaning is ETL & Data Pipelines' work. WebOrders.Payload is varchar(2000) holding
+    JSON, and 2 of the 2,765 payloads are not valid JSON, which a jsonb column would have refused;
+    whether it should be JSON at all is Series 2 · 42 and 4 · 00. Status, Channel, MovementType and
+    Segment are free text with 3 or 4 values each; ENUM, CHECK or a lookup table is Series 2 · 32's
+    decision (who adds a value). The CREATE TABLE syntax is Learn SQL, Series 2.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: Customers, Products, Orders
+    and "Order Details", their types read in the Database Schema tab (WebOrders and StockMovements
+    give one figure each). The learner's types are in practice.*, reloaded with INSERT ... SELECT:
+    the load is the fit.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - Orders: OrderDate, RequiredDate, ShippedDate with a time of day on 0 of 10,000; CreatedAt
+        and UpdatedAt on all 10,000. Orders fall on 1,818 days, 2020-01-01 to 2024-12-31.
+        ReceivedAt has a time on all 2,765 web orders, ChangedAt on all 19,897 status changes. No
+        column of Company S has a time zone.
+      - Postal codes: customers 78 digits only (9 with a leading zero), 42 not; suppliers 15 (2) and
+        5; employees 0 and 29. In an integer column '05023' is stored as 5023, without an error.
+      - Customer codes: 120, all five characters: 34 five capitals, 86 four capitals and a digit.
+      - Units: "Order Details".Quantity 4 to 186, StockMovements.Quantity -186 to 3,876,
+        UnitsInStock 3 to 117. Discontinued: 6 of 80 products.
+      - Longest values against declared lengths: CompanyName 20/40, Address 18/60, City 14/40,
+        PostalCode 9/10, Phone 14/24, ProductName 21/40, Payload 557/2000.
+      - Checked on 16.2: varchar(5) refuses 'FJORD4' ("value too long for type character
+        varying(5)"); an explicit cast cuts it; 32,768 into smallint is "smallint out of range"; the
+        number 2.5 into an integer column becomes 3, the text '2.5' is refused.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - text or varchar(n), and what length to give it — 1,550,570 views over 13 questions.
+          "Difference between text and varchar (character varying)" (689,835)
+          "Best practices for SQL varchar column length" (377,109)
+          "What is the difference between CHARACTER VARYING and VARCHAR in PostgreSQL?" (201,974)
+        HERE: the same 15 bytes; n is a rule that counts characters (FJORD4 refused, Zürich fits);
+        choose n only where the business has a length.
+      - Changing a column's type once rows are in — 1,134,981 views over 16 questions.
+          "Postgresql - change the size of a varchar column to lower length" (493,649)
+          "Change type of varchar field to integer: "cannot be cast automatically to type integer""
+            (347,446)
+          "How to convert column type from varchar to date in PostgreSQL?" (67,674)
+        HERE: the cost beat, on Company S's postal codes and company names. The ALTER itself is
+        Learn SQL, Series 2; running it on a live database is Data Ops.
+      - A number or text for ids and codes — 404,371 views over 7 questions.
+          "SQL SELECT speed int vs varchar" (118,497)
+          "Order varchar string as numeric" (73,323)
+          "Sql Data Type for Primary Key - SQL Server?" (69,807)
+        HERE: decided by meaning, not by speed: a postal code is text (9 leading zeros, 42 with
+        letters); the customer code stays text because 15 chose a readable key. No timing is quoted:
+        none has been measured (Learn SQL checklist 81).
+      Left out: latitude and longitude ("What is the ideal data type to use when storing latitude /
+      longitude in a MySQL database?" (372,184)): Company S has no coordinates, and exact decimals
+      are 42's. The zone of a DEFAULT now(): 50's survey (DEFAULT). Casting in queries and array
+      syntax: Learn SQL. CREATE DOMAIN itself is barely asked ("Alter domain change type" (8,574),
+      counted above). The "Unix domain socket" hits are off-topic.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate 15's key choice in a line, and say in one line that money is 42's.
+      3: one customer first: BALT2, in Seattle, postal code 00481; then all 120.
+      7: integer and text part on 51 customers' postal codes (9 lose a zero, 42 are refused);
+        timestamp and timestamptz part on any value that arrives with an offset. Never compare them
+        on a row where they agree.
+      10-11: every PostgreSQL behaviour above was run on 16.2 in scratch; the lesson's spec runs it
+        again.
+      74: the surprise: '05023' goes into an integer column with no error and comes back 5023. Its
+        own moment, told forward.
+      K: money and units are 42's, which rules hold is 50's, ENUM or lookup is Series 2 · 32's, JSON
+        is Series 2 · 42's and 4 · 00's.
+
+    YOUR TURN: give every column of customers, products, orders and order lines a type you would
+    defend (a comment wherever it differs from Company S's), declare the customer code once as a
+    domain and use it in every column that holds one, and reload: every real row must fit. Money
+    columns keep Company S's DECIMAL until 42.
+    The checks this adds to series1.sql: every real row fits (120 customers, 80 products, 10,000
+    orders, 25,233 order lines); postal codes come back exactly as given, the 9 with a leading zero
+    included; order dates come back as the same days, 2020-01-01 to 2024-12-31.
+    CARDS: a day or a moment (date, timestamp, timestamptz); a code that looks like a number; what
+    the n of varchar(n) is for; what a domain gives and what it costs. Scenarios both ways.
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       tab:database-schema
-      cloudbeaver
       check:fits
       build:schema.sql
       cards
       dataset: northwind:model
-      check suite: series1/NorthwindModelChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series1.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
       NAME THE TAB IN THE PROSE — "database-schema".
    ========================================================================== */}

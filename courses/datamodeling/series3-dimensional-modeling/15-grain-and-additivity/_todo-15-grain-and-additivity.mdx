@@ -14,30 +14,135 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: declare the fact grain, and know which measures you may sum across which dimensions.
-    MODELS: additive, semi-additive and non-additive measures; storing components, not ratios.
-    BUILDS ON: Series 1 · 15, and Learn SQL Series 1 · 50's 11-orders-instead-of-5.
+    GOAL: make every number on the fact true at its declared grain, and know which of them may be
+    summed across which dimensions.
+    MODELS: the declared grain as the fact's key; a measure of another grain (freight) and its two
+    homes; additive, semi-additive and non-additive facts (all three are Kimball's terms); storing
+    the parts of a ratio, never only the ratio; the average of averages.
+    BUILDS ON: Series 3 · 05 (the grain declared: one row per product on an order) and 10 (the fact
+    built at it). Series 1 · 15 already showed a wrong key refusing the real rows; restate it in a
+    line, do not demonstrate it again.
 
-    Non-additive, in the star just built: UnitPrice and Discount. Store the components (quantity,
-    gross, discount amount) so the ratio can be recomputed at any level.
-    Semi-additive, measured on real data: open orders at month end (27 of 79 orders never shipped) —
-    predict what SUM across the 19 months claims, then compute the correct figure.
-    The seed's month-end stock is the same shape; it arrives as its own fact at 20.
+    THE GRAIN IS THE FACT'S KEY: (order number, product), not a surrogate row number. It is the
+    grain written as a constraint, so a second row at the same grain is refused (PostgreSQL 16.2:
+    duplicate key value, SQLSTATE 23505). One line here; 1 · 15 owns the demonstration.
 
-    YOUR TURN: store the parts of every ratio, and compute month-end open orders without summing across months.
-    CARDS: additive, semi-additive, non-additive — which measures you may sum across which dimensions.
+    A NUMBER OF ANOTHER GRAIN: freight is charged per order. Copied onto each line of a line-grain
+    fact, it is counted once per line, and SUM gives 3.1 times the real freight, silently. Two
+    honest homes:
+      - allocate it to the lines (Kimball's allocated header fact), here by each line's share of
+        the order's net amount; it then sums back to the orders' freight, but rounding each
+        allocated share to the cent drifts by 0.12 (one place for rounding, Series 1 · 42);
+      - keep it at the order's grain, in a fact of one row per order (20 builds that one).
+    Not picked: leave it on every line and "remember not to sum it". Nobody remembers.
+
+    ADDITIVITY, the three kinds, each on Company S's own numbers:
+      - ADDITIVE: quantity, gross amount, discount amount, net amount. Summed across orders,
+        products, customers and months, they stay true.
+      - NON-ADDITIVE: the unit price and the discount rate. SUM runs and returns a number with no
+        meaning (595,153.33 for the unit prices). Worse, the AVERAGE is three different numbers
+        depending on what is averaged: 23.59 per line, 16.56 per unit sold, 22.71 as the average of
+        the 80 products' averages. So the fact stores the PARTS (quantity, gross, discount amount)
+        and every ratio is computed from summed parts at the level the report asks for.
+      - SEMI-ADDITIVE: stock on hand at month end. SUM across products is right (the 80 products'
+        December 2024 month-end stock is 5,015 units, exactly Products.UnitsInStock); SUM across
+        months is a number nobody has (the 12 month-ends of 2024 add up to 119,694 units). Across
+        time a balance is averaged or its last value taken. Shown here as a query over
+        StockMovements, on one product's twelve months first; 20 builds it as a snapshot table.
+
+    THE SURPRISE (checklist 74): every wrong number here comes back without an error and looks
+    plausible. Told forward: the setup (freight on the lines, the average price), what will happen
+    and why, the run, then the proper way.
+
+    THE CHECKS IT ADDS to courses/datamodeling/checks/series3.sql (in words), read through the
+    learner's view of the order lines (now with gross amount and discount amount beside net
+    amount) and a view of freight per order (order number, freight), which any model can fill,
+    allocated or not:
+      - "An order line is in the star once": no two rows for the same order and product.
+      - "The money adds up": gross minus discount equals net on every line, and each total equals
+        the source's.
+      - "Freight is counted once per order": per order it equals the order's freight, in total
+        693,052.88.
+
+    Boundary: Data Warehousing queries semi-additive measures at scale and owns aggregate tables;
+    Series 3 · 57 defines the business's measures on these parts (the average order value at two
+    grains is 57's, not this episode's).
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star), its fact loaded from their Series 1
+    views; Orders.Freight and StockMovements read from northwind_co_s (never changed) through the
+    learner's views where they carry them. The figures are measured on northwind_co_s.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it
+    (checklist 36, 82).
+      - The parts, over 25,233 lines: gross 15,813,721.17, discount amount 796,690.0165, net
+        15,017,031.1535, quantity 955,168. The discount rate differs within an order on 5,963 of the
+        10,000 orders, so it is a fact of the line.
+      - Freight: 693,052.88 on the 10,000 orders; copied onto every line, 2,161,332.75. Order 1
+        (show it first): freight 38.40, two lines, 76.80 if copied. Allocated by net share, the
+        exact total is 693,052.88; rounded per line, 693,053.00. No order has a zero net amount.
+      - Unit price: average per line 23.5863, per unit sold 16.5560, average of the 80 products'
+        averages 22.7139; summed, 595,153.33. Discount rate: the column's average 0.0501, the rate
+        from the parts 0.0504; per customer from 0.0122 to 0.1288; summed, 1,264.05.
+      - Stock: the movements sum to Products.UnitsInStock on all 80 products (5,015 units).
+        December 2024 month-end, summed across the 80 products: 5,015. The 12 month-ends of 2024
+        summed: 119,694; their average: 9,974.5. Product 1 in 2024: summed 860, average 71.7, at
+        year end 18.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - Additive, semi-additive, non-additive: what may I SUM? — 61,438 views over 3 questions.
+          "What's the difference between additive, semi-additive, and non-additive measures"
+            (55,158)
+          "example for semi-additive fact" (3,863)
+          "Non-Additive Fact" (2,417)
+        HERE, the core: quantity, the unit price and month-end stock, one of each kind.
+      - The fact table's key: is the grain the primary key? — 60,926 views over 3 questions.
+          "Why primary key is (not) required on fact table in dimensional modelling?" (38,946)
+          "Are Surrogate Primary Keys needed on a Fact table in a Data Warehouse?" (16,508)
+          "Fact table primary key" (5,472)
+        HERE, one line: the key is the grain, (order number, product); a surrogate row number
+        would let a second row at the same grain in.
+      - Facts of different grains: one fact table or several? — 5,024 views over 2 questions.
+          "Link fact tables at different granularity levels of a dimension" (3,508)
+          "Should I use multiple fact tables for each grain or just aggregate from lowest grain?"
+            (1,516)
+        HERE: freight, allocated to the line or kept at the order's grain.
+      The key's own list is mostly off-topic (additive colour mixing, Orleans and Salt "grains");
+      the second and third groups come from the 3-05 list. No question about averages of averages
+      turned up; the lesson covers it because the unit price shows it.
+      Left out: "What's the Grain in the context of DW" (16,130): Series 3 · 05 defines the grain.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate the 05 grain and 1 · 15's refused key in a line each.
+      3: order 1 and its 38.40 of freight on two lines first; product 1's twelve month-ends before
+        the 80 products.
+      7: summing and averaging disagree on the same rows: 23.59, 16.56 and 22.71 for one "average
+        price"; 119,694 and 9,974.5 for one year of stock. Run them side by side.
+      10: "the allocated freight is 0.12 too much" must survive: rounding per line, 1 · 42.
+      74: the surprise: wrong numbers with no error. Its own moment, told forward.
+      K: the snapshot table is 20's; measures and the average order value are 57's; the fact's key
+        was 1 · 15's demonstration.
+
+    YOUR TURN: decide what each number on fact_sales is at its grain: store the parts (quantity,
+    gross, discount amount, net) and compute every ratio from them, give freight one honest home
+    (allocated to the lines or kept at the order's grain), and reconcile it to 693,052.88.
+    CARDS: additive, semi-additive, non-additive, with an example of each; why the parts are stored
+    and the ratio computed; a number of another grain. Scenarios both ways: "total stock at the end
+    of March" (sum across products) and "total stock in the first quarter" (not a sum).
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:reconciles
       build:star
       cards
       dataset: northwind:star
-      check suite: series3/StarChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 

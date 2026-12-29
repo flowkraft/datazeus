@@ -14,22 +14,174 @@ published: false
     writes it. Delete these comments as each beat is filled in.
 
     The track-level method (the modelling loop, the proofs, how an episode is
-    practised — working file, one check suite per series, Anki cards — and which
+    practised — working file, one checks file per series, Anki cards — and which
     DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
     Read that header first — it is the argument this lesson is one instance of.
 
     WHY THIS EPISODE, SPECIFICALLY
-    GOAL: declare the rules the database should enforce — and only the true ones.
-    MODELS: NOT NULL, UNIQUE, CHECK, DEFAULT; the reject/accept pair.
+    GOAL: declare the rules the database should enforce inside a row, and only the true ones, with
+    every refusal paired with a real row that must still get in.
+    MODELS: NOT NULL, UNIQUE (the alternate key beside a surrogate key), CHECK (what one row's own
+    columns must satisfy), DEFAULT (what fills a column the insert leaves out); the refuse/accept
+    pair; where a rule cannot live (another table, other rows).
+    BUILDS ON: Series 1 · 15 (a surrogate key "cannot stop the same product being entered twice":
+    UNIQUE on the name is how it is stopped) and 00 (a refusal is the rule working, and a good row
+    must still get in). Series 1 · 45 declared the rules BETWEEN tables; this one declares the rules
+    inside a row.
 
-    Verified on the shipped data: NOT NULL on Region rejects the load (21 of 25 customers have no
-    Region); CHECK(UnitPrice > 10) rejects it (min price 4.50).
-    The lesson is the direction of the fix: here the RULE was wrong, so the rule changes.
-    Series 2 · 05 meets the opposite case — a correct rule the data breaks — keep the contrast
-    available for that episode by naming it in one line.
+    THE DATA CAN REFUTE A RULE, NEVER PROVE ONE. The real rows refuse NOT NULL on Customers.Region
+    (105 of 120 customers have none) and CHECK ("UnitPrice" > 10) (14 products cost less): those
+    rules were wrong, so the rule changes, never the data. A constraint reality violates is a bug,
+    not rigour. But the data cannot confirm a rule either: every product name, every company name and
+    every email is unique today. Which of them is a rule is a business sentence. A second product
+    called Highland Cider would confuse every order taker, so ProductName gets UNIQUE; two companies
+    can share a name (15 said so), so CompanyName gets none. Both columns agree on every real row;
+    the learner's own new rows are where the two designs part.
 
-    YOUR TURN: add NOT NULL, UNIQUE and CHECK only where Northwind's real rows agree.
-    CARDS: a rule reality breaks is a bug; why every refusal needs an acceptance beside it.
+    THE DIRECTION OF THE FIX. Here the rule was wrong. Series 2 · 05 meets the opposite case on the
+    library's spreadsheet, a correct rule that some rows break, and sets those rows aside. Name the
+    contrast in one line and leave it to that episode.
+
+    CHECK SEES ITS OWN ROW, AND LETS NULL THROUGH. A CHECK can tie two columns of the same row
+    (a ship date never before the order date holds on all 10,000 orders), never another table or
+    another row. And a CHECK passes when its test is unknown: CHECK ("UnitPrice" > 0) accepts a
+    product with no price. "Every product has a price, above zero" is NOT NULL and CHECK together.
+    A list of allowed codes (Orders.Status, Channel) is Series 1 · 40's decision (ENUM or a domain)
+    and Series 2 · 32's (a lookup table): do not decide it twice here.
+
+    DEFAULT IS NOT A RULE. It fills a column the insert leaves out and refuses nothing: without NOT
+    NULL an explicit NULL still goes in. The pair is NOT NULL DEFAULT 0 on the order line's discount:
+    a line entered with no discount gets 0, an explicit NULL bounces. It is also what lets a check's
+    "must still accept" row in through the learner's view when the view does not name that column
+    (checked below). A DEFAULT cannot read another column of the row; a value derived from the row is
+    Series 1 · 32's generated column.
+
+    THE NUMBER THE DATABASE HANDS OUT. A key the database numbers itself (an identity column, or a
+    serial whose default is the next number) knows nothing of rows loaded with their own numbers.
+    Load Company S's orders with their OrderIDs and the next new order is handed number 1, and bounces
+    as a duplicate. The fix lives in schema.sql: restart the numbering after the load, or keep the
+    business's own number as the key. This is the single most-viewed confusion below.
+
+    WHERE A RULE DOES NOT BELONG. Between tables: a foreign key (45). Across rows ("unique, but only
+    among some rows", "at most one primary contact per customer"): a partial unique index works on
+    PostgreSQL (checked), but rules across rows are Series 2 · 27's subject; one line here. And not
+    on every column "to be safe": 48 of Company S's 61 nullable columns hold no NULL today, so the
+    data would accept NOT NULL on all 48. Whether each value is required is the business's call, and
+    what an empty cell means is the next episode, 52.
+
+    Boundary: Learn SQL, Series 2 teaches the syntax of every constraint on a scratch table; this
+    episode decides which ones the business needs. Adding a constraint to a table that already holds
+    rows is Series 2 · 50's design and Data Ops' work: schema.sql rebuilds from the top (DROP SCHEMA
+    practice CASCADE, then every table), so here every rule meets every real row on each run.
+
+    THE CHECKS THIS EPISODE ADDS to courses/datamodeling/checks/series1.sql, each named after the
+    business rule and tried through the learner's views, each refusal paired with an acceptance:
+      - FITS again: every real customer, product, order and order line still loads under the rules.
+      - No two products share a name (a second Highland Cider bounces); two customers may share a
+        company name (a new customer named like an existing one gets in).
+      - An order line sells at least one unit (quantity 0 bounces; 4, the real minimum, gets in).
+      - A discount is less than the whole price (1.00 bounces; 0.15 gets in).
+      - A price is never negative (-1.00 bounces; Mountain Crispbread's 6.40 gets in).
+      - Every customer has a company name; a customer may have no region.
+      - An order line entered without a discount reads back with none (0, from the DEFAULT).
+
+    THE DATA — WHICH, AND HOW. northwind_co_s is read, never changed: Customers, Products, Orders and
+    "Order Details". The rules go into the learner's model in practice.*, and every real row is loaded
+    again with INSERT ... SELECT after each rule is added: the load is the test. The rows that must
+    bounce are tried by the checks and kept by nobody.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82).
+      - Declared today: 19 PRIMARY KEYs and 74 NOT NULLs; no UNIQUE, CHECK, FOREIGN KEY or DEFAULT.
+        Of the 61 nullable columns, 48 hold no NULL, 13 hold some, 5 are NULL on every row.
+      - Customers: 120. Region is NULL on 105, filled only in Brazil (4), Canada (5) and the USA (6).
+        NOT NULL on Region refuses the whole load at the first customer without one (ALPI1, Alpine
+        Stores, in key order) and loads nothing. Fax is NULL on all 120.
+      - Products: 80. The cheapest is Mountain Crispbread at 6.40; 14 cost less than 10.00. CHECK
+        ("UnitPrice" > 10) refuses the load at product 1, Highland Cider at 7.27, and loads nothing;
+        CHECK ("UnitPrice" > 0) loads all 80.
+      - Unique today: 80 of 80 product names, 120 of 120 company names and customer emails, 29 of 29
+        employee emails, 20 of 20 supplier names (product and company names also ignoring case).
+      - Order lines: 25,233; quantity 4 to 186; discount only 0, 0.05, 0.10 and 0.15; line prices from
+        6.00, below today's cheapest product (the price history of 30). Orders: no ship date and no
+        required date before its order date; freight from 0.81.
+      - CHECKED ON POSTGRESQL 16.2 (scratch tables, dropped): plain UNIQUE lets two NULL emails in,
+        UNIQUE NULLS NOT DISTINCT (PostgreSQL 15 and later) refuses the second; CHECK ("UnitPrice" >
+        0) accepts a NULL price; a column with DEFAULT 0 and no NOT NULL takes an explicit NULL; NOT
+        NULL DEFAULT 'Open' refuses an explicit NULL and fills an omitted column; a row inserted
+        through a view that leaves out a NOT NULL DEFAULT column gets in, and bounces when that column
+        has no DEFAULT; "cannot use subquery in check constraint"; "cannot use column reference in
+        DEFAULT expression"; an identity loaded with rows 1 to 3 hands out 1 and refuses it as a
+        duplicate, until setval moves it past the loaded rows; a partial unique index keeps one primary
+        contact per customer and lets any number of others in.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion). Answer each on this lesson's own data, a line where a line does it, naturally, never
+    as a quiz.
+      - "Duplicate key value violates unique constraint" on a row the asker thought was new —
+        706,870 views over 4 questions.
+          "postgresql duplicate key violates unique constraint" (482,794)
+          "PostgreSQL: Unique violation: 7 ERROR: duplicate key value violates unique constraint
+            "users_pkey"" (101,752)
+          "IntegrityError duplicate key value violates unique constraint - django/postgres" (87,066)
+        HERE: the identity after the load. Company S's orders arrive with their own numbers, the
+        database's counter still starts at 1, and the first new order bounces. Restart it in
+        schema.sql, after the load.
+      - UNIQUE with NULLs, over several columns, or only for some rows; constraint or index —
+        654,441 views over 4 questions.
+          "Create unique constraint with null columns" (277,144)
+          "Postgres unique constraint vs index" (194,476)
+          "Postgresql: Conditionally unique constraint" (125,895)
+        HERE: two customers with no email both pass a plain UNIQUE; NULLS NOT DISTINCT refuses the
+        second. A UNIQUE over several columns is the pair key 20 already declared. Unique among some
+        rows only is a partial unique index: one line, and Series 2 · 27 for the rest.
+      - What a CHECK can see: several columns, another table, a subquery — 339,744 views over 6
+        questions.
+          "Can a Check constraint relate to another table?" (81,405)
+          "Sub queries in check constraint" (73,282)
+          "CHECK CONSTRAINT on multiple columns" (62,282)
+        HERE: its own row only. The ship date after the order date, yes; "the product exists", no:
+        PostgreSQL refuses the subquery, and the rule is the foreign key of 45.
+      - DEFAULT: when it applies, and what it does not prevent — 201,012 views over 4 questions.
+          "MySQL columns with DEFAULT NULL - stylistic choice, or is it?" (60,513)
+          "PostgreSQL - set a default cell value according to another cell value" (55,719)
+          "set default value to null on postgresql" (48,539)
+        HERE: the discount's NOT NULL DEFAULT 0, and the explicit NULL that a bare DEFAULT lets in.
+        A default taken from another column is refused; that value is a generated column (32).
+      Left out: adding a constraint or a DEFAULT to a table that already holds rows (1,765,450 views
+      over 6 questions, e.g. "postgresql - add boolean column to table set default" (443,738)): the
+      ALTER TABLE syntax is Learn SQL, Series 2's, and changing a live table is Series 2 · 50's.
+      "Postgres ENUM data type or CHECK CONSTRAINT?" (180,049): Series 1 · 40, then Series 2 · 32.
+      "PostgreSQL: default constraint names" (80,915): Series 1 · 55. "CHECK constraint in MySQL is
+      not working" (127,361): a MySQL question. Much of this key's list is off-topic noise matched on
+      "default" (default passwords, time zones, default databases): dropped.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate in a line 15's promise (a number that means nothing cannot stop a duplicate
+        product) and 00's rule (a model is judged by what it refuses and by what it still lets in).
+      3: one product first, Highland Cider at 7.27 refused by CHECK ("UnitPrice" > 10); then the
+        80, the 14 under 10.00, and the rule that fits them.
+      7: product names and company names are both unique on every real row, so the data cannot
+        choose; the learner's second Highland Cider and second same-named customer are the rows where
+        UNIQUE and no-UNIQUE part.
+      10-11: every PostgreSQL behaviour in the list above was run on 16.2; a lesson says nothing
+        about NULL in UNIQUE or CHECK, DEFAULT or identities that its spec does not run.
+      74: the surprise, told forward: the orders loaded with their own numbers, what will happen to
+        the next new order and why (the counter never saw them), the run and its duplicate key on
+        1, then the proper way in schema.sql.
+      79: honestly the better way: a rule only where the business states it and the rows agree; a
+        rule nobody can name a business sentence for stays out, even when the data would accept it.
+
+    YOUR TURN: for every column of the learner's model, add NOT NULL, UNIQUE or CHECK only where the
+    business states the rule and Company S's real rows agree, a DEFAULT where an omitted value has
+    one obvious answer, and a one-line reason beside each column left without a rule; then rebuild
+    schema.sql from the top, reload, and run the checks.
+    CARDS: a rule reality breaks is a bug; the data refutes a rule but never proves one (unique
+    today vs unique by rule); NULL passes a CHECK; DEFAULT is not NOT NULL; where a rule about
+    another table or other rows lives; why a loaded table's identity bounces the next row. Scenarios
+    both ways: "every product has a supplier", "no two customers share an email", "a discount below
+    50%".
 
     HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
       check:fits
@@ -37,7 +189,7 @@ published: false
       build:schema.sql
       cards
       dataset: northwind:model
-      check suite: series1/NorthwindModelChecks.groovy — this episode adds its checks there
+      checks: courses/datamodeling/checks/series1.sql — this episode adds its checks there
       cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
    ========================================================================== */}
 
