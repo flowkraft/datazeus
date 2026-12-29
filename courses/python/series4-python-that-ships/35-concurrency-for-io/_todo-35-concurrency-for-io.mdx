@@ -17,12 +17,10 @@ published: false
     READ FIRST
       courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
       datasets/README.md                   the three dataset tiers, and why
-      tests/src/koans/python/conftest.py   the koan rules and helpers
 
     HOW THIS COURSE IS HANDS-ON
-      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
-      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
-      installs anything to be graded.
+      Jupyter is where the learner explores and does the YOUR TURN tasks, each with
+      its expected result. DataPallas ships JupyterLab, so nobody installs anything.
 
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
     GOAL: fetch many API pages at once with a thread pool, prove with counters that every page
@@ -68,9 +66,8 @@ published: false
     THE DATA — WHICH, AND HOW. api-stub (dataset: api-stub): the Series 3 API episode's local
     stdlib server, extended with two server-side counters (requests per page, most requests in
     flight at once), serving northwind_co_s/orders.csv as JSON pages of 100. A per-page delay
-    that varies with the page number makes the arrival order visibly shuffled. One koan reuses
-    big_orders.csv from the performance episode.
-    Measured 2026-12-29 in the koan image (Python 3.13.15, httpx 0.28.1) with a prototype stub
+    that varies with the page number makes the arrival order visibly shuffled.
+    Measured 2026-12-29 with Python 3.13.15 (python:3.13.15-slim, httpx 0.28.1) and a prototype stub
     (ThreadingHTTPServer, delay 20 to 50 ms per page) and one shared httpx.Client, two runs:
       - 100 pages, 10,000 orders. Serial: 100 requests, at most 1 in flight, Freight 693,052.88.
         8 workers, as_completed: 100 requests, none repeated, at most 8 in flight, same Freight;
@@ -78,7 +75,7 @@ published: false
       - Numbered by arrival: 92 and 96 of 100 pages on the wrong page, Freight still 693,052.88;
         in one run "page 1" began with OrderID 301. executor.map: 100 requests, page order kept.
       - A page-1 check inside each task: 200 requests, page 1 asked 101 times.
-      - The koan image: sys._is_gil_enabled() True; Py_GIL_DISABLED 0.
+      - That image: sys._is_gil_enabled() True; Py_GIL_DISABLED 0.
     The GIL and the free-threaded builds, measured the same day with uv 0.14.0 in throwaway
     containers (uv python install 3.13t 3.14t):
       - 3.13t: "Python 3.13.18 experimental free-threading build", GIL off at start. Wheels:
@@ -89,17 +86,17 @@ published: false
       - 3.14t: "Python 3.14.11 free-threading build" (no "experimental"). numpy 2.6.0 and
         pandas 3.0.5 install as wheels, GIL still off after import pandas; pandas 2.2.3 has none.
       - One orientation run on internalsystems (48 cores, shared; not for the lesson text,
-        never a koan), CPU time / wall time with 4 threads: pure-Python loop 1.02 on standard
+        never a check), CPU time / wall time with 4 threads: pure-Python loop 1.02 on standard
         3.13.15, 3.83 on 3.13t, 3.51 on 3.14t; pandas groupby 1.50 on standard (pandas releases
         the GIL in parts of its C code) yet no sooner than four groupbys in a row, 3.41 on 3.14t
         with pandas 3.0.5; apply(axis=1) 1.02 on standard.
       - The unlocked counter (calls += 1 from 4 threads, 500,000 increments expected): 500,000
         on standard 3.13.15 and on 3.13t with pandas (GIL back on); 423,967 on 3.14t.
     WHAT TO STAND BEHIND, AND NO FURTHER: the free-threaded build is a separate interpreter
-    you choose to install; the Python in the koan image, in python.org's default download and
+    you choose to install; the Python in python:3.13.15-slim, in python.org's default download and
     in most Docker images still has the GIL; a library must declare support or the GIL comes
-    back on import; pandas runs on 3.14t with pandas 3, not with the pandas 2.2.3 the koans
-    pin; races that the GIL hid become visible. Do not promise speedups for pandas on it.
+    back on import; pandas runs on 3.14t with pandas 3, not with the pandas 2.2.3 measured
+    here; races that the GIL hid become visible. Do not promise speedups for pandas on it.
 
     WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
     Answer each on this lesson's own data, a line where a line does it, never as a quiz.
@@ -124,28 +121,20 @@ published: false
       Left out: "iterate through two lists in parallel" (zip, Series 1); GUI threads; Flask and
       FastAPI background tasks; asyncio event-loop errors (asyncio is named only).
 
-    THE KOANS (count:queries and predict). The stub's counters are read from the server side,
-    so they count what was received, not what the client believes it sent. No wall-clock time.
-      1. count: the learner's pooled fetch. Blank: requests the server received for 10,000
-         orders at 100 a page (100); the koan also asserts no page was asked twice.
-      2. count: with max_workers=8. Blank: the most requests the server saw at once (8).
-      3. predict: a provided fetch that numbers pages by arrival. Blank: its Freight total
-         (693052.88, the right total). Then the koan checks the learner's version page by page:
-         page 37 must start with OrderID 3601.
-      4. predict, last: the counting row function over 200,000 rows of big_orders.csv in 4
-         thread chunks, a Lock around the counter. Blank: calls made (200000, as with one
-         thread, by construction). The koan prints sys._is_gil_enabled() beside it: the threads
-         did not reduce the work; showing the speed is the notebook's job.
-
-    YOUR TURN: fetch all 100 pages with 4 workers, retry a page that fails once (the stub can
-    be told to fail page 13 the first time), and print the server's request count: it must be
-    101, not 100 and not 200.
+    YOUR TURN:
+      1. Fetch the 10,000 orders at 100 a page with a pool of 8 workers, and read the stub's
+         counters. Expected: 100 requests received, no page asked twice, at most 8 in flight at
+         once.
+      2. Run the given fetch that numbers pages by arrival. Expected: the right Freight total,
+         693,052.88, with pages in the wrong place; in your version, page 37 starts with OrderID
+         3601.
+      3. Fetch all 100 pages with 4 workers, retry a page that fails once (the stub can be told to
+         fail page 13 the first time), and print the server's request count: it must be 101, not 100
+         and not 200.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
-      koan:count:queries
-      koan:predict
+      none listed — the YOUR TURN tasks are this episode's practice
       dataset: api-stub
-      koan file: tests/src/koans/python/series4/_35/test_concurrency_for_io.py
    ========================================================================== */}
 
 ## The situation this lesson prepares you for
@@ -163,7 +152,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. YOUR TURN: small tasks, each with its expected result. */}
 
 TODO
 

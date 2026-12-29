@@ -26,8 +26,9 @@ import java.sql.SQLException
  *   12. add-the-same-supplier-again        — REFUSED: Key ("ProductID", "SupplierID")=(1, 4)          §3
  *   13. products-with-several-suppliers    — product 1, with 2                                        §3
  *
- * §4 holds the scripts to the course's conventions, §5 runs the CHECKS FILE's section 20 against the
- * reference solution, and §6 proves those checks can FAIL on a broken model.
+ * §4 holds the scripts to the course's conventions.
+ * The checks-file sections went on 2026-12-29 with NorthwindModelChecks (owner: no koans outside
+ * Learn SQL). The redo on Company S and PostgreSQL brings courses/datamodeling/checks/series1.sql.
  *
  * ── A SCHEMA OF ITS OWN ─────────────────────────────────────────────────────────────────
  * GateEngines hands every spec the SAME DuckDB copy and PostgreSQL; this lesson WRITES, so
@@ -152,76 +153,11 @@ class ManyToManySpec extends GateSpec {
         all.every { f -> def l = f.text.readLines(); l.size() < 3 || l[1..-2].every { it.length() <= 45 } }
     }
 
-    // --- 5. The checks file, section 20, run against the reference solution --------------------
-
-    /** Episode 20's checks, in the order the file runs them. Four of the names are on screen. */
-    static final List<String> CHECKS_20 = [
-            "today's 20 product-supplier pairs fit your table",
-            "every one of the 20 products has a supplier in your table",
-            "Tokyo Traders supplies 5 products in your table",
-            "the same supplier twice for one product is refused",
-            "a second supplier for Chang still gets in",
-    ]
-
-    def "the checks file carries exactly episode 20's five checks, in order"() {
-        expect:
-        (section("20") =~ /def "(.+?)"\(\)/).collect { it[1] } == CHECKS_20
-    }
-
-    @Unroll
-    def "[#engine] every episode 20 check PASSES on the reference solution"() {
-        given:
-        applyReference(engine, reference(), false)
-
-        expect:
-        CHECKS_20.every { verdict(engine, it) }
-
-        where:
-        engine << ENGINES
-    }
-
-    // --- 6. The checks can fail -------------------------------------------------------------------
-
-    @Unroll
-    def "[#engine] '#check' FAILS on a model that #flaw"() {
-        given:
-        def model = reference()
-        assert model.count(from) == 1: "the reference no longer contains: ${from}"
-        applyReference(engine, model.replace(from, to), true)
-
-        expect:
-        CHECKS_20.takeWhile { it != check }.every { verdict(engine, it) }   // the checks before it still pass
-        !verdict(engine, check)
-
-        where:
-        [engine, check, flaw, from, to] << ENGINES.collectMany { e ->
-            [
-                    [e, "today's 20 product-supplier pairs fit your table", "never loads today's suppliers",
-                     'SELECT "ProductID", "SupplierID", "UnitPrice"\nFROM "Products"\n', 'SELECT "ProductID", "SupplierID", "UnitPrice"\nFROM "Products"\nWHERE 1 = 0\n'],
-                    [e, "Tokyo Traders supplies 5 products in your table", "stores the category where the supplier belongs",
-                     'SELECT "ProductID", "SupplierID", "UnitPrice"\n', 'SELECT "ProductID", "CategoryID", "UnitPrice"\n'],
-                    [e, "the same supplier twice for one product is refused", "gives the junction no key",
-                     '  "SupplierPrice" DECIMAL(19,4),\n  PRIMARY KEY ("ProductID", "SupplierID")\n', '  "SupplierPrice" DECIMAL(19,4)\n'],
-                    [e, "a second supplier for Chang still gets in", "keys the junction by the product alone",
-                     '  PRIMARY KEY ("ProductID", "SupplierID")\n', '  PRIMARY KEY ("ProductID")\n'],
-            ]
-        }
-    }
-
-    private List factsOfOrder1Product1(String engine) {
-        def r = sqlFor(engine).firstRow('SELECT "Quantity" AS q, "UnitPrice" AS p, "Discount" AS d FROM "Order Details" WHERE "OrderID" = 1 AND "ProductID" = 1')
-        [r.q as int, dec(r.p), dec(r.d)]
-    }
-
     // --- helpers ------------------------------------------------------------------------------------
 
     static final String SCRIPTS = "../courses/datamodeling/series1-modeling-fundamentals/20-many-to-many-and-junction-tables/scripts"
-    static final String CHECKS = "src/koans/groovy/datazeus/datamodeling/series1/NorthwindModelChecks.groovy"
-    static final String REFERENCE = "src/verify/groovy/datazeus/datamodeling/series1/reference-schema.sql"
 
     private static String script(String name) { mine(new File("${SCRIPTS}/${name}.sql").text) }
-
-    private static String reference() { new File(REFERENCE).text }
 
     /** Comments out, the trailing semicolon off, and `practice` renamed to this spec's schema. */
     private static String mine(String sql) {
@@ -234,15 +170,6 @@ class ManyToManySpec extends GateSpec {
         sqlFor(engine).execute("CREATE SCHEMA ${SCHEMA}".toString())
     }
 
-    /** The reference (or a broken copy), statement by statement. A broken model may refuse its own
-     *  load — `tolerant` lets that happen, exactly as a learner's file would, and the checks judge the
-     *  table it left behind. */
-    private void applyReference(String engine, String model, boolean tolerant) {
-        mine(model).split(";").findAll { it.trim() }.each { stmt ->
-            if (tolerant) refusal(engine, stmt.trim()) else sqlFor(engine).execute(stmt.trim())
-        }
-    }
-
     /** null when the statement went through; otherwise what the engine said. */
     private Map refusal(String engine, String sql) {
         try {
@@ -252,42 +179,6 @@ class ManyToManySpec extends GateSpec {
             def server = e.respondsTo("getServerErrorMessage") ? e.serverErrorMessage : null
             return [state: e.SQLState, message: server?.message ?: e.message, detail: server?.detail]
         }
-    }
-
-    /** Run ONE check from the checks file the way the check runs it; true when it passes. */
-    private boolean verdict(String engine, String title) {
-        def body = checkBody(title)
-        def sqls = (body =~ /(?s)'''(.*?)'''/).collect { mine(it[1]) }
-        assert sqls: "check '${title}' has no SQL"
-        sqls.init().each { setup -> setup.split(";").findAll { it.trim() }.each { sqlFor(engine).execute(it.trim()) } }
-        def judged = sqls.last()
-        def count = (body =~ /shouldReturn\s+(\d+)\s*,/)
-        if (count.find()) {
-            def got
-            try { got = sqlFor(engine).firstRow(judged)?.values()?.first() } catch (SQLException ignored) { return false }
-            return got != null && (got as long) == (count.group(1) as long)
-        }
-        if (body.contains("shouldReject")) return refusal(engine, judged) != null
-        if (body.contains("shouldAccept")) return refusal(engine, judged) == null
-        throw new IllegalStateException("check '${title}' makes no assertion this spec understands")
-    }
-
-    private static String section(String n) {
-        def src = new File(CHECKS).text
-        int at = src.indexOf("// ── Episode ${n} ·")
-        assert at >= 0: "no Episode ${n} section in the checks file"
-        int next = src.indexOf("// ── Episode ", at + 1)
-        next < 0 ? src.substring(at) : src.substring(at, next)
-    }
-
-    private static String checkBody(String title) {
-        def src = new File(CHECKS).text
-        int at = src.indexOf('def "' + title + '"()')
-        assert at >= 0: "no check titled '${title}' in the checks file — it was renamed or removed"
-        int next = src.indexOf('\n    def "', at + 1)
-        int banner = src.indexOf("\n    // ── Episode ", at + 1)
-        int end = [next, banner].findAll { it >= 0 }.min() ?: src.length()
-        src.substring(at, end)
     }
 
     private static BigDecimal dec(Object v) { new BigDecimal(v.toString()).stripTrailingZeros() }

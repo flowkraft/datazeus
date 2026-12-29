@@ -22,8 +22,9 @@ import java.sql.SQLException
  *    7. insert-a-nameless-category    — REFUSED: a category with no name (23502)              §3
  *    8. list-your-categories          — what is left: 9 rows, 1 to 9                           §3
  *
- * §4 holds the scripts to the course's conventions, §5 runs the CHECKS FILE itself against the
- * reference solution, and §6 proves each check can FAIL — a check no model can fail checks nothing.
+ * §4 holds the scripts to the course's conventions.
+ * The checks-file sections went on 2026-12-29 with NorthwindModelChecks (owner: no koans outside
+ * Learn SQL). The redo on Company S and PostgreSQL brings courses/datamodeling/checks/series1.sql.
  *
  * ── WHY A SCHEMA OF ITS OWN, NOT `practice` ──────────────────────────────────────────────
  * GateEngines hands every spec in the JVM the SAME DuckDB copy and the SAME PostgreSQL, built
@@ -140,73 +141,14 @@ class StartHereSpec extends GateSpec {
         all.every { !it.text.contains("--") }
     }
 
-    // --- 5. The checks file, run against the reference solution ---------------------------
-
-    /** Episode 00's checks, in the order the file runs them. The names are on screen, verbatim. */
-    static final List<String> CHECKS_00 = [
-            "Northwind's 3 shippers fit your table",
-            "a second shipper number 1 is refused",
-            "a shipper with no name is refused",
-            "a new shipper, number 4, still gets in",
-    ]
-
-    def "the checks file carries exactly episode 00's four checks, in order"() {
-        expect:
-        (section("00") =~ /def "(.+?)"\(\)/).collect { it[1] } == CHECKS_00
-    }
-
-    @Unroll
-    def "[#engine] every episode 00 check PASSES on the reference solution"() {
-        given:
-        applyReference(engine, reference())
-
-        expect:
-        CHECKS_00.every { verdict(engine, it) }
-
-        where:
-        engine << ENGINES
-    }
-
-    // --- 6. Every check can fail ----------------------------------------------------------
-
-    @Unroll
-    def "[#engine] '#check' FAILS on a model that #flaw"() {
-        given:
-        def model = reference()
-        assert model.count(from) == 1: "the reference no longer contains: ${from}"
-        applyReference(engine, model.replace(from, to))
-
-        expect:
-        CHECKS_00.takeWhile { it != check }.every { verdict(engine, it) }   // the checks before it still pass
-        !verdict(engine, check)
-
-        where:
-        [engine, check, flaw, from, to] << ENGINES.collectMany { e ->
-            [
-                    [e, "a second shipper number 1 is refused", "has no key",
-                     '"ShipperID"   INTEGER PRIMARY KEY,', '"ShipperID"   INTEGER,'],
-                    [e, "a shipper with no name is refused", "lets the name be empty",
-                     '"CompanyName" VARCHAR NOT NULL,', '"CompanyName" VARCHAR,'],
-                    [e, "a new shipper, number 4, still gets in", "is stricter than the business",
-                     '"ShipperID"   INTEGER PRIMARY KEY,', '"ShipperID"   INTEGER PRIMARY KEY CHECK ("ShipperID" <= 3),'],
-                    [e, "Northwind's 3 shippers fit your table", "never loads the rows",
-                     'FROM "Shippers"\nORDER BY "ShipperID"', 'FROM "Shippers"\nWHERE 1 = 0\nORDER BY "ShipperID"'],
-            ]
-        }
-    }
-
     // --- helpers --------------------------------------------------------------------------
 
     static final String SCRIPTS = "../courses/datamodeling/series1-modeling-fundamentals/00-start-here/scripts"
-    static final String CHECKS = "src/koans/groovy/datazeus/datamodeling/series1/NorthwindModelChecks.groovy"
-    static final String REFERENCE = "src/verify/groovy/datazeus/datamodeling/series1/reference-schema.sql"
 
     /** One of the lesson's scripts, rewritten into this spec's own schema. */
     private static String script(String name) {
         mine(new File("${SCRIPTS}/${name}.sql").text)
     }
-
-    private static String reference() { new File(REFERENCE).text }
 
     /** Comments out, the trailing semicolon off, and `practice` renamed to this spec's schema. */
     private static String mine(String sql) {
@@ -219,12 +161,6 @@ class StartHereSpec extends GateSpec {
         sqlFor(engine).execute("CREATE SCHEMA ${SCHEMA}".toString())
     }
 
-    /** The reference (or a broken copy of it), statement by statement, the way the checks apply a
-     *  learner's file. Its own DROP / CREATE SCHEMA lines make it a clean rebuild every time. */
-    private void applyReference(String engine, String model) {
-        mine(model).split(";").findAll { it.trim() }.each { sqlFor(engine).execute(it.trim()) }
-    }
-
     /** null when the statement went through; otherwise what the engine said. */
     private Map refusal(String engine, String sql) {
         try {
@@ -234,45 +170,5 @@ class StartHereSpec extends GateSpec {
             def server = e.respondsTo("getServerErrorMessage") ? e.serverErrorMessage : null
             return [state: e.SQLState, message: server?.message ?: e.message, detail: server?.detail]
         }
-    }
-
-    /**
-     * Run ONE check from the checks file the way the check runs it: every ''' literal but the last
-     * is setup, the last is judged by the assertion the check makes. True when the check passes.
-     */
-    private boolean verdict(String engine, String title) {
-        def body = checkBody(title)
-        def sqls = (body =~ /(?s)'''(.*?)'''/).collect { mine(it[1]) }
-        assert sqls: "check '${title}' has no SQL"
-        sqls.init().each { setup -> setup.split(";").findAll { it.trim() }.each { sqlFor(engine).execute(it.trim()) } }
-        def judged = sqls.last()
-        def count = (body =~ /shouldReturn\s+(\d+)\s*,/)
-        if (count.find()) {
-            def got = sqlFor(engine).firstRow(judged)?.values()?.first()
-            return got != null && (got as long) == (count.group(1) as long)
-        }
-        if (body.contains("shouldReject")) return refusal(engine, judged) != null
-        if (body.contains("shouldAccept")) return refusal(engine, judged) == null
-        throw new IllegalStateException("check '${title}' makes no assertion this spec understands")
-    }
-
-    /** One episode's section of the checks file, from its banner to the next episode's. */
-    private static String section(String n) {
-        def src = new File(CHECKS).text
-        int at = src.indexOf("// ── Episode ${n} ·")
-        assert at >= 0: "no Episode ${n} section in the checks file"
-        int next = src.indexOf("// ── Episode ", at + 1)
-        next < 0 ? src.substring(at) : src.substring(at, next)
-    }
-
-    /** One check's source, from `def "title"()` to the next check. */
-    private static String checkBody(String title) {
-        def src = new File(CHECKS).text
-        int at = src.indexOf('def "' + title + '"()')
-        assert at >= 0: "no check titled '${title}' in the checks file — it was renamed or removed"
-        int next = src.indexOf('\n    def "', at + 1)
-        int banner = src.indexOf("\n    // ── Episode ", at + 1)
-        int end = [next, banner].findAll { it >= 0 }.min() ?: src.length()
-        src.substring(at, end)
     }
 }

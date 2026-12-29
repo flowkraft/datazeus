@@ -49,8 +49,6 @@ if /I "%cmd%"=="koans" (
 ) else (
   set "C=%~1" & set "S=%~2" & set "E=%~3"
 )
-if /I "%C%"=="python" goto :koans_python
-if /I "%C%"=="py" goto :koans_python
 goto :koans
 
 :help
@@ -120,119 +118,8 @@ where duckdb >nul 2>nul && (
   echo The DuckDB CLI is not installed - which is fine, it is optional.
   echo Open this file in CloudBeaver instead and run it there:
   echo     %DB%
-  echo ^(Or let the koans run it for you:  zeus koans datamodeling^)
 )
 endlocal & exit /b 0
-
-:koans_python
-REM PYTHON KOANS RUN IN DOCKER - mirror of zeus_koans_python() in zeus.sh; keep in step.
-REM
-REM The JVM tracks assume a JDK and fetch Maven with the bundled wrapper. Python has no
-REM equivalent: assuming a local Python means assuming their version, PATH and venv habits,
-REM and on Windows that is the likeliest thing to make somebody quit before koan one.
-REM Docker is already required by `zeus test`, CloudBeaver, PostgreSQL and Jupyter.
-REM
-REM The image is BUILT, not pulled: it pins pytest, pandas, polars and duckdb exactly, so a
-REM koan answer cannot shift under a library upgrade. After the first run docker build is a
-REM no-op thanks to the layer cache.
-docker info >nul 2>nul
-if errorlevel 1 (
-  echo.
-  echo ============================================================
-  echo  DOCKER IS NOT RUNNING ^(or not installed^).
-  echo.
-  echo  The Python koans run inside a container so you do not have
-  echo  to install Python, pandas or pytest yourself. Docker is the
-  echo  only thing you need - and DataPallas already uses it for
-  echo  CloudBeaver, PostgreSQL and Jupyter.
-  echo.
-  echo  Fix: start Docker, then run your command again.
-  echo ============================================================
-  echo.
-  endlocal ^& exit /b 1
-)
-set "KO=%DIR%tests\src\koans\python"
-set "SCOPE="
-set "PYBAD="
-REM Stop at the FIRST token that will not resolve, exactly as the JVM path does, so the
-REM message can name the one word that is wrong instead of guessing at a level.
-if not "%S%"=="" call :py_resolve "%S%"
-if not defined PYBAD if not "%E%"=="" call :py_resolve "%E%"
-REM The miss has to be handled HERE, by the caller: `exit /b` inside a `call`ed label ends
-REM only the CALL and returns to this line. Reporting the miss down in :py_resolve therefore
-REM printed the message and then built the image and ran the koans anyway - on whatever
-REM scope had resolved so far - burying the message under a full run of the WRONG lesson.
-if defined PYBAD goto :nolesson_python
-echo Building the Python koan runner ^(first run only, a few seconds^)...
-docker build -q -t datazeus-python "%DIR%tests\python" >nul 2>nul
-if errorlevel 1 (echo Could not build the koan image. Is Docker running? ^& endlocal ^& exit /b 1)
-echo Walking the path...  ^(scope: python%SCOPE%^)
-REM -p no:terminalreporter: pytest prints NOTHING and conftest.py writes the whole screen, so
-REM walking the path looks identical on this track and the JVM one. A test runner's tracebacks
-REM and "4 failed in 0.9s" are a report to an engineer; the koans are a lesson.
-REM DATAZEUS_KOANS_HOST_DIR: every path pytest knows is a path INSIDE the container, which is
-REM not where the learner's file lives and cannot be pasted into their editor. conftest.py uses
-REM this to report the real location on their own machine. See the notes there. %KO% is already
-REM a native Windows path, which is exactly the notation they would type themselves.
-REM Build the container path in two steps rather than inline. `%SCOPE:\=/%` is batch string
-REM REPLACEMENT, and on an UNDEFINED variable it does not collapse to nothing - it expands to
-REM the literal text `\=/`. So the no-lesson form, `zeus koans python`, asked pytest for
-REM "/koans\=/" and died with "file or directory not found" - the whole track, unrunnable.
-set "PYARG=/koans"
-if defined SCOPE set "PYARG=/koans%SCOPE:\=/%"
-docker run --rm -v "%KO%:/koans" -v "%DIR%datasets:/datasets:ro" -e "DATAZEUS_KOANS_HOST_DIR=%KO%" datazeus-python -p no:terminalreporter "%PYARG%"
-endlocal & exit /b 0
-
-:py_resolve
-REM Accept "1" / "S1" / "series1" and "05" / "_05" / "ep05", the same tokens the JVM path takes.
-set "T=%~1"
-set "TS=%T:series=%" & set "TS=%TS:S=%" & set "TS=%TS:s=%"
-set "TE=%T:ep=%" & set "TE=%TE:_=%"
-if exist "%KO%%SCOPE%\%T%"        (set "SCOPE=%SCOPE%\%T%"        & goto :eof)
-if exist "%KO%%SCOPE%\series%TS%" (set "SCOPE=%SCOPE%\series%TS%" & goto :eof)
-if exist "%KO%%SCOPE%\_%TE%"      (set "SCOPE=%SCOPE%\_%TE%"      & goto :eof)
-REM Record the miss and hand back; :koans_python acts on it. See the note there.
-set "PYBAD=%T%"
-goto :eof
-
-:nolesson_python
-REM The Python twin of :nolesson - same message, same running order, same reasoning, and
-REM word-for-word in step with zeus_koans_python() in zeus.sh. A learner who hits this on
-REM one track and then the other must not be told two different stories.
-REM Dot-directories are skipped so pytest's own .pytest_cache - which the container writes
-REM into the bind-mounted koans tree - never gets offered as if it were a lesson. That
-REM matches `ls -1` in zeus.sh, which hides them for free.
-set "LIST="
-for /d %%D in ("%KO%%SCOPE%\*") do (
-  set "n=%%~nxD"
-  if not "!n:~0,1!"=="." set "LIST=!LIST! !n!"
-)
-echo.
-echo ==========================================================================
-echo   "%PYBAD%" IS NOT IN YOUR COPY OF DATAZEUS.
-echo.
-echo   MOST LIKELY YOUR DATAZEUS IS OUT OF DATE - this lesson was published
-echo   after you downloaded it. Fetch the latest - safe to run at any time:
-echo.
-echo       .\zeus.bat update
-echo.
-echo   Koans you have already solved are KEPT - update never overwrites
-echo   an exercise you have edited.
-echo.
-echo   Then run your command again:
-echo.
-echo       .\zeus.bat koans %C% %S% %E%
-echo.
-echo   Nothing was run - your koans are fine.
-echo.
-echo   What you DO have there:
-echo      !LIST!
-echo.
-echo   ^(Still not there after updating? Then "%PYBAD%" is a typo -
-echo    compare what you typed against the list above.^)
-echo ==========================================================================
-echo.
-endlocal & exit /b 1
 
 :koans
 REM Koans build with Maven: your installed Maven if you have one, otherwise the bundled

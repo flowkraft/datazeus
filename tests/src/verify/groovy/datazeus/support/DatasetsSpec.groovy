@@ -133,10 +133,6 @@ class DatasetsSpec extends Specification {
             "Data Modeling Series 1 moved to Northwind Company S on 2026-12-11 (owner). The specs of its " +
             "five draft lessons (00 to 20, all published: false) were written on classic Northwind, and " +
             "are rewritten on Company S with those lessons.",
-        "src/koans/groovy/datazeus/datamodeling/series1/":
-            "Data Modeling Series 1 moved to Northwind Company S on 2026-12-11 (owner). Its check suite, " +
-            "NorthwindModelChecks, was written on classic Northwind, and is rewritten on Company S with " +
-            "the series' lessons.",
     ]
 
     /** The curriculum's `data.source` values that mean "the classic file". */
@@ -144,10 +140,9 @@ class DatasetsSpec extends Specification {
 
     /**
      * In test code, the base class picks the file. KoanBase and GateSpec open the classic
-     * one, and SchemaKoanBase works on a copy of it; NorthwindCoKoanBase and NorthwindCoGateSpec
-     * open Northwind Company.
+     * one; NorthwindCoKoanBase and NorthwindCoGateSpec open Northwind Company.
      */
-    static final List<String> CLASSIC_BASES = ["KoanBase", "GateSpec", "SchemaKoanBase"]
+    static final List<String> CLASSIC_BASES = ["KoanBase", "GateSpec"]
     static final List<String> COMPANY_BASES = ["NorthwindCoKoanBase", "NorthwindCoGateSpec"]
 
     /**
@@ -335,11 +330,11 @@ class DatasetsSpec extends Specification {
                         if (opens == "company" || text.contains("northwind_co")) problems <<
                             "${rel} opens Northwind Company (${chain ?: 'northwind_co'}), but ${key} runs on " +
                             "classic Northwind.\n  WHY: ${CLASSIC_SERIES[key]}\n" +
-                            "  USE: KoanBase (or SchemaKoanBase) for koans, GateSpec for lesson specs."
+                            "  USE: KoanBase for koans, GateSpec for lesson specs."
                         else if (own && opens != "classic") problems <<
                             "${rel} (${chain}) does not open classic Northwind, and ${key} runs on it.\n" +
                             "  WHY: ${CLASSIC_SERIES[key]}\n" +
-                            "  USE: KoanBase (or SchemaKoanBase) for koans, GateSpec for lesson specs."
+                            "  USE: KoanBase for koans, GateSpec for lesson specs."
                     } else if (!excusedFolders.any { rel.contains("/${it}/") }) {
                         def named = CLASSIC_NAMES.find { text =~ it }
                         def toRewrite = CLASSIC_CODE_TO_REWRITE.keySet().find { rel.startsWith(it) }
@@ -800,7 +795,7 @@ class DatasetsSpec extends Specification {
         parents
     }
 
-    /** MyKoans → NorthwindModelChecks → SchemaKoanBase → … up to the first Northwind base. */
+    /** MyKoans → a base of its own → … up to the first Northwind base. */
     static List<String> chainOf(String cls, Map<String, String> parents) {
         def chain = [cls]
         while (!(chain[-1] in CLASSIC_BASES + COMPANY_BASES) && parents[chain[-1]] && chain.size() < 20)

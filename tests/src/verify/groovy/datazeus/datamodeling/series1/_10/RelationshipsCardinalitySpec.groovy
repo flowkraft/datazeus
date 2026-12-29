@@ -19,7 +19,7 @@ import spock.lang.Unroll
  *    7. orders-with-chai           — one product, many orders                                    §4
  *
  * §5 holds diagram/northwind.puml — the PlantUML the video types and the article prints — to the
- * lesson's sentences, line by line, and to real tables. §6 the script conventions; §7 no checks.
+ * lesson's sentences, line by line, and to real tables. §6 the script conventions.
  *
  * THE LESSON'S CLAIM THAT NORTHWIND DECLARES NO RELATIONSHIPS is asserted too (§5), on both engines:
  * if the dataset ever gains foreign keys, the "inferred, not declared" slide becomes false and this
@@ -168,19 +168,11 @@ class RelationshipsCardinalitySpec extends GateSpec {
         all.every { f -> def l = f.text.readLines(); l.size() < 3 || l[1..-2].every { it.length() <= 45 } }
     }
 
-    // --- 7. No checks for this episode -----------------------------------------------------
-
-    def "the checks file has no Episode 10 section — this lesson is practised in the diagram and the cards"() {
-        expect:
-        !new File(CHECKS).text.contains("// ── Episode 10 ·")
-    }
-
     // --- helpers --------------------------------------------------------------------------
 
     static final String LESSON = "../courses/datamodeling/series1-modeling-fundamentals/10-relationships-cardinality-optionality"
     static final String SCRIPTS = "${LESSON}/scripts"
     static final String PUML = "${LESSON}/diagram/northwind.puml"
-    static final String CHECKS = "src/koans/groovy/datazeus/datamodeling/series1/NorthwindModelChecks.groovy"
 
     private static String script(String name) {
         new File("${SCRIPTS}/${name}.sql").text.trim().replaceFirst(/;\s*$/, "")

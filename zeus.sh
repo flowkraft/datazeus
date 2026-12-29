@@ -278,122 +278,7 @@ zeus_update() {
   fi
 }
 
-zeus_koans_python() {
-  # PYTHON KOANS RUN IN DOCKER, AND THE LEARNER NEVER TYPES A DOCKER COMMAND.
-  #
-  # The JVM tracks can assume a JDK and fetch Maven with the bundled wrapper. Python has no
-  # equivalent: assuming a working local Python means assuming their version, their PATH and
-  # their venv habits, and on Windows that is the likeliest thing to make somebody quit before
-  # koan one. Docker is already required by `zeus test`, CloudBeaver, PostgreSQL and Jupyter,
-  # so this asks for nothing new.
-  #
-  # The image is built here rather than pulled: it pins pytest, pandas, polars and duckdb
-  # exactly, so a koan's expected answer cannot shift under a library upgrade. `docker build`
-  # is a no-op after the first run - Docker's layer cache makes it about a second.
-  if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
-    echo
-    echo "============================================================"
-    echo " DOCKER IS NOT RUNNING (or not installed)."
-    echo
-    echo " The Python koans run inside a container so you do not have"
-    echo " to install Python, pandas or pytest yourself. Docker is the"
-    echo " only thing you need - and DataPallas already uses it for"
-    echo " CloudBeaver, PostgreSQL and Jupyter."
-    echo
-    echo " Fix: start Docker, then run your command again."
-    echo "============================================================"
-    echo
-    exit 1
-  fi
-
-  KO="$DIR/tests/src/koans/python"
-  scope=""
-  for tok in "$2" "$3"; do
-    [ -z "$tok" ] && break
-    _s="${tok#series}"; _s="${_s#S}"; _s="${_s#s}"
-    _e="${tok#ep}"; _e="${_e#EP}"; _e="${_e#_}"
-    _hit=""
-    for _c in "$tok" "series$_s" "_$_e"; do
-      [ -n "$_c" ] && [ -d "$KO$scope/$_c" ] && { _hit="$_c"; break; }
-    done
-    if [ -z "$_hit" ]; then
-      # The Python twin of the miss report in zeus_koans() - same message, same running
-      # order, same reasoning, and word-for-word in step with :nolesson_python in zeus.bat.
-      # A learner who hits this on one track and then the other must not be told two
-      # different stories.
-      echo
-      echo "=========================================================================="
-      echo "  \"$tok\" IS NOT IN YOUR COPY OF DATAZEUS."
-      echo
-      echo "  MOST LIKELY YOUR DATAZEUS IS OUT OF DATE - this lesson was published"
-      echo "  after you downloaded it. Fetch the latest - safe to run at any time:"
-      echo
-      echo "      ./zeus.sh update"
-      echo
-      echo "  Koans you have already solved are KEPT - update never overwrites"
-      echo "  an exercise you have edited."
-      echo
-      echo "  Then run your command again:"
-      echo
-      echo "      ./zeus.sh koans $1 $2 $3"
-      echo
-      echo "  Nothing was run - your koans are fine."
-      echo
-      printf "  What you DO have there:\n      "
-      ls -1 "$KO$scope" 2>/dev/null | grep -v conftest | tr '\n' ' '; echo
-      echo
-      echo "  (Still not there after updating? Then \"$tok\" is a typo -"
-      echo "   compare what you typed against the list above.)"
-      echo "=========================================================================="
-      echo
-      return 1
-    fi
-    scope="$scope/$_hit"
-  done
-
-  echo "Building the Python koan runner (first run only, a few seconds)..."
-  if ! docker build -q -t datazeus-python "$DIR/tests/python" >/dev/null 2>&1; then
-    echo "Could not build the koan image. Is Docker running?"; exit 1
-  fi
-
-  # Git Bash hands out /c/... paths that the Docker daemon cannot resolve; cygpath -m fixes
-  # that and is a no-op everywhere else.
-  kmount="$KO"; dmount="$DIR/datasets"
-  khost="$KO"
-  if command -v cygpath >/dev/null 2>&1; then
-    kmount="$(cygpath -m "$KO")"; dmount="$(cygpath -m "$DIR/datasets")"
-    # -w, not -m: khost is never handed to Docker, it is SHOWN to the learner, so it wants
-    # the notation they would type themselves - C:\DataPallas\... , not C:/DataPallas/... .
-    khost="$(cygpath -w "$KO")"
-  fi
-
-  echo "Walking the path...  (scope: python$scope)"
-  # MSYS_NO_PATHCONV: Git Bash rewrites any argument that looks like a Unix path, so the
-  # CONTAINER path /koans/series1/_15 arrives as C:/Program Files/Git/koans/... and pytest
-  # reports "file or directory not found". Harmless on macOS and Linux.
-  # -p no:terminalreporter: pytest prints NOTHING and conftest.py writes the whole screen, so
-  # walking the path looks identical on this track and the JVM one. A test runner's tracebacks
-  # and "4 failed in 0.9s" are a report to an engineer; the koans are a lesson.
-  # DATAZEUS_KOANS_HOST_DIR: every path pytest knows is a path INSIDE the container, which is
-  # not where the learner's file lives and cannot be pasted into their editor. conftest.py uses
-  # this to report the real location on their own machine. See the notes there.
-  MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" docker run --rm     -v "$kmount:/koans"     -v "$dmount:/datasets:ro"     -e "DATAZEUS_KOANS_HOST_DIR=$khost"     datazeus-python -p no:terminalreporter "/koans$scope"
-  # An unsolved koan is the ASSIGNMENT, not a failure, so walking the path always reports
-  # success - exactly as the JVM track does. pytest exits 1 while any blank is still blank,
-  # which on lesson one is every learner: letting that escape makes VS Code's terminal put a
-  # red cross beside the command and turns most modern prompts red, telling somebody who did
-  # everything right that they broke something. Throughout zeus a non-zero code means "I
-  # could not do what you asked" - no Docker, image will not build, lesson not in this copy -
-  # and every one of those is already reported above, before we ever get here.
-  return 0
-}
-
 zeus_koans() {
-  # PYTHON IS NOT A JVM TRACK - hand it over before the java check below, so the same
-  # `zeus koans <course> <series> <lesson>` command works identically for every course.
-  case "$1" in
-    python|py|learn-python) shift 0; zeus_koans_python "$@"; return $? ;;
-  esac
   # Koans build with Maven: your installed Maven if you have one, otherwise the bundled
   # wrapper (./mvnw) fetches one automatically. Either way you only need a JDK 17+.
   if ! command -v java >/dev/null 2>&1 && [ -z "$JAVA_HOME" ]; then
@@ -591,7 +476,6 @@ zeus_practice() {
         echo "The DuckDB CLI is not installed - which is fine, it is optional."
         echo "Open this file in CloudBeaver instead and run it there:"
         echo "    $DB"
-        echo "(Or let the koans run it for you:  ./zeus.sh koans datamodeling)"
       fi
       ;;
     *) echo "Usage: ./zeus.sh practice [reset|run]" ;;

@@ -336,14 +336,15 @@ class CurriculumSpec extends Specification {
     /**
      * Tracks that declare `hands_on`, and the vocabulary each one is allowed. Two tracks use
      * it today and their values differ because their exercise machinery differs — Data
-     * Modeling has DataPallas tabs and a practice schema, Java & Groovy has koans whose
-     * assertion target varies. A shared list would be a lie in both directions.
+     * Modeling has DataPallas tabs and a practice schema, Java & Groovy had koans whose
+     * assertion target varied (until 2026-12-29). A shared list would be a lie in both directions.
      *
-     * Opting in is what makes an episode with NO entry a build failure. That is the whole
-     * point: an episode nobody could describe as hands-on has quietly become a lecture.
+     * Opting in made an episode with NO entry a build failure. Since 2026-12-29 that holds for
+     * Learn SQL only: elsewhere an empty list means the episode's YOUR TURN is its practice.
      */
     /**
      * ASSERTION TARGETS THE SIX ROADMAP TRACKS NEEDED AND THE FIRST FOUR DID NOT.
+     * Since 2026-12-29 only Learn SQL uses them: no other course has koans.
      * Added 2026-08-24. Each one exists because a whole series had no legal way to be graded,
      * NOT because a new name sounded good — that mistake was made once already, when four
      * named koan mechanisms were invented and had to be cut back to one.
@@ -359,7 +360,7 @@ class CurriculumSpec extends Specification {
      *                   for the stopwatch that Data Warehousing Series 2 and 3 would otherwise
      *                   demand: partitioning, sort keys, projections and star-vs-OBT are all
      *                   "did it read less?", and both DuckDB and ClickHouse report it. Never
-     *                   assert elapsed time — see conftest.py and KoanBase.
+     *                   assert elapsed time — see KoanBase.
      *   equivalent      two queries or models must return the SAME result set. The oracle for
      *                   a refactor (dbt), for a rewrite (BI's number behind the widget), and
      *                   crucially for text-to-SQL: you cannot assert the SQL a model WROTE,
@@ -402,22 +403,17 @@ class CurriculumSpec extends Specification {
               "koan:capture", "koan:process:tool", "koan:process:jar"]
     }
 
+    // NO KOANS AND NO CARDS OUTSIDE LEARN SQL (owner, 2026-12-29: "no koans and no anki cards for
+    // courses other than Learn SQL"). Every other track lists only surfaces, `eyes` or its own
+    // practice words, and may list nothing: then the episode's YOUR TURN is its practice.
     static final Map<String, Closure<Boolean>> HANDS_ON_VOCAB = [
         datamodeling: { String h ->
-            (h.startsWith("check:") && h.substring(6) in CHECKS) || h == "cards" ||
+            (h.startsWith("check:") && h.substring(6) in CHECKS) ||
             (h.startsWith("tab:") && h.substring(4) in TABS) ||
             h.startsWith("build:") || h in ["cloudbeaver", "brief"]
         },
-        python: { String h ->
-            (h.startsWith("koan:") && h.substring(5) in KOAN_RUNGS) ||
-            h in ["koan:count:queries", "koan:count:rows-held", "koan:capture",
-                  "koan:process:tool", "jupyter", "eyes"]
-        },
-        javagroovy: { String h ->
-            (h.startsWith("koan:") && h.substring(5) in KOAN_RUNGS) ||
-            h in ["koan:count:roundtrips", "koan:count:rows-held", "koan:capture",
-                  "koan:process:tool", "koan:process:jar", "eyes"]
-        },
+        python: { String h -> h in ["jupyter", "eyes"] },
+        javagroovy: { String h -> h == "eyes" },
         // Learn SQL opted in LAST, on 2026-08-24, because the field did not exist when it was
         // written — not because it lacked exercises. It already had koans for nearly every episode,
         // three of them written and green. The field was the only thing missing, and while it
@@ -434,28 +430,30 @@ class CurriculumSpec extends Specification {
         // and a four-beat shape that ends in a DataPallas build rather than an assertion.
         // Do not fold them into this vocabulary without deciding, deliberately, that they
         // should be graded the same way the other ten are.
-        etlpipelines:    { String h -> koan(h) || h in SURFACES || h == "eyes" },
-        dbt:             { String h -> koan(h) || h in SURFACES || h == "eyes" },
-        datawarehousing: { String h -> koan(h) || h in SURFACES || h == "eyes" },
-        dataops:         { String h -> koan(h) || h in SURFACES || h == "eyes" },
-        bi:              { String h -> koan(h) || h in SURFACES || h == "eyes" },
-        ai:              { String h -> koan(h) || h in SURFACES || h == "eyes" },
+        etlpipelines:    { String h -> h in SURFACES || h == "eyes" },
+        dbt:             { String h -> h in SURFACES || h == "eyes" },
+        datawarehousing: { String h -> h in SURFACES || h == "eyes" },
+        dataops:         { String h -> h in SURFACES || h == "eyes" },
+        bi:              { String h -> h in SURFACES || h == "eyes" },
+        ai:              { String h -> h in SURFACES || h == "eyes" },
         // Added 2026-12-11: Data Quality & Observability, Data Governance, Security & Privacy,
         // and the Build Your Own: Data Platform capstone. They build on the pipeline tracks and
-        // are practised the same way, with the same koans and surfaces.
-        dataquality:     { String h -> koan(h) || h in SURFACES || h == "eyes" },
-        datagovernance:  { String h -> koan(h) || h in SURFACES || h == "eyes" },
-        dataplatform:    { String h -> koan(h) || h in SURFACES || h == "eyes" },
+        // are practised the same way, with the same surfaces.
+        dataquality:     { String h -> h in SURFACES || h == "eyes" },
+        datagovernance:  { String h -> h in SURFACES || h == "eyes" },
+        dataplatform:    { String h -> h in SURFACES || h == "eyes" },
     ]
 
     @Unroll
     def "#track: every episode declares how it is hands-on, in that track's vocabulary"() {
+        // An EMPTY list is allowed outside Learn SQL: there the episode's YOUR TURN is the
+        // practice. Learn SQL keeps its tripwire: an episode with no hands_on is a lecture.
         given:
         def doc = load(new File(COURSES, track))
         def bad = []
         episodesOf(doc).each { ep ->
-            if (!ep.hands_on) { bad << "${ep.slug}: NO hands_on — that is a lecture"; return }
-            ep.hands_on.findAll { !HANDS_ON_VOCAB[track].call(it) }
+            if (!ep.hands_on && track == "learnsql") { bad << "${ep.slug}: NO hands_on — that is a lecture"; return }
+            (ep.hands_on ?: []).findAll { !HANDS_ON_VOCAB[track].call(it) }
                        .each { bad << "${ep.slug}: unknown hands_on '${it}'" }
         }
 
@@ -485,17 +483,15 @@ class CurriculumSpec extends Specification {
         track << HANDS_ON_VOCAB.keySet()
     }
 
-    def "data modeling: every episode declares how it is hands-on, and on what data"() {
-        // The tripwire. An episode with no `hands_on` has quietly become a lecture, and this
-        // track's whole claim is that none of them are. `dataset` says WHICH of the three
-        // schemas it uses, which used to have to be reconstructed from memory.
+    def "data modeling: every episode says on what data"() {
+        // `dataset` says WHICH of the three schemas it uses, which used to have to be
+        // reconstructed from memory. `hands_on` may be empty since 2026-12-29 (no cards): the
+        // episode's YOUR TURN decision is then its practice.
         given:
         def doc = load(new File(COURSES, "datamodeling"))
-        def noHandsOn = episodesOf(doc).findAll { !it.hands_on }*.slug
         def noDataset = episodesOf(doc).findAll { !it.dataset }*.slug
 
         expect:
-        noHandsOn.isEmpty()
         noDataset.isEmpty()
     }
 
@@ -504,8 +500,8 @@ class CurriculumSpec extends Specification {
         def doc = load(new File(COURSES, "datamodeling"))
         def bad = []
         episodesOf(doc).each { ep ->
-            ep.hands_on.each { h ->
-                def ok = (h.startsWith("check:") && h.substring(6) in CHECKS) || h == "cards" ||
+            (ep.hands_on ?: []).each { h ->
+                def ok = (h.startsWith("check:") && h.substring(6) in CHECKS) ||
                          (h.startsWith("tab:") && h.substring(4) in TABS) ||
                          h.startsWith("build:") || h in ["cloudbeaver", "brief"]
                 if (!ok) bad << "${ep.slug}: unknown hands_on '${h}'"
@@ -576,22 +572,6 @@ class CurriculumSpec extends Specification {
 
         where:
         track << DATA_TRACKS
-    }
-
-    def "data modeling: every episode has its cards, and something practised besides them"() {
-        // Decided 2026-09-14: this track is video + article + working file + one check suite
-        // per series + Anki cards. Cards are review, not practice — an episode whose only
-        // hands_on is `cards` has become a lecture with flashcards attached.
-        given:
-        def doc = load(new File(COURSES, "datamodeling"))
-        def noCards = episodesOf(doc).findAll { !("cards" in it.hands_on) }*.slug
-        def onlyCards = episodesOf(doc).findAll { ep ->
-            !ep.hands_on.any { h -> h.startsWith("check:") || h.startsWith("build:") || h.startsWith("tab:") || h == "brief" }
-        }*.slug
-
-        expect:
-        noCards.isEmpty()
-        onlyCards.isEmpty()
     }
 
     def "data modeling: every series leaves an artifact behind"() {
@@ -969,12 +949,10 @@ class CurriculumSpec extends Specification {
 
     /**
      * Tracks whose koan briefs carry the episode TITLE on its own line under the box header.
-     * Data Modeling is deliberately absent: its briefs put the episode NAME inside the box
-     * and never carried the full title, so there is nothing there to drift.
+     * Learn SQL only: since 2026-12-29 no other course has koans (owner: "no koans and no anki
+     * cards for courses other than Learn SQL").
      */
-    static final List<String> KOAN_TITLE_TRACKS =
-            ["learnsql", "javagroovy", "python",
-             "etlpipelines", "dbt", "datawarehousing", "dataops", "bi", "ai"]
+    static final List<String> KOAN_TITLE_TRACKS = ["learnsql"]
 
     @Unroll
     def "#track: each koan brief carries its episode's CURRENT title"() {

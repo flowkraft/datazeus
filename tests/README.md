@@ -33,7 +33,7 @@ DuckDB too) before a single figure is asserted, so a spec can never pass on data
   gate. You replace each `___`, run, and watch it go green.
 
 ## Package convention — scope to one course / series / lesson
-Koans for the whole platform live in this single module, organised by package so a
+Koans (Learn SQL's only, since 2026-12-29) live in this single module, organised by package so a
 learner can run **just the slice they're on**:
 
 ```

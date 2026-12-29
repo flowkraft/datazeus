@@ -62,8 +62,8 @@ otherwise predates the rule, and the rule wins.
 
 Decided by the owner on 2026-12-29: no koans and no Anki cards in any course except Learn SQL (Learn Python:
 none for now, still being decided). An episode's practice is its YOUR TURN: small tasks the learner runs, each
-with the expected result stated, so they check themselves without a test runner. Koan stubs and `koan:*` or
-`cards` values left in other courses predate the rule; write no koan or card for them.
+with the expected result stated, so they check themselves without a test runner. The other courses' `koan:*`
+and `cards` values, koan stubs, written koans and cards, and the Python koan runner were removed the same day.
 
 ---
 

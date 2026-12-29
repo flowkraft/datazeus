@@ -19,8 +19,7 @@ import spock.lang.Unroll
  *    7. packed-quantities          — three facts packed into one text                        §4
  *
  * §5 holds the scripts to the course's conventions. THIS LESSON HAS NO CHECKS (curriculum:
- * hands_on has no check:*), so there is no checks-file section to run — the spec says so in §6,
- * so that adding one to the checks file without a spec fails loudly.
+ * hands_on has no check:*).
  *
  * READ-ONLY: nothing is created, so the shared engines need no schema of their own here.
  */
@@ -154,17 +153,9 @@ class EntitiesAndAttributesSpec extends GateSpec {
         all.every { f -> def l = f.text.readLines(); l.size() < 3 || l[1..-2].every { it.length() <= 45 } }
     }
 
-    // --- 6. No checks for this episode -----------------------------------------------------
-
-    def "the checks file has no Episode 05 section — this lesson is practised in the file and the cards"() {
-        expect:
-        !new File(CHECKS).text.contains("// ── Episode 05 ·")
-    }
-
     // --- helpers --------------------------------------------------------------------------
 
     static final String SCRIPTS = "../courses/datamodeling/series1-modeling-fundamentals/05-entities-and-attributes/scripts"
-    static final String CHECKS = "src/koans/groovy/datazeus/datamodeling/series1/NorthwindModelChecks.groovy"
 
     private static String script(String name) {
         new File("${SCRIPTS}/${name}.sql").text.trim().replaceFirst(/;\s*$/, "")

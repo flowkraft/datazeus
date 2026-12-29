@@ -19,10 +19,10 @@ why that episode is not a footnote on the file-formats episode. A learner who ha
 has met none of the four below.
 
 WHY A FIXED SEED
-Same rule as make_big_orders.py: koans assert on exact numbers, so every learner must get a
+Same rule as make_big_orders.py: lessons quote exact numbers, so every learner must get a
 byte-identical file. `random.Random(SEED)`, never the global module.
 
-NEEDS openpyxl, which is in tests/python/requirements.txt because the Excel koans need it too.
+NEEDS openpyxl (pip install openpyxl).
 """
 
 import os
@@ -69,7 +69,7 @@ def main():
     except ImportError:
         raise SystemExit(
             "openpyxl is not installed here.\n"
-            "  pip install openpyxl   — or run this inside the koan image, which has it.")
+            "  pip install openpyxl")
 
     rnd = random.Random(SEED)
     wb = Workbook()
@@ -120,7 +120,7 @@ def main():
     path = os.path.join(OUT, "orders-export.xlsx")
     wb.save(path)
 
-    # Print the answers a koan author needs, so nobody has to open Excel to write the koans.
+    # Print the answers a lesson author needs, so nobody has to open Excel to write the lesson.
     true_freight = sum(
         ws.cell(row=4 + r, column=5).value if r not in TEXT_NUMBER_ROWS
         else float(ws.cell(row=4 + r, column=5).value)
@@ -130,7 +130,7 @@ def main():
     print(f"  defect 2  merged cells   : {MERGE_SPAN}")
     print(f"  defect 3  date serials   : data rows {SERIAL_ROWS} (0-based)")
     print(f"  defect 4  numbers as text: data rows {TEXT_NUMBER_ROWS} (0-based)")
-    print(f"  true total freight       : {true_freight:.2f}   <- the koan's right answer")
+    print(f"  true total freight       : {true_freight:.2f}   <- the lesson's right answer")
 
 
 if __name__ == "__main__":

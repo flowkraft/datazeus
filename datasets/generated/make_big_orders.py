@@ -10,9 +10,9 @@ repo that a learner clones should not carry that — especially one that gets re
 whenever the shape changes.
 
 WHY A FIXED SEED, AND WHY IT MATTERS MORE THAN IT LOOKS
-Every learner must get a byte-identical file, because koans assert on exact numbers. A dataset
+Every learner must get a byte-identical file, because lessons quote exact numbers. A dataset
 that differs per machine turns "your answer is wrong" into "your data is different", which is
-the single most demoralising failure a koan can produce. `random.Random(SEED)` with an explicit
+the single most demoralising failure an exercise can produce. `random.Random(SEED)` with an explicit
 seed, never the global `random` module, so nothing else in the process can perturb the stream.
 
 WHY CSV HERE AND NOT PARQUET
@@ -27,7 +27,7 @@ import os
 import random
 from datetime import date, timedelta
 
-SEED = 20260824          # never change this without re-checking every koan that asserts on it
+SEED = 20260824          # never change this without re-checking every lesson that quotes it
 ROWS = 1_000_000
 OUT = os.path.dirname(os.path.abspath(__file__))
 
@@ -54,14 +54,14 @@ def main():
     print(f"wrote {path}  ({ROWS:,} rows, {os.path.getsize(path) / 1e6:.0f} MB)")
 
     # The Parquet twin, for the CSV-against-Parquet comparison. Written through DuckDB rather than pandas so this
-    # script needs no pandas — DuckDB is already a dependency of the koan image.
+    # script needs no pandas — only DuckDB, for the Parquet twin.
     try:
         import duckdb
         pq = os.path.join(OUT, "big_orders.parquet")
         duckdb.sql(f"COPY (SELECT * FROM read_csv_auto('{path}')) TO '{pq}' (FORMAT PARQUET)")
         print(f"wrote {pq}  ({os.path.getsize(pq) / 1e6:.0f} MB — same data, and that gap is the episode)")
     except ImportError:
-        print("duckdb not installed here; skipped the Parquet twin (the koan image has it)")
+        print("duckdb not installed here; skipped the Parquet twin")
 
 
 if __name__ == "__main__":

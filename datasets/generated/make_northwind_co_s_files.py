@@ -19,7 +19,7 @@ READ-ONLY, and every figure a lesson quotes is the same one Learn SQL finds with
 WHY THE LEARNER DOES NOT EXPORT ANYTHING. They run this one command; nobody opens a database tool.
 
 DETERMINISTIC: every row is written in key order, money as two decimals, one thread for Parquet,
-so every learner gets the same bytes and a koan's expected answer cannot drift.
+so every learner gets the same bytes and a lesson's expected answer cannot drift.
 """
 
 import os

@@ -252,10 +252,10 @@ a binary, and six months later nobody remembers which cells were deliberately br
 So `make_messy_excel.py` **authors the four defects as named constants in Python** — the title
 row, the merged span, which rows carry date serials, which rows carry numbers-as-text — and
 builds the workbook from them. The syllabus stays in a diff; only the artefact is generated.
-It also prints the true total freight, so a koan author never has to open Excel.
+It also prints the true total freight, so a lesson author never has to open Excel.
 
 Every generator takes a **fixed seed** and is deterministic, so every learner gets byte-identical
-data and a koan's expected answer is stable. Run them with:
+data and a lesson's expected answer is stable. Run them with:
 
 ```bash
 python datasets/generated/make_big_orders.py            # Learn Python: generators, polars, performance
