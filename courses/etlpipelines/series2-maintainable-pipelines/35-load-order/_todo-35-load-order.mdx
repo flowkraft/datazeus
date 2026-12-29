@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_35/LoadOrderKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-install.groovy   the tables, their keys, and the planted ReportsTo loop
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: KEST5's order before its customer, inside one day
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +26,114 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  Surrogate Keys & Dimension Lookups — Business Keys to Warehouse IDs
-      THIS:    Load Order — Dimensions First, Then Facts, and What Breaks Otherwise
-      after:   Cross-Database Pipelines — Northwind PostgreSQL → ClickHouse
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: work out the order a set of tables must load in from their keys, load dimensions before
+    facts, and handle the two cases the simple rule does not cover: a table that refers to itself
+    in a loop, and a batch where the fact arrived before its dimension.
+    TEACHES, in this order:
+      - Every reference is an arrow: Orders needs Customers, Employees and Shippers; Order Details
+        needs Orders and Products. Draw the arrows and the order falls out (parents first).
+      - With declared keys, facts first fails loudly. Without them, facts first loads orphans
+        and the key lookups turn them into unknown keys: no error, wrong report.
+      - The check happens per statement, not per row: one INSERT ... SELECT of a table that refers
+        to itself succeeds where a row-by-row load fails.
+      - A loop is not an ordering problem: load the rows, then the references, or load in one
+        statement.
+      - Within a batch, dimensions first still applies: the day's new customer goes in before the
+        day's orders.
+    CORE: the series project is built on it, and every warehouse load meets it.
+    BUILDS ON: the surrogate keys episode (the lookup that needs the dimension row to exist), the
+    late data episode (the fact before its dimension, across days), the data quality gates
+    episode (the referential check).
+    LEAVES OUT: running the independent branches in parallel and scheduling them (the
+    orchestration episode, next); whether a warehouse should declare foreign keys at all (Data
+    Modeling, and Data Warehousing for the engine side).
+    Kimball credit: dimensions before facts, and why.
+
+    THE PLAN:
+      1. The target: Company S's tables rebuilt with their keys declared (primary keys and foreign
+         keys; the academy install declares primary keys only, so the learner adds the foreign
+         keys in a scratch schema).
+      2. Facts first, as a script that loads tables alphabetically might: Order Details fails on
+         its first row, 'insert or update on table ... violates foreign key constraint ... Key
+         (OrderID)=(1) is not present'; Orders then fails on 'Key (CustomerID)=(VALLE) is not
+         present'. 0 rows load; the error names the first missing parent.
+      3. Without constraints (the usual warehouse), facts first loads every row and nothing
+         errors; the customer lookup of the surrogate keys episode runs against an empty dimension
+         and every one of the 25,233 lines lands on the unknown member. The report by customer is
+         one row.
+      4. Draw the graph from the keys and read the order off it, layer by layer:
+           1. Region, Categories, Suppliers, Customers, Employees, Shippers
+           2. Territories (Region), Products (Categories, Suppliers), Orders (Customers,
+              Employees, Shippers)
+           3. EmployeeTerritories, Order Details (Orders, Products), Invoices,
+              CourierConfirmations, StockMovements (Products; Orders for sales and returns)
+         Tables in the same layer do not depend on each other; that is the orchestration
+         episode's starting point.
+      5. Dimensions first: Customers 120, Employees 29, Products 80, Shippers 4, then Orders
+         10,000, then Order Details 25,233 and Invoices 9,532. Every constraint holds.
+      6. The loop. Employees.ReportsTo refers to Employees. Loaded row by row in EmployeeID order,
+         27 of 29 rows load: 28 fails with 'Key (ReportsTo)=(29) is not present', and 29 with
+         'Key (ReportsTo)=(28) is not present'. Employees 28 and 29 report to each other (their
+         Notes say "Interim: reporting line to be confirmed"). Loaded in one INSERT ... SELECT,
+         all 29 load, because the check runs at the end of the statement. The general fix: load
+         the rows with ReportsTo empty, then set it in a second statement.
+      7. Facts that only sometimes have a parent: StockMovements has 29,264 rows; 24,842 carry an
+         OrderID (sales 24,536 and returns 306); adjustments (200) and receipts (4,222) do not.
+         The reference is optional, and the load order still puts Orders first.
+      8. Inside one batch: the change log's day 45 (2025-02-14) brings customer KEST5 at 08:40
+         and its first order 10331 at 08:09. Applied in arrival order, the order comes first and
+         the customer lookup misses; applied dimensions first within the day, it finds KEST5.
+         RIVE2 on day 43 is the same case (order 10315 at 08:29, customer at 10:37).
+      9. Disabling the constraints to make facts first work is the most-viewed "fix", and it hides
+         the problem rather than solving it; PostgreSQL's deferred constraints (checked at commit)
+         are the honest version when a loop forces it.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s), installed by DataPallas, copied into a
+    scratch schema with foreign keys the learner declares. D2 (northwind_co_changes_s) for the
+    in-batch case.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S; copies in a scratch schema
+    with declared foreign keys):
+      - Facts first: Order Details fails at OrderID 1, Orders at CustomerID VALLE; 0 rows.
+      - Dimensions first: Customers 120, Employees 29, Products 80, Shippers 4, Orders 10,000,
+        Order Details 25,233, Invoices 9,532; 0 violations.
+      - Employees: 29 in one statement; 27 row by row, 28 and 29 failing as quoted.
+      - StockMovements 29,264: with OrderID 24,842 (Sale 24,536, Return 306); Adjustment 200 and
+        Receipt 4,222 without. Products all have a supplier and a category.
+      - D2 day 45: KEST5 created 08:40:05, order 10331 at 08:09; day 43: RIVE2 10:37, order 10315
+        08:29.
+      - Measured on scratch copies with snake_case names (order_id, customer_id, reports_to); the
+        error texts are quoted here with the source's column names. The learner's copy will
+        print its own names.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - The foreign key error, and turning the constraints off — 349,594 views over 2 questions.
+          "insert or update on table violates foreign key constraint" (204,230)
+          "Temporarily disable all foreign key constraints" (145,364)
+        HERE: steps 2, 3 and 9; the error is the load order, and switching it off gives step 3.
+      - Loading parent and child tables from one source — 53,258 views over 3 questions.
+          "How to use BULK INSERT when rows depend on foreign keys values?" (21,290)
+          "How do I split flat file data and load into parent-child tables in database?" (16,141)
+          "Using Pentaho Kettle, how do I load multiple tables from a single table while keeping referential integrity?" (15,827)
+        HERE: steps 4 and 5; the graph gives the order, whatever the tool.
+      - Should a warehouse declare foreign keys at all — 43,454 views over 2 questions.
+          "Is it good practice to have foreign keys in a datawarehouse (relationships)?" (31,137)
+          "In a star schema, are foreign key constraints between facts and dimensions neccessary?" (12,317)
+        HERE: step 3 only: with or without them, the order matters; without them the mistake is silent.
+      Left out: the design decision itself (Data Modeling).
+
+    YOUR TURN (in PostgreSQL, CloudBeaver or psql, on the installed Company S; expected results
+    measured; the copies go into your own schema):
+      1. Create copies of Customers and Orders with a foreign key from Orders to Customers and
+         load Orders first. Expect a foreign key violation naming CustomerID VALLE, and 0 rows.
+      2. Create a copy of Employees with ReportsTo referring to it and insert the rows one at a
+         time in EmployeeID order. Expect 27 rows, with 28 and 29 failing; then truncate and load
+         all in one INSERT ... SELECT: 29.
+      3. Count StockMovements by type and whether OrderID is set. Expect Sale 24,536 and Return
+         306 with an order; Adjustment 200 and Receipt 4,222 without.
+      4. Load Customers, Employees, Products, Shippers, Orders, Order Details and Invoices in that
+         order. Expect 120, 29, 80, 4, 10,000, 25,233, 9,532 and no violation.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:predict
@@ -59,7 +156,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

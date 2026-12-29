@@ -15,45 +15,141 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series4/_00/EventTimeAndWatermarksKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: header (THE TABLES, PLANTED), section 3 (delivery)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
     Whatever the reader learns must still be true away from our tools.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Production Data Flow (advanced)
-      before:  Streaming vs Batch — the DECISION
-      THIS:    Event Time, Windows and Watermarks — the MECHANICS
-      after:   Backfills & Reprocessing — Rewrite History Without Breaking Downstream
-    CORE.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: say what "late" is measured against, and decide when a windowed answer is final.
-    DECISION: it is the mechanics half of the split at 20 — but it earns its place
-    INDEPENDENTLY, and this is the argument:
+    GOAL: tell when an order happened from when the pipeline saw it, cut a feed that never ends into
+    windows, and choose how long to wait before a window's total is called final, knowing exactly what
+    that choice drops or delays.
+    TEACHES, in this order: (1) two clocks on every record, event time (when the order was keyed) and
+    processing time (when the record reached the log); every other idea in this series is a consequence
+    of the gap between them. (2) Windows, because a thing with no end has no total: tumbling, sliding and
+    session, as shapes, on Company S orders. (3) The same window counted by each clock gives two answers,
+    and the late record is where they separate. (4) A watermark is a DECISION, "I believe I have seen
+    everything up to T, so I close this window", in its plainest form the newest event time seen minus an
+    allowed lateness. Both ways of choosing it wrong are silent: too early drops real orders, too late
+    leaves a number that is never final. (5) Late is measured against the watermark, not the calendar.
+    CORE / Not core: Not core. The header's curve gives this series 0%; the episode opens it because the
+    series is its only dependent (the reconciling episode cannot say "once the watermark has passed"
+    without it). It is still the series' vocabulary: every later episode borrows these words.
+    BUILDS ON: the streaming-vs-batch episode, which decided whether a stream is needed and promised this
+    demonstration; the batch late-data episode (late = after the run that wanted the row), which is the
+    same problem measured against a run instead of a watermark; the incremental-loads episode, whose
+    "watermark" is a high-water mark on a column, a different idea under the same word (say so once).
+    LEAVES OUT: any engine's window and watermark syntax (Apache Flink's series on time and state, Apache
+    Beam's series on time and triggers, Apache Spark's Structured Streaming episode); triggers, panes and
+    early or repeated results (Apache Beam, triggers and accumulation); reconciling a closed window against
+    the source (this series, the reconciling episode: here the control total is only the truth to compare
+    with); time zones of a timestamp (Data Warehousing's episode on time zones and the time of day; D2's
+    times carry no zone); the order's business date, OrderDate, as a third clock (the batch late-data
+    episode owns it).
 
-        2 · 20 IS "Late & Out-of-Order Data — Rows That Arrive After You Reported".
-        LATE RELATIVE TO WHAT? That episode cannot answer its own title without event time,
-        and NOTHING IN THE ACADEMY DEFINES IT.
+    THE PLAN:
+      1. Monday 2025-03-03, the situation of BEAT 1. At 02:00:05 on Tuesday the source's control record for
+         Monday arrives: 6 orders, 9,397.40. The stream holds 5 orders, 7,527.96. At 04:07 order 10454
+         (customer JUNI1, keyed Monday 14:24, 1,869.44) arrives and Monday becomes 9,397.40. Nothing was
+         rewritten and nothing failed.
+      2. Two clocks on one record: 10454's event_time 2025-03-03T14:24:00 against arrival_time
+         2025-03-04 04:07:00. Then the gap across the quarter, per transaction (first delivery, control
+         records excluded): 1,940 of 2,112 arrive within 30 seconds, 103 between 1 and 61 minutes later on
+         the same day, 69 on a later day; median 17 seconds, 95th percentile about 37 minutes, the worst
+         5 days 05:04. The 69 are the 64 planted late transactions, the three watermark-tie updates of
+         the incremental-loads episode and the two as-of orders of the lookups episode. Say that the gap
+         is normal, not an error.
+      3. Windows, the three shapes on order creates by event time, shown, not configured:
+         tumbling, one calendar day: Monday 2025-03-03 holds 6 orders;
+         sliding, the last 24 hours recomputed as it moves: the busiest 24 hours end 2025-02-01 15:59 with
+         15 orders;
+         session, a customer's burst that ends after a quiet day (gap 1 day): ZENI4's orders 10255, 10259,
+         10261, 10271, 10276, 10283, 2025-02-03 15:58 to 02-07 10:59, are one session; over the quarter
+         650 order creates make 523 sessions across 72 customers.
+      4. The same day by both clocks, side by side (the demonstration the streaming-vs-batch episode
+         promises). Wednesday 2025-01-29: by event time 8 orders, 10,957.64, which is the control total;
+         by processing time also 8 orders, 11,505.75. Same count, different orders: the processing-time
+         day holds 10186 (ALPI2, keyed Saturday 01-25 16:59, arrived Wednesday 08:33, 772.27) and misses
+         its own 10216 (EMERA, keyed 17:23, arrived Saturday 02-01 14:39, 224.16). Wrong at both ends, and
+         a count cannot see it. Over the quarter the two clocks put different orders in 32 of 90 days.
+      5. The watermark as a decision. W = newest event time seen so far minus L; a day closes when W
+         passes its midnight; an order that arrives after its day closed is dropped. Daily windows over
+         the quarter's 650 order creates, by L:
+             L = 0        17 orders dropped   20,841.88
+             L = 1 day    12                  15,188.65
+             L = 2 days    7                   4,983.54   (10186 10216 10256 10332 10471 10510 10595)
+             L = 3 days    3                   2,730.32
+             L = 4 days    2                   1,958.05   (10471, 10595)
+             L = 5 days    0
+         And when Monday 2025-03-03 becomes final: with L = 0 it closes at 02:00:05 Tuesday, because the
+         control record (event time 02:00) moves W past midnight, and 10454 is dropped at 04:07; with
+         L = 1 day it closes 2025-03-05 09:06:26 holding 6 orders, 9,397.40; with L = 5 days, the only
+         choice that drops nothing this quarter, it closes Sunday 2025-03-09 08:54:30. CLOSE TOO EARLY and
+         CLOSE TOO LATE, both on one Monday, neither raising anything.
+      6. Late is against the watermark, not the calendar. 18 order creates arrive on a later day than
+         they were keyed; L = 0 drops 17. The eighteenth, 10523 (keyed 2025-03-13 12:53, arrived 03-14
+         00:15), is counted, because nothing newer had arrived yet (W was 2025-03-13 17:41).
+      7. Smaller windows meet the minutes-late records too: with hourly windows and L = 0, 26 orders miss
+         their hour (31 order creates are among the 103 out-of-order transactions); L = 30 minutes still
+         misses 18. Order 10022, keyed 16:50, arrives 17:21:01, after one keyed 17:18.
+      8. One sentence per engine, then stop. Flink became the usual choice for event time because it
+         keeps state per key and moves watermarks record by record; Beam's model (what, where, when, how)
+         is where these words were best defined and runs on Google's Dataflow among others; Spark
+         Structured Streaming does the same in micro-batches and is there because the shop already runs
+         Spark. Kafka's "high watermark" is a third, unrelated meaning (the offset every replica has).
 
-    An absence another episode has been working around since it was written is not theoretical.
-    It is the same evidence that created episode 20.
+    THE DATA — WHICH, AND HOW. D2, the change log: northwind_co_changes_s.event_log (seq, offset,
+    arrival_time, line), one JSON record per delivery with event_id, tx, table, op, key, event_time,
+    before, after. The lesson uses the order creates ("table":"Orders","op":"c") and the 90 "_control"
+    records (orders, order_lines and amount per keyed day, sent at 02:00 the next morning) as the truth.
+    The learner has it from the academy install (DataPallas, Seed Data, academy-northwind-co-changes.groovy
+    on top of Company S), schema northwind_co_changes_s; as JSONL files, one per arrival day, when the
+    install is given EXPORT_DIR. Planted for this lesson: the
+    'late-arrivals' row of _plants (64 transactions 1 to 5 days late, 103 a few minutes out of order).
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - 6,205 records, offsets 1 to 6,190, 91 arrival days (the last, 2025-04-01, holds only the 02:00
+        control record for 2025-03-31); 2,202 transactions, 90 of them control records.
+      - 650 order-create events (649 OrderIDs: 10330 is created twice, the day-45 bad load), 660
+        deliveries of them; control totals for the quarter: 648 orders, 1,639 lines, 976,659.29.
+      - By event time each day equals its control total on 88 of 90 days; 2025-02-02 holds 10242
+        (created and deleted 25 minutes later, 2,628.60) and 2025-02-14 the second 10330. Both belong to
+        later episodes; here, say "two days are explained elsewhere" in one line.
 
-    ── SCOPE: THREE IDEAS, NOT A TOUR OF AN API ────────────────────────────
-      1. EVENT TIME vs PROCESSING TIME — when it happened against when you saw it. Every other
-         idea here is a consequence of the gap between the two.
-      2. WINDOWS — you cannot aggregate a thing that never ends, so you cut it into pieces.
-         Tumbling, sliding and session windows: the SHAPES, not any one engine's syntax.
-      3. WATERMARKS — a watermark is a DECISION, not a mechanism: "I believe I have seen
-         everything up to time T, so I am closing this window." Teach that framing first and
-         the rest follows; teach it as a config setting and nothing does.
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - "My windowed count shows nothing, or shows it late" — 44,631 views over 5 questions.
+          "Append output mode not supported when there are streaming aggregations on streaming
+           DataFrames/DataSets without watermark" (20,988)
+          "Structured Streaming exception when using append output mode with watermark" (9,755)
+          "Empty output for Watermarked Aggregation Query in Append Mode" (3,935)
+        HERE: step 5. A window's total is final only when the watermark passes it: Monday 2025-03-03
+        with L = 1 day is final on Wednesday at 09:06, and before that there is nothing final to show.
+      - Late records, and event time against processing time — 15,282 views over 4 questions.
+          "What is the watermark heuristic for PubsubIO running on GCD?" (7,460)
+          "Flink WaterMark And Triggers - Late elements not discarded on event time?" (3,098)
+          "Flink Windows Boundaries, Watermark, Event Timestamp & Processing Time" (2,054)
+        HERE: steps 4 and 6, Wednesday 2025-01-29 and order 10523.
+      - The word itself: "Kafka - difference between Log end offset(LEO) vs High Watermark(HW)" (35,918,
+        1 question). HERE: one line in step 8.
+      Left out: "Spark Strutured Streaming automatically converts timestamp to local time" (24,069), time
+      zones (Data Warehousing, time zones and the time of day); the Spark output-mode and sessionization
+      mechanics (Apache Spark, Structured Streaming).
 
-    STAY ENGINE-FREE. Flink implements this, Beam articulates it best, Spark does it in
-    micro-batches — one sentence naming them, then stop. Those courses own the
-    implementations. This episode owns the concept, and it is the concept the rest of the
-    academy borrows.
+    YOUR TURN, on PostgreSQL, each with the result to check against:
+      1. Window the order creates of Monday 2025-03-03 by event time and by arrival day, before running
+         either write down your guess. Expected: 6 orders, 9,397.40 by event time; 5 orders, 7,527.96 by
+         arrival day; the difference is 10454.
+      2. Daily windows by event time with L = 1 day over the whole quarter: count the order creates the
+         watermark drops. Expected: 12 (15,188.65).
+      3. Wednesday 2025-01-29 reads 8 orders, 11,505.75 by arrival day; the control record says 8,
+         10,957.64. Find the order that does not belong to Wednesday. Expected: 10186 (keyed 2025-01-25,
+         arrived 01-29 08:33, 772.27), in place of 10216, which arrives on 02-01.
+      4. Pick the smallest L that keeps every order of Monday 2025-02-03 (7 orders, 12,714.26; 10256,
+         keyed 17:20, arrives Thursday 02-06 14:37) and say when that Monday becomes final with it.
+         Expected: L = 2 days still drops 10256, so 3 days; Monday is final on Friday 2025-02-07 at
+         08:13:25.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:predict
@@ -83,13 +179,13 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koan above, or the reason there isn't one.
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result.
 
-    predict: THE DEMONSTRATION EPISODE 20 PROMISES. The same set of events, windowed by event
+    Predict: THE DEMONSTRATION EPISODE 20 PROMISES. The same set of events, windowed by event
     time and by processing time, side by side. The reader predicts both totals before running
     either. The out-of-order event is exactly where the two answers separate.
 
-    diagnose: a window that closed before the late arrivals landed. The total is short, the
+    Diagnose: a window that closed before the late arrivals landed. The total is short, the
     log is clean, and the reader has to work out which of the two clocks the pipeline was
     actually using. */}
 

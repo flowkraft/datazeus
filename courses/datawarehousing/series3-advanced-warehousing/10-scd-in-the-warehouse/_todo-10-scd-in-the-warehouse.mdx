@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series3/_10/ScdInTheWarehouseKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry (kimball credit; why there is no account-manager column)
+      datasets/scripts/academy-northwind-co-dw-install.groovy   how dim_customer and dim_product get their versions (valid_from, valid_to, the open end)
+      datasets/scripts/academy-northwind-co-changes.groovy   D2's two as-of plants (GOLD4, product 77), for the last step
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +26,124 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Advanced Warehousing (advanced) — "billions of rows, streaming loads, and controlling the cost"
-      before:  Aggregating Materialized Views & Projections — ClickHouse Computing the Total at Insert Time
-      THIS:    Slowly Changing Dimensions in the Warehouse — Querying History Correctly
-      after:   Billions of Rows — Partitions, Sharding & Distribution
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: on a Type 2 dimension, answer "sales by segment" both as it was when each order was
+    placed and as the customers are today, say which question each answers, and never join the
+    fact to the dimension on the natural key alone.
+    TEACHES, in this order:
+      - The fact stores the surrogate key of the version that was current when the line
+        happened. Joining on it answers "as it was". Going through the natural key to the
+        current row answers "as it is now". Both are honest questions; the report must say which.
+      - Joining on the natural key without the date multiplies every line by the customer's
+        versions.
+      - Point in time: the half-open interval valid_from <= d < valid_to, and the open end
+        (9999-12-31), and testing "current" without the literal.
+      - The same on price: the list price of the version, against the price paid.
+      - A fact that arrives late must take the version of its own time, not the current one.
+    CORE: yes, as the curriculum marks it (Kimball credit: querying Type 2 correctly is the join
+    his design implies). Every warehouse with history hits this the first week.
+    BUILDS ON: this course's episodes on facts, dimensions and grain (surrogate keys), loading
+    the warehouse (dimensions first, then facts), and the date dimension; Learn SQL's joins on a
+    range (BETWEEN in ON).
+    LEAVES OUT: choosing Type 1, 2 or 3, and Types 4 to 7 as designs: Data Modeling, its
+    dimensional series ("Slowly Changing Dimensions — Type 1, 2 and 3, and Which to Pick";
+    "Beyond Type 2"). Writing the load that closes and opens versions (MERGE, dbt snapshots):
+    ETL & Data Pipelines, and Transforming Data with dbt (Analytics Engineering).
+
+    THE PLAN:
+      1. The question: net sales by segment over 2020–2024, on D5-S. As of the order:
+         Restaurant 3,713,413.18, Retail 5,374,816.85, Wholesale 5,903,966.76. As of today:
+         Restaurant 4,180,056.59, Retail 5,363,913.38, Wholesale 5,448,226.82. Same lines, same
+         total 14,992,196.79; Wholesale loses 455,739.94, Retail 10,903.47, Restaurant gains 466,643.41.
+      2. Why: dim_customer has 232 rows for 121 customer ids (121 current). 82 customers have
+         more than one version, 61 changed segment, at most 3 versions each. 6,133 lines,
+         3,631,187.50 (24.2% of net), were booked under a segment the customer no longer has.
+      3. One customer end to end: ELMWH (Elm Wholefoods) was Wholesale until 2024-11-13 (990
+         lines, 581,200.14) and is Retail since (28 lines, 11,856.82). As of today the whole
+         593,056.96 is Retail. Then ALPI2 (Alpine Provisions), Wholesale, Retail from 2021-12-24,
+         Wholesale again from 2022-12-08: 152,203.97 / 180,416.59 / 356,483.49 — a customer who
+         returns to an old segment gets a NEW version, not the old one back.
+      4. A second attribute: QUAY4 (Quayside Traders), Retail in Hamburg, Retail in Berlin from
+         2022-10-06, Restaurant in Berlin from 2023-08-17: 407,211.66 / 147,134.97 / 229,232.61.
+         City changes make versions too, so "Retail sales" by version and by customer differ.
+      5. The trap: join fact_order_line to dim_customer on customer_id. 25,190 lines become
+         48,775 and the net becomes 29,018,650.28, nearly double. Show how you notice: the line
+         count before and after the join.
+      6. Point in time without a fact: customers by segment as of 2022-12-31 — Restaurant 28,
+         Retail 50, Wholesale 42 — against today's 35 / 46 / 39. The interval is half-open; the
+         open end is 9999-12-31 (121 rows here). A version that ends on day d does not
+         contain d: all 111 version changes close on the day the next version opens, so BETWEEN
+         matches two versions on a change day. Joined by customer_id and order date, BETWEEN
+         gives 25,210 lines and 15,002,359.43; >= and < give the true 25,190 and 14,992,196.79.
+      7. Price: dim_product has 336 rows for 81 product ids (-1 is Unknown). Product 4, Alpine
+         Butter, has 6 versions: 40.06, 42.13 from 2020-07-26, 44.25 from 2021-05-19, 42.91 from
+         2021-08-31, 40.24 from 2021-09-03, 43.12 from 2023-05-20 (current). On D5-S every line's
+         unit_price equals its version's list price (0 differ). The same lines repriced at
+         today's list price come to 15,880,991.49 against 14,992,196.79 paid — the number a
+         "current price" join quietly reports.
+      8. Late facts (D2): GOLD4 is Wholesale in D5-S (key 93). D2 moves it to Restaurant at
+         2025-02-12 10:05. Its order 10312, keyed 2025-02-11 15:40, arrives 2025-02-13 09:12:
+         5 lines, 2,912.81, which belong to the Wholesale version although Restaurant is current
+         when they load. Product 77: 9.62 current in D5-S, 10.39 from 2025-02-19 09:10; order
+         10364 (VALL1), keyed 2025-02-18 16:20, arrives 2025-02-20 08:47, 3 lines, 1,922.22,
+         at 9.62. The version is looked up by the event's time, never by the arrival.
+
+    THE DATA — WHICH, AND HOW. D5-S (northwind_co_dw_s), installed by DataPallas: fact_order_line,
+    dim_customer (SCD2 on Segment and City), dim_product (SCD2 on list price), built from
+    Company S's CustomerChanges (154 rows: Segment 69, City 42, ContactName 43) and PriceChanges
+    (255 rows). D2 (northwind_co_changes_s) for step 8; its _plants table names both plants.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S). The curriculum's figures
+    agree with these:
+      - The segment totals, both ways, and the 6,133 lines / 3,631,187.50 / 24.2%: steps 1–2.
+      - Share of net held by customers who EVER changed segment: 46.7%. The curriculum's "24% of
+        net sales belong to customers whose segment has changed since" is the 24.2% above; say
+        it the lines' way (booked under a segment the customer no longer has).
+      - Natural-key join: 48,775 lines, 29,018,650.28.
+      - Customers per segment: today 35 / 46 / 39; as of 2022-12-31 28 / 50 / 42.
+      - The customers and product in steps 3, 4, 7 and the D2 plants in step 8, as given.
+      - Another key the author may use: AMBE2, Wholesale → Retail 2021-04-12 → Restaurant
+        2022-03-17.
+      - 111 version changes, every one with valid_to = the next valid_from. BETWEEN: 25,210
+        lines, 15,002,359.43 (20 lines, 10,162.64 counted twice); half-open: 25,190, 14,992,196.79.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Writing the as-of join at all — 48,137 views over 3 questions.
+          "SQL Query for SCD Type 2" (36,543)
+          "Selecting from a slowly changing dimension type II" (6,056)
+          "Data warehouse type 2 scd Employee dimension and HR Facts (Kimball's)" (5,538)
+        HERE: steps 1 and 5: join on the surrogate key for "as it was"; the natural key with
+        the date range or the current row for anything else.
+      - Thinking the fact must change when the dimension does — 33,376 views over 3 questions.
+          "Is there a concept of slowly changing FACT in data warehouse" (15,167)
+          "Slowly Changing Fact Table?" (12,077)
+          "Fact table updates with slowly changing dimension" (6,132)
+        HERE: step 3: ELMWH's 990 Wholesale lines never change; the version they point at does
+        not either. Step 8 for the late fact.
+      - "As of today" and point-in-time reporting from the same dimension — 17,459 views over 2
+        questions.
+          "Understanding slowly changing dimension (SCD) type 5 and 7 with examples" (12,643)
+          "Point-in-time snapshots in data warehouse" (4,816)
+        HERE: step 1's second set of totals and step 6's 2022-12-31 counts. The type names go
+        to Data Modeling.
+      - Interval ends: closing date equal to the next opening date, and the open end — 10,114
+        views over 2 questions.
+          "What is best practice for representing time intervals in a data warehouse?" (6,300)
+          "Best practice for SCD date pairs (closing / opening timestamps)" (3,814)
+        HERE: step 6, half-open, and the change day that BETWEEN counts twice.
+      Left out: building SCD2 in Hive, Spark, dbt, MERGE, PostgreSQL or Redshift (103,056 views
+      over 8 questions): the loading belongs to ETL & Data Pipelines and to the dbt course;
+      which type to choose: Data Modeling.
+
+    YOUR TURN (PostgreSQL, in CloudBeaver or psql, on the installed D5-S):
+      1. Net sales by segment as of the order (the fact's customer_key). Expect Restaurant
+         3,713,413.18, Retail 5,374,816.85, Wholesale 5,903,966.76.
+      2. The same as of today (customer_id to the current row). Expect 4,180,056.59,
+         5,363,913.38 and 5,448,226.82.
+      3. Join by customer_id and order date with BETWEEN valid_from AND valid_to. Expect 25,210
+         lines and 15,002,359.43, 20 lines too many; with >= and < expect 25,190.
+      4. QUAY4's sales by city as of the order. Expect Hamburg 407,211.66 and Berlin
+         376,367.58; as of today all 783,579.24 in Berlin.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:predict
@@ -58,7 +165,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, or the reason there are none. */}
 
 TODO
 

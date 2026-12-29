@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series3/_05/ClickhouseMatviewsAndProjectionsKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry (the boundary comment above it: the third pass at pre-aggregation)
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: how duplicates, re-sends and redeliveries are planted (_plants)
+      datasets/scripts/academy-northwind-co-dw-install.groovy   D5-S, and its ClickHouse translation (MergeTree ordered by the primary key)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +26,115 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Advanced Warehousing (advanced) — "billions of rows, streaming loads, and controlling the cost"
-      before:  Query Performance on Columnar Engines — Reading the Plan Again
-      THIS:    Aggregating Materialized Views & Projections — ClickHouse Computing the Total at Insert Time
-      after:   Slowly Changing Dimensions in the Warehouse — Querying History Correctly
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: predict, from the inserts alone, the total an insert-time aggregate will show, and say
+    when it will be wrong: a record delivered twice is added twice, a later update or delete
+    never reaches it, and rows that were there before it existed are not in it.
+    TEACHES, in this order:
+      - The third way to keep a total ready: rebuild it in full, refresh it incrementally, or
+        compute it at insert time. Each one is wrong in its own way; this one is wrong on
+        anything that is not a clean append.
+      - An insert-time view is a trigger on the insert: it sees only the block just inserted,
+        writes partial sums to a target table and never reads the source again.
+      - The target holds partial rows until background merges fold them, so the reader must
+        always GROUP BY (sum) on read, never take one row as the total.
+      - Duplicates, updates and deletes: why each one leaves the view wrong, on D2's own rows.
+      - A projection is the other answer: a second layout kept inside the table's own parts,
+        chosen by the planner, so it matches the table. It still counts what the table holds.
+      - The decision: aggregate at insert time only what arrives append-only and already
+        deduplicated; otherwise deduplicate first, or aggregate at read time.
+    NOT CORE, as the curriculum leaves it (fit MISSING: ClickHouse has never been run for this
+    dataset). The idea is general; the demonstration needs ClickHouse.
+    BUILDS ON: this course's episodes on pre-aggregation (summary tables rebuilt in full), on
+    materialized views and incremental aggregation (kept current by a refresh), and on ClickHouse
+    and MergeTree (parts and merges).
+    LEAVES OUT: the MergeTree engines one by one (Replacing, Summing, Collapsing) and "what
+    eventually means", materialized views as insert triggers in full, projections and skip
+    indexes: ClickHouse's course, Table Engines and Materialized Views series. Deduplicating a
+    stream with state: ETL & Data Pipelines, Streaming Pipelines series. Why small inserts hurt
+    ClickHouse: ClickHouse's Essentials, the inserts subject.
+
+    THE PLAN:
+      1. The starting point: D5-S on ClickHouse, fact_order_line 25,190 lines, net 14,992,196.79,
+         last order 2024-12-30. Create the monthly view NOW and its target is empty: it only sees
+         inserts made after it exists. Backfill it with one INSERT ... SELECT and say why.
+      2. Insert D2's order-line creates day by day: 1,670 inserted rows, 1,642 distinct events.
+         The view shows 995,120.28 for the three months; the lines once each are 979,287.89.
+         +15,832.39, from 28 extra copies over 11 orders.
+      3. Where each extra copy came from, by key (all in _plants):
+           sent twice with a new offset: orders 10178, 10341, 10404, 10646, 10649 — 10 lines, +5,966.57
+           re-sent 8 to 10 days later: orders 10281, 10297, 10305 — 12 lines, +6,690.90
+           offsets 4254–4268 delivered again on arrival day 60: orders 10434, 10435, 10436 — 6 lines, +3,174.92
+      4. Per month, the view's grain: January 606 inserted rows / 601 distinct, 362,631.91 against
+         359,014.99; February 530 / 510, 312,358.54 against 302,028.34 (the worst, +10,330.20);
+         March 534 / 531, 320,129.83 against 318,244.56.
+      5. Updates never reach it: 17 orders go from Open to Cancelled in D2 (2 of them placed in
+         2024). The cancel is an update to Orders, not a new line, so the 19,438.60 of their lines
+         created in D2 stays in the sum. Deletes the same: order 10145's line for product 18
+         (213.06) deleted on 2025-01-21 stays counted.
+      6. Partial rows: loaded once per arrival day, the target holds 96 partial rows for 3 months
+         until merges fold them; loaded every 5 minutes, 639. A query that reads one row per month
+         without sum() shows a fraction of the total. After the merge: 3 rows.
+      7. The fix, said in the general form: deduplicate on event_id before the view (979,287.89
+         again), and keep updates out of an insert-time sum (aggregate status-dependent totals at
+         read time). The engine-specific ways go to ClickHouse's course.
+      8. The projection: the same monthly total as a projection of the fact. The planner reads it
+         instead of the lines; it is rebuilt with each part, so it matches the table, duplicates
+         included.
+      9. Mainstream, named only: ClickHouse's views with Summing/Aggregating MergeTree (the usual
+         way to keep counters over event streams there); Snowflake and BigQuery materialized
+         views (the engine maintains them, and refuses queries it cannot keep incrementally);
+         PostgreSQL's REFRESH (full recompute, the earlier episode's tool).
+
+    THE DATA — WHICH, AND HOW. This episode is about ClickHouse, so it runs on ClickHouse;
+    PostgreSQL is the row-store side it is compared with (its REFRESH, and the reference totals).
+    D5-S (northwind_co_dw_s) installed on ClickHouse by DataPallas's install script, then D2
+    (northwind_co_changes_s.event_log: seq, offset, arrival_time, line as JSON text; _plants
+    names every planted row) inserted day by day. Nothing extra is planted.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - D2: 6,205 deliveries, 6,190 distinct offsets, 6,131 distinct event_ids, 1 unparseable
+        line (offset 3721, day 52), 91 arrival days.
+      - Order-line creates: 1,670 deliveries, 1,642 distinct; 995,120.28 every copy, 979,287.89
+        once. Order creates delivered more than once: 10 extra.
+      - Per month and the copies by cause: as in steps 3 and 4.
+      - Status updates: Open→Shipped 667, Open→Cancelled 17, Cancelled→Open 1, and one
+        'shipped ' with a trailing space.
+      - Partial rows of a monthly target: 96 (one insert per arrival day), 639 (one per 5-minute
+        window with order lines), 3 after merges.
+      - D5-S fact_order_line has no primary key (PostgreSQL: no constraint), so nothing in the
+        warehouse would have stopped the copies either.
+      - Not measured: anything on ClickHouse itself (the view's numbers, parts before and after
+        merge, rows read from the projection): ClickHouse is not installed here and the
+        curriculum says D5-S has never been installed on it. The totals above are what the view
+        must show if it behaves as documented; the lesson must confirm them on ClickHouse.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Thinking a materialized view re-reads its source (refresh) when it is a trigger on
+        inserts — 229,507 views over 3 questions.
+          "How can I ensure that a materialized view is always up to date?" (154,466)
+          "Update materialized view when urderlying tables change" (54,236)
+          "Is it possible to partially refresh a materialized view in PostgreSQL?" (20,805)
+        HERE: step 1 (empty until backfilled) and step 5 (updates never arrive).
+      - Expecting the table to refuse duplicates — 34,792 views over 2 questions.
+          "How to avoid duplicates in clickhouse table?" (20,661)
+          "How to delete duplicate rows in SQL ( Clickhouse)?" (14,131)
+        HERE: steps 2–4, the +15,832.39 by order key, and step 7.
+      - Updating rows and expecting the totals to follow — 56,865 views over 2 questions.
+          "Updating data in Clickhouse" (43,285)
+          "Clickhouse altering materialized view's select" (13,580)
+        HERE: step 5, the 17 cancellations.
+      Left out: ReplacingMergeTree and FINAL mechanics: ClickHouse's course.
+
+    YOUR TURN (PostgreSQL, on the installed D2 log: the arithmetic the view will do):
+      1. Count D2's order-line creates as delivered and as distinct event_ids. Expect 1,670 and
+         1,642.
+      2. Sum their net both ways. Expect 995,120.28 and 979,287.89.
+      3. List February 2025's orders whose lines arrived more than once, with the extra copies.
+         Expect 8 orders, 20 copies: 10281 (6), 10297 (2), 10305 (4), 10341 (1), 10404 (1),
+         10434 (1), 10435 (4), 10436 (1).
+      4. Count the partial rows a monthly target holds with one insert per arrival day. Expect
+         96, and 3 once merged.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:scanned
@@ -58,7 +157,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, or the reason there are none. */}
 
 TODO
 

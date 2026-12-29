@@ -1,0 +1,175 @@
+---
+title: "PostgreSQL as a Warehouse — Partitions, BRIN and Materialized Views, and Where It Stops"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-data-warehousing"
+tags: []
+level: "beginner"
+module: "series1-warehousing-fundamentals"
+order: 42
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                                (ADDED 2026-12-29: partitions, BRIN, materialized views, where it stops)
+      datasets/scripts/academy-northwind-co-dw-install.groovy   SCALE M: the star at ten times S (northwind_co_dw_m)
+
+    ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
+    This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
+    Teach the principle first, then show it: "here is how you do that in <tool>".
+    Whatever the reader learns must still be true away from our tools — if this
+    episode is only true inside DataPallas, it is product documentation and
+    belongs in content/docs, not here.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: make the PostgreSQL a company already runs answer warehouse questions while reading less:
+    partition a fact by date and keep the filter where the planner can prune on it, add a BRIN index
+    where the rows lie in date order and check that they do, refresh a materialized view without
+    blocking readers, and measure, in pages, the point where a row store cannot read less.
+    TEACHES, in this order: pages as the unit of cost (EXPLAIN (ANALYZE, BUFFERS)); partitions by
+    year, and pruning; the trap: a filter that reaches the key only through a join to dim_date
+    reads every partition; BRIN, a summary of each block range, as good as the physical order of
+    the rows, shown on three copies of the same table; materialized views with REFRESH CONCURRENTLY
+    and the unique index it needs; where it stops: a row store reads every column of every row it
+    touches; the extensions that close the gap, named only.
+    CORE: no. A reader whose warehouse is already columnar is not blocked without it.
+    BUILDS ON: the OLTP vs OLAP episode (pages read); the pre-aggregation episode (the materialized
+    view, REFRESH); the date dimension episode (date keys, dim_date); Learn SQL's EXPLAIN lesson.
+    LEAVES OUT: B-tree internals and general tuning (Learn SQL); running and sizing the server,
+    vacuum, replication (Data Ops); columnar storage itself (Series 2's columnar storage episode);
+    partition maintenance on a schedule (ETL & Data Pipelines); sharding (Series 3).
+
+    THE PLAN:
+      1. The situation: the warehouse is a schema on the company's PostgreSQL, and the fact has
+         grown tenfold: northwind_co_dw_m.fact_order_line, 250,572 lines of 99,904 orders, 15
+         columns. "June 2024 revenue" (4,782 lines, 2,855,994.43) reads every page.
+      2. Count pages, not seconds: a copy of the fact is 3,328 pages of 8 kB (the installed table,
+         3,325). June with no index: a sequential scan of all 3,328.
+      3. Partitions: the copy partitioned by year on order_date_key, five partitions of 553, 605, 660,
+         724 and 785 pages (2020 to 2024). June filtered on the key reads the 2024 partition only:
+         785 pages. The planner pruned because the filter names the partition key.
+      4. The trap: the same June asked the star way, through dim_date (year = 2024 AND month = 6),
+         plans a scan of all five partitions, 3,327 pages, plus 30 of dim_date. The planner cannot
+         prune on a value it only learns from a join. The fix keeps the star query and adds the key
+         range the dimension stands for: 815 pages (785 plus dim_date).
+      5. BRIN: an index that stores the minimum and maximum of each block range (128 pages) and lets
+         the scan skip ranges that cannot match. On order_date_key it is 24 kB; a B-tree on the same
+         column is 1,736 kB. June through BRIN: 384 heap pages, read lossy and rechecked (392 buffers
+         on the first run, the index included; 386 on a repeat). With both indexes present the planner
+         still chose BRIN.
+      6. As good as the physical order, shown on three copies of one table. pg_stats gives the
+         correlation of order_date_key with the row order: 0.50 on the installed fact, 0.51 on its
+         copy. Its 26 block ranges hold two passes over the years, each in rough date order (range
+         12 spans 2020-01-01 to 2024-12-30, range 13 starts again in January 2020), so June 2024
+         sits in two places: 384 pages. Sorted by date: correlation 1, 128 pages.
+         Shuffled: correlation 0.002, the planner ignores BRIN and scans 3,328; forced to use it, it
+         reads all 3,328 lossily. Check the correlation before trusting BRIN on any column.
+      7. Materialized views on a schedule: the category-by-month summary of the pre-aggregation
+         episode, at M, 480 rows; June 2024 from it reads 5 buffers. A plain REFRESH locks readers out
+         while it runs. REFRESH ... CONCURRENTLY fails first time: "cannot refresh materialized view
+         ... concurrently", hint "Create a unique index with no WHERE clause on one or more columns of
+         the materialized view." With a unique index on (category_key, year_month) it runs.
+      8. Where it stops: sum(net_amount) over the whole fact, one column of fifteen, reads 3,328
+         pages, the same as every column. A two-column copy (date key, net_amount) is still 1,408
+         pages: each row averages 35 bytes against 101 in the full fact, and most of those 35 are the
+         row header, not the data. The one-big-table variant (fact_order_line_wide, 23 columns) is
+         7,040 pages, 55 MB. A row store cannot read one column without the rest of its row; storing
+         columns apart is the subject of Series 2's columnar storage episode.
+      9. One line each, not taught: Citus columnar, TimescaleDB's compression and pg_duckdb add
+         column storage or a columnar engine to PostgreSQL. None is installed in the academy's
+         PostgreSQL (only plpgsql); the reader only needs to know they exist.
+
+    THE DATA — WHICH, AND HOW. D5-M, northwind_co_dw_m (academy-northwind-co-dw-install, SCALE M),
+    installed on PostgreSQL 16.2 on 2026-12-29. S is too small for any of it: its fact is 335 pages.
+    The partitioned, sorted, shuffled and narrow copies are built by the learner in a schema of their
+    own (CREATE TABLE AS from northwind_co_dw_m.fact_order_line). Parallel workers off for the counts.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale M):
+      - Installed fact: 250,572 rows, 99,904 orders, 3,325 pages; its indexes: none (primary keys on
+        the dimensions and three other facts only). CREATE TABLE AS copy: 3,328 pages.
+      - June 2024: 4,782 lines, 2,855,994.43. Pages read: seq scan 3,328; partition key 785; through
+        dim_date 3,327 + 30; key range plus dim_date 815; BRIN 384 heap (392 / 386 buffers); sorted
+        copy with BRIN 128; shuffled copy 3,328 either way.
+      - Correlation of order_date_key: installed 0.50, copy 0.51, sorted 1, shuffled 0.002;
+        26 block ranges of 128 pages, two passes over 2020-2024. BRIN 24 kB,
+        B-tree 1,736 kB.
+      - Partitions 2020-2024: 553, 605, 660, 724, 785 pages.
+      - sum(net_amount): 3,328 pages. Two-column copy 1,408 pages; average row 35 bytes against 101.
+        fact_order_line_wide: 7,040 pages, 55 MB.
+      - Materialized view 480 rows; June from it 5 buffers; CONCURRENTLY without a unique index:
+        the error above; with one: succeeds.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29 plus two title searches the same day
+    for BRIN and partition pruning, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Is PostgreSQL good enough for a warehouse at all? — 82,316 views over 3 questions.
+          "Postgresql for OLAP" (48,874)
+          "Is Data Warehousing possible in MySQL and PostgresSQL" (21,123)
+          "PostgreSQL for high volume transactions and for Data warehousing" (12,319)
+        HERE: steps 3-7 for what it can do, step 8 for where it stops, both in pages.
+      - Partitions that are not pruned — 46,408 views over 4 questions.
+          "Cannot query over table without a filter that can be used for partition elimination"
+          (37,081, BigQuery: the same rule enforced)
+          "Partition pruning based on check constraint not working as expected" (4,619)
+          "When does Postgresql do partition pruning with JOIN columns?" (3,549)
+          "Why this query does not trigger partition pruning in Postgres?" (1,159)
+        HERE: step 4, the filter through dim_date.
+      - Refreshing a materialized view while people read it — 53,783 views over 2 questions.
+          "Refresh materialized views with concurrency" (42,885)
+          "Refresh materialized views: Concurrency, transactional behaviour" (10,898)
+        HERE: step 7, the error and the unique index.
+      - BRIN: when it helps, and why the planner skips it — 12,224 views over 3 questions.
+          "Postgres choosing BTREE instead of BRIN index" (9,916)
+          "Difference between BRIN index and table partitioning in PostgreSQL" (1,486)
+          "PostgreSQL: BRIN index not working properly (way too many lossy blocks)" (822)
+        HERE: steps 5-6: the shuffled copy is the "too many lossy blocks" case.
+      Left out: "How much RAM should I get for a cloud-hosted PostgreSQL data warehouse?" (10,325):
+      sizing the server is Data Ops'.
+
+    YOUR TURN, on PostgreSQL in CloudBeaver against northwind_co_dw_m, in a schema of your own, each
+    task with the result to expect:
+      1. Copy the M fact, add a BRIN index on order_date_key, and make a date-sorted copy with the
+         same index. June 2024 (4,782 lines, 2,855,994.43) under EXPLAIN (ANALYZE, BUFFERS): 384 heap
+         pages, lossy, on the copy; 128 on the sorted copy; 3,328 with no index.
+      2. Partition a copy by year. Before running, predict how many partitions each June query scans.
+         Filtered on order_date_key: 1, 785 pages. Filtered through dim_date (year = 2024, month = 6):
+         all 5, 3,327 pages plus 30 of dim_date. With the key range added to the dim_date query: 815.
+      3. Read the correlation of customer_key in pg_stats: 0.0015 (order_date_key 0.50). A BRIN index
+         on customer_key, forced on one customer (customer_key 17, 87 lines), reads all 3,325 heap
+         pages lossily; left alone, the planner scans the whole copy (3,328 pages) instead.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:count:scanned
+      koan:predict
+      cloudbeaver
+      koan file: tests/src/koans/groovy/datazeus/datawarehousing/series1/_42/PostgresqlAsAWarehouseKoans.groovy
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the principle
+
+{/* BEAT 2 — the general idea, true anywhere. Then, and only then, how it is
+    done in the tool we demonstrate in. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

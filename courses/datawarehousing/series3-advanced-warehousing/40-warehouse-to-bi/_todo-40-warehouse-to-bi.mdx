@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series3/_40/WarehouseToBiKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header (CUBES: the concept is general, the demo is DataPallas), and this episode's entry
+      datasets/scripts/academy-northwind-co-dw-install.groovy   fact_sales_target (month × category) and _load_audit (the cutoff)
+      datasets/scripts/academy-cubes.groovy   the Sales Warehouse cube on D5-S, as the reader will open it
+      content/docs/semantic-layer/index.mdx   what a cube is in DataPallas, and when not to use one
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +27,116 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Advanced Warehousing (advanced) — "billions of rows, streaming loads, and controlling the cost"
-      before:  Benchmark — The Same Star Schema on DuckDB vs ClickHouse
-      THIS:    From Warehouse to BI — Feeding Dashboards, Cubes and Extracts
-      after:   Project — The Whole Northwind Warehouse, on Two Engines, Reconciled
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: choose how a dashboard gets its numbers from the warehouse — a live query, a cube, or
+    an extract — and build the actual-against-target view so that its grain, its definition of
+    "actual" and its as-of time are on the screen, not in someone's head.
+    TEACHES, in this order:
+      - Three ways to feed BI: LIVE (every view queries the warehouse: current, but the load is
+        the warehouse's), a CUBE or semantic layer (metrics named once, SQL generated — read
+        it), an EXTRACT (a copy at a chosen grain: fast, stale since its last refresh).
+      - An extract's grain decides what can be asked of it: what a month × category extract can
+        no longer answer.
+      - Measures that do not add: averages and distinct counts cannot be rebuilt from an
+        aggregated extract.
+      - Actual against target as the dashboard's query: two facts at a shared grain, joined so
+        that neither multiplies and target-only cells survive.
+      - The definition of "actual" (which order statuses count) moves the headline by points.
+      - Every number carries its as-of: the load cutoff, not the time the page was opened.
+    NOT CORE (no core flag in the curriculum).
+    BUILDS ON: this course's episodes on several fact tables in one question (actual vs target
+    without multiplying either), the semantic layer, reading cubes somebody else built,
+    querying a cube (read the SQL it wrote), and loading the warehouse and proving it (the
+    load audit).
+    LEAVES OUT: chart choice, dashboard layout, caching and refresh mechanics: BI & Data
+    Visualization ("Dashboard Performance — Why It Takes Forty Seconds, and What to Cache";
+    "Live Dashboards — Refresh, Poll or Push"). Designing a cube: this course's semantic layer
+    episodes. Metric definitions as governance: BI & Data Visualization.
+
+    THE PLAN:
+      1. The request: a sales dashboard with actual against target by month and category, for
+         the 2024 review. One star (D5-S), one target table (fact_sales_target, month ×
+         category, 488 rows from January 2020 to January 2025).
+      2. Live: the query runs on every view against fact_order_line (25,190 lines). Current to
+         the last load; the warehouse carries every refresh.
+      3. Extract, and its grain: month × category is 480 rows; month × category × country
+         6,239; the lines themselves 25,190. From the 480-row extract you cannot ask for one
+         country, one customer, or the average order.
+      4. Measures that do not add: the average line is 595.14, the average order 1,501.05
+         (excluding Cancelled). An average of monthly averages is neither. Distinct customers
+         on the fact: 119 (206 customer keys, one per version) — summing monthly distinct
+         counts overstates it.
+      5. Actual against target, joined at month × category with a full outer join: 488 cells,
+         480 with both, 8 with a target and no sales (January 2025, budgeted, nothing sold
+         yet), 0 sales without a target. An inner join silently drops the 8.
+      6. What "actual" means: 2024 target 3,637,500.00. Actual excluding Cancelled orders
+         3,540,917.15 (97.3%); including them 3,603,733.62 (99.1%). Cancelled in the star: 440
+         lines, 175 orders, 262,396.65 (all years). Put the rule on the dashboard.
+      7. By category, 2024, excluding Cancelled: Produce 90.7% (517,540.71 against 570,800.00),
+         Seafood 91.0, Beverages 97.1, Confections 97.4, Condiments 99.2, Meat/Poultry 100.8,
+         Grains/Cereals 101.2, Dairy Products 106.7 (341,210.80 against 319,900.00).
+      8. As of: _load_audit says the cutoff was 2024-12-31 02:00:00; the last order in the star
+         is 2024-12-30; 12 orders keyed after the cutoff are not in it. December 2024 shows
+         371,130.86 and will not change until the next load. The dashboard says "as of
+         2024-12-31 02:00".
+      9. The cube: DataPallas's "Northwind Company Sales Warehouse (S)" cube, over fact_order_line
+         with dim_date, dim_customer, dim_product (and its category), dim_employee and
+         dim_shipper by inner joins. It has no targets: actual against target is the query of
+         step 5, not a cube field. Open the cube's generated SQL and check it joins the calendar on
+         the order date only.
+     10. In DataPallas (the "canvas" hands-on): a canvas with the actual-against-target table
+         from step 5 and the as-of line from step 8, fed live from the star.
+     11. Named only: Power BI's import against DirectQuery and Tableau's extract against live
+         connection (the same choice under two vendors' names, which is why readers meet it
+         daily); Looker, the dbt semantic layer and Cube (metrics defined once, SQL generated).
+
+    THE DATA — WHICH, AND HOW. D5-S on PostgreSQL (northwind_co_dw_s: fact_order_line,
+    fact_sales_target, dim_date, dim_customer, dim_product, _load_audit), installed by
+    DataPallas, with the academy cubes written on it. Planted by design: the 8 target-only cells
+    of January 2025.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S); the cube from its
+    exported configuration:
+      - fact_sales_target 488 rows (61 months × 8 categories); full outer join with actuals:
+        480 both, 8 target-only (2025-01), 0 actual-only.
+      - 2024: target 3,637,500.00; actual 3,540,917.15 without Cancelled, 3,603,733.62 with.
+        Per category as in step 7.
+      - Extract sizes: 480 / 6,239 / 25,190 rows. Average line 595.14, average order 1,501.05
+        (both excluding Cancelled). 119 customers, 206 customer keys on the fact.
+      - Status on the fact: Shipped 24,536 lines (9,720 orders), Cancelled 440 (175), Open 214
+        (93).
+      - _load_audit: cutoff 2024-12-31 02:00:00, 9,988 orders loaded, 12 keyed after.
+        December 2024 net 371,130.86.
+      - Not measured: the canvas itself and the cube's generated SQL in a running DataPallas
+        (no DataPallas instance was used).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Warehouse, data mart and cube as rival things — 144,747 views over 3 questions.
+          "Data Warehouse vs. OLAP Cube?" (61,031)
+          "Datamart vs. reporting Cube, what are the differences?" (60,712)
+          "Difference between star schema and data cube?" (23,004)
+        HERE: steps 2, 3 and 9: the star stores, the cube names and generates, the extract
+        copies at a grain; one dashboard can use all three.
+      - When was it last refreshed? — 40,658 views over 2 questions.
+          "Get SSAS cube last process time" (27,218)
+          "How to automatically refresh sql server olap cube" (13,440)
+        HERE: step 8, the as-of line from _load_audit.
+      - Joining two facts through a dimension — 16,908 views over 1 question.
+          "joining across multiple fact tables with a dimension in between" (16,908)
+        HERE: step 5, one line, then point back to the several-fact-tables episode.
+      Left out: dashboard tools' own questions (charts, refresh schedules): BI & Data
+      Visualization.
+
+    YOUR TURN (PostgreSQL, in CloudBeaver or psql, on the installed D5-S):
+      1. Actual against target at month × category with a full outer join. Expect 488 rows, 8
+         of them with no actual (January 2025).
+      2. 2024 attainment excluding Cancelled, then including it. Expect 97.3% (3,540,917.15 of
+         3,637,500.00), then 99.1%.
+      3. Attainment by category for 2024. Expect Produce lowest at 90.7% and Dairy Products
+         highest at 106.7%.
+      4. Build the month × category × country extract. Expect 6,239 rows. Then try to get the
+         average order value and the number of customers from it (1,501.05 and 119 on the
+         fact) and say why you cannot.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:complete
@@ -58,7 +159,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, or the reason there are none. */}
 
 TODO
 

@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series3/_15/ChangeDataCaptureKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy   D2, the change log: event shape, offsets, the plants
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +25,121 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Production Data Flow (advanced) — "load a star schema, track changes, and re-run a whole month"
-      before:  SCD Type 2 Loads — Keep History Without Duplicating It
-      THIS:    Change Data Capture — Stream the Deltas Instead of Reloading
-      after:   Incremental Models & Snapshots — The Pattern dbt Later Formalized
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: keep a copy of Company S's tables current by reading the database's own change log instead of
+    querying the tables, so that deletes arrive, the order of changes is kept, and a batch delivered twice
+    is applied once.
+    TEACHES, in this order: what a watermark poll cannot see (a delete, and a row that lived and died
+    between two polls); what a log event is (table, op, key, before image, after image, event time,
+    offset); applying events in offset order, children before parents on delete; the offset is the
+    consumer's position, kept with the data, so redelivered events are skipped; the before image, and why
+    the database must be told to keep it; a line that is not an event at all; capture is not cadence: the
+    log is unbounded, the consumer may still read it hourly or nightly; the tools, named.
+    Not core (the curriculum does not mark it core): a reader can keep a star current by watermark, as the
+    incremental-loads episode taught, and come here when deletes or a shorter cadence force the move.
+    BUILDS ON: the incremental-loads-and-watermarks episode (the poll this replaces, named as its pair:
+    poll a column, or read the log), the staging episode (the log lands raw first), the errors-and-dead-
+    letters episode (where the unparseable line goes), the idempotency episode.
+    LEAVES OUT: setting up Debezium, Kafka, replication slots or SQL Server CDC (the Tools catalogue's);
+    the log expiring and replay from it (the staging-in-a-stream and replay episodes, Series 4); the same
+    event sent twice under a new offset (the idempotent-MERGE episode, this series); whether to consume
+    continuously (the streaming-vs-batch episode, this series).
+
+    THE PLAN:
+      1. The situation, from D2 (the feed that starts the night after the 2024-12-31 snapshot): open order
+         10145 is keyed on day 20 with three lines (product 49: 25 at 11.20, 10% off; 56: 47 at 15.02, 15%
+         off; 18: 6 at 35.51). On day 21 line 18 is deleted; Orders.UpdatedAt does not move. A poll of
+         "changed since the last run" sees nothing on day 21.
+      2. Day 25 the order ships: UpdatedAt moves, invoice 9676 is created for 852.05 (252.00 + 600.05). A
+         poll that upserts the changed order's lines still holds line 18: the copy says 1,065.11 and the
+         invoice says 852.05, for as long as nobody notices. (A poll that deletes and re-inserts the lines of
+         every changed order happens to repair it on day 25; say so, and say it repairs nothing for an order
+         that never changes again.)
+      3. Order 10242, day 33: five events at 10:15:26 create it (the order, three lines, a status row) and
+         five at 10:40:24 delete them. A nightly poll never sees it; an hourly poll at 10:30 copies it and
+         keeps it forever. The log has all ten.
+      4. What one event holds: open D2's event_log. Each line is JSON with table, op (c create, u update,
+         d delete), key, before, after, event_time, tx, event_id; the log adds offset and arrival_time.
+         6,205 deliveries over 91 arrival days (2025-01-01 08:12 to 2025-04-01 02:00), 6,190 distinct
+         offsets. By op, the control rows aside: c 4,638, u 1,465, d 6, and 5 with op "x" (the tail of
+         day 58's reject burst, offsets 4153 to 4170).
+      5. Apply in offset order: c inserts, u updates by key from the after image, d deletes by key. The six
+         deletes: 10145's line 18 (offset 1546) and 10242's three lines, status row and order (2372 to 2376),
+         children first, which is the order the database wrote them. Applied through day 25, order 10145
+         has 2 lines summing to 852.05, equal to its invoice.
+      6. The before image: every u (1,465) and every d (6) carries the row as it was. Say why that matters
+         (a delete with only a key cannot tell a warehouse what it is removing; an audit needs the old
+         value) and that PostgreSQL only logs the whole old row when the table is set to keep it (REPLICA
+         IDENTITY FULL); the default logs the key.
+      7. The offset is the consumer's position. Day 60 at 00:30 redelivers offsets 4254 to 4268, already
+         delivered on day 59. A consumer that stores "last offset applied" (4268 after day 59) in the same
+         transaction as the rows skips all 15. One that does not applies them twice: 13 of the 15 are
+         creates (6 order lines, 2 orders, 4 status rows, 1 invoice), so a keyed copy raises a duplicate-key
+         error and a copy without a key holds them twice; the 2 updates are harmless twice.
+      8. A line that is not an event: one delivery is not valid JSON (offset 3721). Park it with its offset
+         (dead letter), keep going; the consumer's position moves past it.
+      9. Capture, cadence, machinery: the log is unbounded and ordered, so by the streaming-vs-batch
+         episode's own definition it is a stream. Reading it "since my offset, apply, stop" every hour or
+         every night needs no stream processor. That is the standard warehouse shape, and why this sits in a
+         batch series.
+     10. Tools, named not taught: Debezium (reads PostgreSQL's WAL or MySQL's binlog and writes events of
+         this shape; usual because it is open and covers most databases), Kafka (where those events wait,
+         a log, not a processor), SQL Server's CDC tables and change tracking (the database's own; usual on
+         SQL Server), managed services such as AWS DMS and Fivetran (usual when nobody wants to run it).
+
+    THE DATA — WHICH, AND HOW. D2 northwind_co_changes_s.event_log (academy-northwind-co-changes.groovy,
+    SCALE=S, THROUGH_DAY=90, the lesson's setup step), applied
+    to a copy of D1-S northwind_co_s (DataPallas's academy install). Planted for this lesson: the deleted
+    line of 10145, order 10242 keyed in error and deleted, the redelivered batch, the poison line.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - event_log: 6,205 deliveries, 6,190 distinct offsets; 6,204 parse as JSON, 1 does
+        not. Ops: _control c 90; Orders c 670, u 686, d 1, x 5; "Ordrs" c 5 (a table that does not
+        exist); Order Details c 1,670, d 4; OrderStatusHistory c 1,346, d 1; Invoices c 668, u 756;
+        Customers c 4, u 9; CustomerChanges c 9; PriceChanges c 14; Products u 14; WebOrders c 252.
+      - Deletes, all with a before image and no after image: offset 1546 day 21 Order Details (10145, 18);
+        offsets 2372-2376 day 33: Order Details (10242, 77), (10242, 22), (10242, 55), OrderStatusHistory
+        20382, Orders 10242.
+      - Updates with a before image: 1,465 of 1,465.
+      - Order 10145: created day 20, line 18 deleted day 21 (Orders.UpdatedAt unchanged), shipped day 25
+        (invoice 9676, 852.05), paid day 43 (2025-02-12). Lines without the delete: 1,065.11.
+      - Redelivery: offsets 4254-4268 delivered on day 59 and again on day 60 at 00:30 (creates: Order
+        Details 6, OrderStatusHistory 4, Orders 2, Invoices 1; updates: Orders 1, Invoices 1); highest
+        offset applied through day 59: 4268. The line that is not JSON: offset 3721, day 52.
+      - Order Details after days 1-90, applied by key: 1,638 keys alive, all new orders; 25,233 + 1,638 =
+        26,871 lines.
+      - Separate from redelivery: 58 event_ids appear under two offsets (15 transactions), and 73 event_ids
+        are delivered more than once in all; that case is the idempotent-MERGE episode's.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Finding changes with a last-modified column — 140,571 views over 2 questions.
+          "SQL Server row date last modified" (101,316)
+          "How to find last modified rows or records in a SQL table?" (39,255)
+        HERE: steps 1 to 3: the column works for inserts and updates and cannot show line 18 or 10242.
+      - Which mechanism: polling, triggers, change tracking, temporal tables, a log reader — 71,345 views
+        over 4 questions.
+          "How to create Triggers to add the change events into Audit Log tables" (34,454)
+          "Kafka Connect JDBC vs Debezium CDC" (23,384)
+          "Why we require temporal table in SQL Server 2016 as we have CDC or CT?" (6,771)
+        HERE: step 10; the dividing line is step 1's: does it see deletes without querying the table.
+      - The old value is missing from the change — 45,209 views over 3 questions.
+          "Is `ALTER TABLE mytable REPLICA IDENTITY FULL;` a safe operation for a high volume postgres
+           database?" (29,869)
+          "Postgres Debezium does not publish the previous state of a record" (8,395)
+        HERE: step 6.
+      Left out: "How the cdc retention value can be changed for the cleanup job?" (35,400) and "Resume
+      Debezium MySQL connector after unexpected AWS RDS binlogs deletion" (7,291), the log expiring before
+      it is read, are Series 4's staging-in-a-stream episode's; the rest of the survey is tool setup.
+
+    YOUR TURN, on PostgreSQL (psql or CloudBeaver), on a copy of northwind_co_s:
+      1. Count D2's deletes by table. Expect 6: Order Details 4, OrderStatusHistory 1, Orders 1.
+      2. Apply days 1-25 from the log (insert, update, delete by key, in offset order). Expect order 10145
+         to have 2 lines summing to 852.05, equal to invoice 9676.
+      3. Apply the same days with a watermark poll on Orders.UpdatedAt that upserts the changed orders'
+         lines. Expect 3 lines for 10145 and 1,065.11.
+      4. Keep the last applied offset in the same transaction as the rows and run day 60 after day 59.
+         Expect 0 of the 15 redelivered events (offsets 4254-4268) applied, and 26,871 Order Details lines
+         after day 90.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:predict
@@ -57,7 +161,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

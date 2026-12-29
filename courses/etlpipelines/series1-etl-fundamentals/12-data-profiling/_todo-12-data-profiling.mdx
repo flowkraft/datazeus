@@ -1,0 +1,170 @@
+---
+title: "Data Profiling — Find Out What a Source Really Holds Before You Load It"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-etl-pipelines"
+tags: ["kimball"]
+level: "beginner"
+module: "series1-etl-fundamentals"
+order: 12
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comment above it: ADDED 2026-12-29 (owner), Kimball's first step)
+      datasets/scripts/academy-northwind-co-install.groovy   the planted defects in Customers and WebOrders
+      datasets/scripts/academy-crm-export-install.groovy     crm_customers: the spellings, two date formats, keys
+
+    ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
+    This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
+    Teach the principle first, then show it: "here is how you do that in <tool>".
+    Whatever the reader learns must still be true away from our tools — if this
+    episode is only true inside DataPallas, it is product documentation and
+    belongs in content/docs, not here.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: profile a source before writing a line of its load, with a handful of SQL queries they keep
+    and re-run, and come out with a short list of what the load must handle.
+    TEACHES, in this order: look before you load (Kimball's first step); COUNT AND SHAPE: rows, columns,
+    the declared type against what the values really are; PER COLUMN: share of NULLs and of empty
+    strings, distinct values, min and max, lengths; PATTERNS: a value reduced to its shape (digits to
+    9, letters to A), so six spellings of one format show up as six rows; KEYS: is the "key" unique,
+    and which rows point at a parent that is not there; the deliverable: the profile, kept, and the
+    list it produces, which the staging and types episodes then work through.
+    CORE: yes (curriculum). Every later episode loads a source, and a load written blind is the
+    commonest first-load failure there is.
+    BUILDS ON: the sources episode (the kinds of source); Learn SQL Series 1 (GROUP BY, COUNT
+    DISTINCT, a LEFT JOIN).
+    LEAVES OUT: fixing anything (the staging, types and transform episodes do, from this list); quality
+    rules that stop a load (Series 2's data quality gates episode); duplicate customers under two keys
+    (Series 2's deduplication episode); statistics for the planner (not this track); driving a
+    profiling tool (named, not taught).
+
+    THE PLAN:
+      1. Two sources nobody has loaded yet: Customers (D1-S, 120 rows, 15 columns) and the CRM export
+         (crm_customers, 135 rows, 11 columns, every column varchar(80)). The question: what must the
+         load handle? Answer it with queries, not by scrolling.
+      2. COUNT AND SHAPE. Rows and columns, then the declared type against the values: the CRM declares
+         text for everything, and the profile shows created_on is a date (two ways), credit_limit a
+         number (seven ways), active a flag (eight ways). Customers.CompanyName is at most 20 long in a
+         varchar(40); CRM country at most 14 ("United Kingdom"): the types episode needs that number.
+      3. PER COLUMN, ONE QUERY FOR ALL OF THEM. Turn each row into key/value pairs (to_jsonb(row) and
+         jsonb_each_text in PostgreSQL), group by column: n, NULLs, empties, distinct, min and max
+         length, number of shapes, min and max value. Run it on Customers: Fax NULL on 120 of 120,
+         Region NULL on 105 (filled only for USA, Canada, Brazil), City 58 distinct, Phone 13 shapes.
+         Run the same query, unchanged, on crm_customers: email 5 NULL AND 6 empty (plus 2 'n/a'),
+         credit_limit 0 NULL but 3 empty, active 8 distinct, created_on 2 shapes, erp_account 19 NULL.
+         Show it in CloudBeaver: the query is a saved script, re-run on any table.
+      4. PATTERNS. Phones reduced to shapes: 13 in Customers ("999 9999" 28, "+99-9999999" 25,
+         "(99) 999-9999" 19 ...), 16 in the CRM. created_on: 98 "99/99/9999", 37 "9999-99-99".
+         Cities: 58 distinct, 45 after lower(trim(...)): 7 carry stray spaces, 4 are upper case, 2 lower
+         case; Tampere comes in three spellings, eleven more cities in two. PostalCode: 11 shapes, 9
+         start with 0 (text, not a number). WebOrders.Payload, profiled the same way on its JSON keys:
+         2 of 2,765 not valid JSON, qty a string in 253 items, unit_price a string with a decimal comma
+         in 293, ship_to missing in 145.
+      5. KEYS. Customers.CustomerID: 120 distinct of 120. crm_customers.erp_account: 116 filled, 112
+         distinct, 4 accounts held twice (DELTA, MEADO, VALLE, ZENI2), 19 with none. Orphans, by LEFT
+         JOIN: Orders to Customers 0, Order Details to Orders and Products 0, CRM erp_account to
+         Customers 0. 8 Customers have no CRM record. Order Details (OrderID, ProductID): 25,233 lines,
+         unique.
+      6. THE DELIVERABLE. The profile (the query and its output, dated) and the list:
+           land WebOrders as text, 2 payloads will not parse            -> the staging episode
+           active in 8 spellings, created_on in 2 formats,
+           credit_limit with separators and 3 empties, country up to 14 -> the types episode
+           City in 58 spellings of 45, Phone in 13 shapes                -> the transform episode
+           erp_account duplicated 4 times, 19 empty                      -> Series 2's deduplication
+         Re-run the profile on the next delivery and diff it: a new shape is a changed source.
+      7. THE TOOLS, one line, not taught: ydata-profiling (it was pandas-profiling) writes this
+         report for a DataFrame, and data-quality tools carry profilers of their own; they became the
+         usual choice because one call covers every column. Plain SQL does the same on any database,
+         and is what is taught.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s): Customers, Orders, Order Details, WebOrders; D3-S
+    (crm_export_s.crm_customers), both installed by DataPallas. Planted, by their install scripts: the
+    stray spaces, cases and phone formats in Customers; the payload defects in WebOrders; the spellings,
+    date formats, separators and duplicate keys in the CRM. The profile is the learner's own output.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Customers per column (n 120): CustomerID 120 distinct, length 5, 2 shapes; CompanyName 120
+        distinct, 10 to 20 long; City 58 distinct, 16 shapes; Region 105 NULL, 6 values; PostalCode
+        120 distinct, 4 to 9 long, 11 shapes, min '00481'; Phone 120 distinct, 13 shapes; Fax 120 NULL;
+        Email 24 to 34 long; Segment 3 values; CreatedAt and UpdatedAt complete, 1 shape.
+      - crm_customers per column (n 135): crm_id 135 distinct, 1 shape; account_name 132 distinct
+        (Saffron Pantry, Upland Delicatessen and Zenith Provisions three times each); erp_account
+        19 NULL, 112 distinct, 2 shapes; email 5 NULL, 6 empty, 2 'n/a'; phone 134 distinct, 16
+        shapes; city 45 distinct; country 41 distinct, 2 to 14 long (78 ISO codes, 57 names); active
+        8 distinct (Y 57, N 16, yes 22, no 6, 1 14, 0 7, true 9, false 4); created_on 2 shapes (98
+        dd/mm/yyyy from CRM-000001, 37 ISO from CRM-000099); credit_limit 3 empty, 7 shapes.
+      - Cities: 58 to 45 after lower(trim); initcap would turn "Rio de Janeiro" (4 customers) into
+        "Rio De Janeiro" (the transform episode's trap).
+      - Keys: 0 orphans in every direction listed in step 5; 8 Customers without a CRM record.
+      - Non-ASCII bytes in Customers, Orders, WebOrders and the CRM: 0 (the encodings case in the types
+        episode is built by hand for that reason).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Is the key really unique: finding duplicates — 745,904 views over 2 questions.
+          "Finding duplicate rows in SQL Server" (605,422)
+          "SQL Return only duplicate rows" (140,482)
+        HERE: step 5, GROUP BY erp_account HAVING COUNT(*) > 1: DELTA, MEADO, VALLE, ZENI2.
+      - Profiling every column without writing a query per column — 16,273 views over 5.
+          "Snowflake count nulls in all columns" (11,690)
+          "generate PostgreSQL stats / data profiling" (1,601)
+          "Is it possible in snowflake to write a query that lists the columns that have all null
+           values?" (1,179)
+          "Data profiling of columns for big table (SQL Server)" (905)
+        HERE: step 3, one query over key/value pairs; Fax is the all-NULL column.
+      - Profiling with a tool — 10,009 views over 3.
+          "Data Profiling using Pyspark" (5,166)
+          "Saving and Reloading a ydata-profiling / pandas-profiling ProfileReport object for later
+           use" (4,085)
+          "How to create a Great Expectations Suite from a Pandas Profiling Report" (758)
+        HERE: step 7, one line; and step 6: what is kept is the profile and its list, whichever made it.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), each with the result to expect:
+      1. Run the per-column profile on Customers: City 58 distinct, 45 after lower(trim(...)); Phone 13
+         shapes; Fax NULL on 120 of 120; Region NULL on 105.
+      2. Run the same query, unchanged, on crm_customers: active 8 distinct, created_on 2 shapes,
+         credit_limit 0 NULL and 3 empty, country at most 14 long, erp_account 19 NULL.
+      3. Check the keys: erp_account has 112 distinct values among 116 filled; GROUP BY ... HAVING
+         COUNT(*) > 1 names DELTA, MEADO, VALLE and ZENI2; 8 Customers have no CRM record; Orders
+         without a customer: 0.
+      4. Run the profile on Suppliers without changing a line: 20 rows; Fax, HomePage and Region NULL
+         on all 20; Phone in 3 shapes; City 19 distinct before and after lower(trim). Write the
+         Suppliers list the load must handle and the episode that handles each item.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:predict
+      koan:capture
+      cloudbeaver
+      koan file: tests/src/koans/groovy/datazeus/etlpipelines/series1/_12/DataProfilingKoans.groovy
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the principle
+
+{/* BEAT 2 — the general idea, true anywhere. Then, and only then, how it is
+    done in the tool we demonstrate in. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series2/_50/ProjectReadLessDataKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, the series
+                                                project comment above this entry, and the entry
+      datasets/scripts/academy-northwind-co-dw-install.groovy   D5-M: fact_order_line, dim_date, dim_product
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,20 +26,110 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Columnar Engines & Cubes (intermediate) — "make queries fast with columnar engines and cubes"
-      before:  Compression & Encoding — Why the Same Table Is Ten Times Smaller Here
-      THIS:    Project — The Same Question, Reading a Tenth of the Data
-      after:   (last in the series)
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-    THIS IS THE SERIES PROJECT — not a new subject. Everything in the series,
-    applied once, graded by a number the reader can check by hand.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: take one slow question, change the storage under it in three different ways, prove each
+    change by the pages it reads with the answer unchanged, and write down which to keep and what
+    each costs.
+    TEACHES, in this order (nothing new: the series applied once): measure before changing
+    anything; fix the answer first, so every change is checked against it; partitions by the column
+    the question filters on; sort, then summarise blocks (BRIN); pre-aggregate, and the questions a
+    summary cannot answer; the decision written down, pages read against what each change costs to
+    keep.
+    CORE: yes. The series project: every episode in the series asked "did it read less?", and here
+    the learner answers it on one question of their own, graded by numbers they can check by hand.
+    BUILDS ON: the columnar storage episode (counting pages, never a stopwatch); the partitioning
+    episode (monthly partitions, the dim_date trap, BRIN and CLUSTER); the materialized views
+    episode (keeping a summary current); the star against one big table episode (the star as the
+    base).
+    LEAVES OUT: the file side, row groups skipped inside Parquet and files in a bucket (the Parquet
+    episode and the storage and compute episode measured it); columnar engines (named in one line);
+    any technique the series did not teach.
+
+    THE PLAN
+      1. The question, from finance, every morning: June 2024 net sales by product category, on
+         Company M's star. Eight rows: Beverages 336,078.36, Condiments 433,242.14, Confections
+         228,249.70, Dairy Products 292,538.27, Grains/Cereals 343,182.62, Meat/Poultry
+         427,090.60, Produce 362,436.68, Seafood 433,176.06; total 2,855,994.43 over 4,782 lines.
+         Every change below must give these rows: the check comes before the speed.
+      2. Baseline, counted with EXPLAIN (ANALYZE, BUFFERS): the fact's 3,325 pages, all of them,
+         for 4,782 lines of 250,572 (1.9%), plus dim_product. The title's tenth is 333 pages.
+      3. Change one, partitions. A copy partitioned by month on order_date_key (60 partitions):
+         the same question reads one partition, 63 pages. The trap again: filtered through dim_date
+         (year 2024, month 6) instead of the key, all 60 partitions, 3,354 pages, worse than none.
+      4. Change two, order and block summaries, no partitions. A BRIN index on order_date_key on
+         the copy as loaded: 392 pages, because the rows are only about half in date order. CLUSTER
+         the copy on the date, then the same BRIN: 130 pages; with pages_per_range 16: 88. The
+         index is 24,576 bytes either way, where a B-tree on the column is 1,777,664.
+      5. Change three, a summary table by month and category: 480 rows (60 months x 8 categories)
+         in 4 pages. June 2024 reads 4 pages and returns the same eight rows. Then a question it
+         was not built for, June 2024 by channel: the summary cannot answer it, and the
+         partitioned copy does, in 63 pages (Web 1,201,720.20 over 2,011 lines first).
+      6. The scoreboard, one row per change: pages read, share of the baseline, the total
+         (2,855,994.43 every time), and what it costs to keep. Partitions: a new one every month,
+         every filter must reach the key, late lines land in old months. CLUSTER: a one-off that
+         locks the table while it runs; rows inserted later go anywhere, so load in date order or
+         re-cluster. BRIN: tiny, and useless without the order. Summary: stale until refreshed
+         (the materialized views episode), and only for its own questions.
+      7. The decision, in the learner's words, defended with the scoreboard. One sound answer:
+         monthly partitions as the base, because they keep working as months arrive and answer
+         the next question too; the summary on top if the dashboard runs all day. There are other
+         sound answers; the grade is the numbers and the stated costs, not the choice.
+      8. One line on other engines: a column store would also read 3 of the 15 columns (the
+         columnar storage episode), and the same three moves exist there under other names
+         (partition, sort key, aggregating view). Named only.
+
+    THE DATA — WHICH, AND HOW. Runs on PostgreSQL. D5-M, northwind_co_dw_m in the PostgreSQL
+    install: fact_order_line, dim_date, dim_product. The learner builds every copy in their own
+    schema; D5-M stays read-only. L is not needed:
+    at M a tenth is already within reach (63 of 3,325 pages), so M carries the project.
+    Nothing new is planted.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, D5-M), counted in buffers:
+      - fact_order_line 250,572 lines, 15 columns, 3,325 pages; dim_product 806 rows (36 buffers
+        in the parallel baseline plan, 12 in the others). June 2024: 4,782 lines; by category as
+        in step 1 (lines: Beverages 566, Condiments 734, Confections 419, Dairy Products 503,
+        Grains/Cereals 577, Meat/Poultry 660, Produce 599, Seafood 724).
+      - Baseline plan: fact 3,325 of 3,325, 3,399 buffers in all.
+      - Monthly partitions: 63 pages (partition fol_202406), through dim_date 3,354.
+      - BRIN, loaded order: 392; CLUSTER, then BRIN: 130; pages_per_range 16: 88 (80 heap
+        blocks, 1,305 rows removed by recheck). Index 24,576 bytes; B-tree 1,777,664.
+      - Summary by month and category: 480 rows, 32,768 bytes (4 pages); June 2024: 4 pages, 8 rows.
+      - June 2024 by channel on the monthly copy: EDI 322,150.56 (531 lines), Phone 707,108.71
+        (1,203), Sales rep 625,014.96 (1,037), Web 1,201,720.20 (2,011); 63 pages.
+      - Not measured: L (not installed); elapsed time (never quoted); the upkeep of each change
+        (said, from the earlier episodes, not counted).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - BRIN, B-tree or partitions: which one for which job — 12,636 views over 3 questions.
+          "Postgres choosing BTREE instead of BRIN index" (9,916)
+          "Difference between BRIN index and table partitioning in PostgreSQL" (1,486)
+          "Postgres BRIN Index with Partitioning" (1,234)
+        HERE: the scoreboard, 63 pages against 130 and 88, and what each costs to keep.
+      - Laying out a fact table: clustered or not, partitioned and still updated — 13,095 views
+        over 2 questions.
+          "Should I create a clustered index on a fact table? never? always?" (6,734)
+          "Fact table partitioning: how to handle updates in ETL?" (6,361)
+        HERE: step 6, CLUSTER as a one-off and late lines landing in old partitions.
+      - Pruning lost through a join — 8,168 views over 2 questions.
+          "Partition pruning based on check constraint not working as expected" (4,619)
+          "When does Postgresql do partition pruning with JOIN columns?" (3,549)
+        HERE: step 3, 63 pages against 3,354.
+      Left out: everything the earlier episodes answered on their own data; this one only adds
+      the decision.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), on copies in the learner's own schema; each
+    task gives the result to expect, so the learner checks themselves:
+      1. Baseline: June 2024 net sales by category on D5-M, under EXPLAIN (ANALYZE, BUFFERS): 8
+         rows, total 2,855,994.43 over 4,782 lines, Seafood 433,176.06; the fact reads 3,325
+         pages.
+      2. A copy partitioned by month: the same rows from 63 pages. Filtered through dim_date
+         instead: 3,354.
+      3. A copy clustered on order_date_key with a BRIN index, pages_per_range 16: the same rows
+         from 88 pages (130 with the default 128).
+      4. A summary table by month and category: 480 rows; June 2024 reads 4 pages, the same 8
+         rows. Then June 2024 by channel, which the summary cannot give: from the monthly copy,
+         Web 1,201,720.20 first, 63 pages. Finish with the scoreboard and the choice, one line
+         of cost per change.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
@@ -61,7 +152,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with the result to expect. */}
 
 TODO
 

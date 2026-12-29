@@ -8,7 +8,7 @@ import spock.lang.Stepwise
  * ║  KOANS — Data Warehousing · Series 2 · 20
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
- * The Semantic Layer — Dimensions, Measures and Hierarchies, Declared Once
+ * The Semantic Layer — Metrics Declared Once, and Where the Definition Should Live
  *
  * TODO — NOT A KOAN YET. Lives under src/koans/_todo/, which maven does not compile and zeus
  * does not see, so it cannot mislead anyone into thinking the exercise exists. MOVE IT into
@@ -34,6 +34,8 @@ import spock.lang.Stepwise
  *   COMPLETE — the shape is given, one meaningful token is blank. Never blank a
  *     keyword they could look up; blank the thing they have to understand.
  *   SURFACE `cube` — the cube designer
+ *   CHOOSE — two defensible options, one right for THIS case. The blank is the
+ *     decision, and the koan must make the wrong choice visibly cost something.
  *
  * ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
  * GOAL: TODO — one sentence.

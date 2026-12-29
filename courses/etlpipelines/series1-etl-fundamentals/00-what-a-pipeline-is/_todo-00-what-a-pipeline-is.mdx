@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series1/_00/WhatAPipelineIsKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comment above it: REFRAMED, KEEP IT SHORT, the tools beat)
+      datasets/scripts/academy-northwind-co-install.groovy   "THE WEB SHOP'S RAW JSON": the payload defects
+      datasets/scripts/academy-files-export.groovy           the api/ pages (steps 3 and 5)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +27,113 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · ETL Fundamentals (beginner) — "build a pipeline that loads data and is safe to run twice"
-      before:  (first in the series)
-      THIS:    ETL vs ELT — What Moves, What Transforms, and Where
-      after:   Sources & Sinks — Files, APIs and Databases as Connections
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: name the three steps of a pipeline on a real one (the web shop's orders on their way into
+    Orders and Order Details), say where its transform sits, and place every tool they have heard of
+    on the step it does.
+    TEACHES, in this order: a pipeline is a source, a target and three steps, run again and again:
+    extract, transform, load. The T can sit in three places: on the way out (the source hands over
+    data already reshaped), in the middle (the pipeline reshapes before it writes: ETL), after
+    landing (land what came, reshape with SQL in the target: ELT). Where the T sits decides where a
+    bad input stops you, and whether you can read it again. The tools people name, grouped by the
+    step they do, and why each became the usual choice.
+    CORE: yes. It makes the first-pipeline episode make sense, and nothing else in the course says
+    what the three words mean. KEEP IT SHORT (curriculum): a brisk framing on one order, not a lecture.
+    BUILDS ON: Learn SQL Series 1 (a SELECT, a COUNT). Nothing in this course yet.
+    LEAVES OUT: choosing between ETL and ELT (Series 3's ETL vs ELT episode, once the reader has loaded
+    a warehouse: the curriculum moved the decision there on purpose, so DO NOT ask the reader to pick);
+    the JSON functions themselves (Learn SQL's JSON episode); running anything on a schedule (the
+    scheduled-job episode; the scheduler itself is Data Ops'); driving any of the named tools (none is
+    taught anywhere in this track); the T as tested models (Transforming Data with dbt).
+
+    THE PLAN:
+      1. One web order, end to end. WebOrders row 151 is order 1514 (YARR4, received 2020-12-08 11:52):
+         one item, {"sku": "P0029", "qty": "38", "unit_price": "15,01", "discount": 0.1}. Order Details
+         holds it as product 29, Quantity 38, UnitPrice 15.0100, Discount 0.1000. Extract = read that
+         payload; transform = "P0029" to 29, "38" (sent as text) to 38, "15,01" (a decimal comma) to
+         15.01; load = one row in an order-lines table. Three words, one row, both ends visible.
+      2. The same three steps at the size of the table: 2,765 payloads, 2,763 of them valid JSON,
+         6,898 item lines. Order Details holds 6,919 lines for those 2,765 web orders. The 21 missing
+         lines are not lost by the pipeline: 17 sit in the 6 orders whose items list arrived empty
+         (orders 1211, 5001, 6601, 6683, 7700, 8202) and 4 in the 2 payloads cut off in transit
+         (WebOrderIDs 547 and 2180, orders 3652 and 8535). This is what "the cleaned truth to compare
+         against" means: the target already has a right answer.
+      3. Where the T sits, three times on the same rows. ON THE WAY OUT: the shop's API (api/ in the
+         files export) hands over the same 2,765 orders with each payload already parsed into a JSON
+         object, 2,763 of them; the two it could not parse arrive as plain strings (records 547 and
+         2180), and the receiver gets the source's decision, not the bytes. IN THE MIDDLE (ETL): a load that parses and types each payload
+         before writing, as one statement, stops on WebOrderID 547 ("invalid input syntax for type
+         json") and writes 0 rows; skip the broken ones and it stops next on order 17's "19,96"
+         ("invalid input syntax for type numeric"). AFTER LANDING (ELT): land the 2,765 payloads as
+         text (all 2,765 land), then the SELECT in the target makes the 6,898 lines, and the two broken
+         payloads wait in the landed table where anyone can read them. Name ETL and ELT here, as the
+         two common shapes; do not compare their merits.
+      4. Same answer, different failure. Wherever the T sits, order 1514 ends as one line of 38 at
+         15.01. What changes is where a bad row stops the run and whether it can be re-read without
+         asking the source again. One sentence, then on to the tools.
+      5. THE TOOLS, BY JOB (ADDED 2026-12-29, owner), one line each, on this pipeline:
+         EXTRACT-AND-LOAD   Fivetran, Airbyte, dlt: hundreds of ready connectors. The shop's API in
+                            the files export is 28 pages of 100 records, each pointing at the next:
+                            the hundredth client nobody wants to hand-write.
+         TRANSFORM IN SQL   dbt: the SELECT from step 3 that turns 2,763 payloads into 6,898 lines,
+                            kept as a version-controlled, tested model (its own course).
+         ORCHESTRATE        Airflow, Dagster, Prefect: run it every night for one day's window, with
+                            dependencies and retries (Series 2's orchestration episode, Series 3's
+                            backfills episode).
+         GRAPHICAL ETL      SSIS, Informatica, Talend, Pentaho: the same three boxes, drawn; what
+                            many enterprises still run.
+         CLOSING LINE (the curriculum's): every one of them does the three steps this course teaches
+         by hand. Learn the steps and any of them reads as a convenience; learn only the tool and the
+         first odd failure is a mystery.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s), installed by DataPallas
+    (academy-northwind-co-install): WebOrders (the shop's raw JSON, as it arrived), Orders and Order
+    Details (the ERP's cleaned truth). Step 3's "on the way out" and step 5's API are D4's api/ folder
+    (academy-files-export, the lesson's setup step); the lesson shows them, the learner need not load
+    them. Planted for this lesson: the payload defects (text quantities, decimal-comma prices, empty
+    items lists, truncated payloads), which the later episodes handle one by one.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - WebOrders 2,765 rows, one per web order (Orders.Channel = 'Web': 2,765). 2,763 are valid JSON
+        (Payload IS JSON); 2 are not: WebOrderID 547 (order 3652) and 2180 (order 8535).
+      - Items in the valid payloads: 6,898, from 2,757 orders (6 have "items": []). 253 items send qty
+        as a JSON string, 293 send unit_price as a string, every one of them with a decimal comma.
+      - Every one of the 6,898 items matches an Order Details row by OrderID and ProductID, with equal
+        quantity, price (after the comma fix) and discount; value 4,109,593.57 on both sides.
+      - Order Details for the 2,765 web orders: 6,919 lines. Short by 21: 17 in the 6 empty-items orders,
+        4 in the 2 truncated ones.
+      - The one-statement typed load: 0 rows, error on the first broken payload; then on "19,96".
+      - D4 api/, each page loaded as text into PostgreSQL and walked by its "next" link with a
+        recursive CTE: 28 pages, 100 records a page, the last page 65 with next null; 2,765 records,
+        each id and order_id equal to a WebOrders row; "order" a JSON object on 2,763, a string on 2
+        (records 547 and 2180).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Which tool does which job, and whether a tool is needed at all — 408,363 views over 5 questions.
+          "What is the SSIS package and what does it do?" (329,282)
+          "Apache Airflow or Apache Beam for data processing and job scheduling" (50,153)
+          "Can Spark Replace ETL Tool" (4,722)
+          "Straight Java/Groovy versus ETL tool (Talend/etc) - what libraries would you use?" (4,512)
+        HERE: step 5. Each tool is placed on one of the three steps of the pipeline the reader has just
+        followed by hand; "do I need one" is answered by the closing line, not by a recommendation.
+      - Where the transform should run — 972 views over 2 questions; small, and it is a decision.
+          "ETL (Extract Transform Load) versus stored procedure for processing fact table data" (864)
+          "Load BQ tables using python client libraries in Data Warehouse. Need Cost analysis. ETL vs
+           ELT" (108)
+        HERE: step 3 shows the three places on the same rows and stops there. The choice is Series 3's
+        ETL vs ELT episode.
+      Left out: "What is a staging table?" (the staging episode); data warehouse definitions (Data
+      Warehousing).
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), each with the result to expect:
+      1. Count WebOrders and the payloads that are valid JSON (WHERE "Payload" IS JSON): 2,765 and
+         2,763. Name the two that are not: WebOrderIDs 547 and 2180.
+      2. Unnest the items of the valid payloads with jsonb_array_elements: 6,898 items. Count the Order
+         Details lines of the orders whose Channel is 'Web': 6,919. Find the 8 orders that hold the 21
+         missing lines: 6 with an empty items list (1211, 5001, 6601, 6683, 7700, 8202) and the 2 above.
+      3. Follow order 1264 (WebOrderID 133, YARR2, Buenos Aires) by hand through the three steps: three
+         items, the price of product 63 sent as "10,11", the quantity of product 19 sent as "6". Find
+         its three lines in Order Details (products 19, 61, 63) and say which step fixed each defect.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:predict
@@ -58,7 +155,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

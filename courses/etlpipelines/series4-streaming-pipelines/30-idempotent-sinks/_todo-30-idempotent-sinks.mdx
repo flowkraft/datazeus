@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series4/_30/IdempotentSinksKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: section 3, sent twice and the redelivery at 00:30
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,31 +25,106 @@ published: false
     engines (Kafka, Flink, Beam) have courses of their own. If this episode starts
     teaching one of them, it has stopped being about pipeline correctness.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Streaming Pipelines (advanced) — "the same correctness, when the data never ends"
-      before:  Dimension Lookups in Flight — Joining to a Table That Is Changing Under You
-      THIS:    Idempotent Sinks — Why Exactly-Once Stops at the Edge of the Stream
-      after:   Reconciling a Stream — Counting Something That Has No End
-    CORE.
-
-    ── THE SERIES RULE: NAME YOUR COUNTERPART ──────────────────────────────
-    Every episode here is a Series 1 or 2 episode ASKED AGAIN for data that never ends,
-    and the contrast IS the lesson — "you know this for batch; here is what changes".
-    The counterpart is named in the coverage notes below. An episode that cannot name
-    one does not belong in this series.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
+    GOAL: write a stream's output so that a record delivered twice lands once, know which guarantee the
+    pipeline really has, and prove it against the source's own totals.
+    TEACHES, in this order: (1) an engine can be exactly-once about its own state, but EXACTLY-ONCE ENDS
+    AT THE EDGE: the moment it writes to a database, a file or an API, delivery is at-least-once again.
+    (2) At-least-once plus an idempotent write is what most teams have, and that is fine, as long as
+    they know it. (3) Two idempotent writes: upsert on the natural key (the state), or insert-if-absent
+    on the event id (the events). (4) Two-phase-commit sinks and what they ask of the target. (5)
+    Idempotent is not the same as right: a key that repeats for a different reason gets overwritten.
+    CORE / Not core: Not core (the series is the 0% of the header's curve).
+    BUILDS ON: COUNTERPART, the idempotency episode (TRUNCATE+INSERT and MERGE make a batch re-run
+    safe); the deduplication-with-state episode, whose window lets 20 records through to this sink;
+    the bad-records episode, where 10330's second create should have stopped.
+    LEAVES OUT: producer idempotence and transactions in the log itself (Apache Kafka, Delivery
+    Semantics); an engine's checkpoint protocol (Apache Flink, Checkpoints and Savepoints); MERGE
+    syntax (the idempotency episode).
 
-    ── WHAT THIS LESSON SHOULD COVER (from curriculum.yaml) ────────────────
-     COUNTERPART: Series 1 · 30, Idempotency — Re-Runnable Loads.
-     COVER: exactly-once inside an engine is real; EXACTLY-ONCE ENDS AT THE EDGE. The moment
-     you write to a database, a file or an API you are back to at-least-once plus an
-     idempotent write — which is precisely what 1 · 30 taught. Two-phase-commit sinks and
-     what they require of the target. Upsert on a natural key as the answer that works
-     everywhere.
-     THE MYTH TO PUNCTURE: most teams who believe they have exactly-once have at-least-once
-     and a unique constraint. That is fine — but they should know which one they have.
+    THE PLAN:
+      1. Open on the batch version: the nightly load runs twice by mistake and MERGE makes the second
+         run a no-op. Then the stream, Saturday 2025-03-01 at 00:30: the consumer restarts and reads
+         again the 15 records at offsets 4254 to 4268, first delivered on Friday between 12:18 and
+         16:15. Among them: the creates of orders 10435 (4 lines) and 10436 (1 line), a line of 10434,
+         an update of 10382, three status rows and two invoice records.
+      2. Two sinks over the whole log, the same consumer feeding both:
+         APPEND-ONLY: one row per delivery. 660 order rows, 1,670 line rows, 995,120.28 of line value.
+         UPSERT: one row per OrderID and per (OrderID, ProductID), deletes applied.
+         Against the source's control totals (648 orders, 976,659.29), the append-only sink is 12 orders
+         and 18,460.99 over, spread across 10 days; the upsert sink agrees on the count of every day.
+      3. Name every excess day of the append-only sink, because each has a different cause and the
+         sink cannot tell them apart:
+           2025-02-28  +2 orders, +3,174.92  the restart above
+           2025-01-24, 02-15, 02-24, 03-31  the source sent a transaction twice, seconds to minutes apart
+           2025-02-07, 02-09, 02-10  orders 10281, 10297, 10305, sent again 9 to 10 days later
+           2025-02-02  +2,628.60  order 10242, created and deleted 25 minutes later: an append-only
+                       sink cannot apply a delete
+           2025-02-14  +1 order, +0.00  the second create of 10330
+         Only the first is the consumer's own fault; an idempotent sink absorbs all of them except the
+         last one, which it absorbs wrongly (step 5).
+      4. Exactly-once at the edge. Show what an engine actually promises: its state and its read
+         offsets move together at each checkpoint. A restart rolls both back, so the records after the
+         last checkpoint are processed again, and whatever they wrote outside the engine is written
+         again. Two ways out: a sink that joins the checkpoint (two-phase commit, so the target must
+         hold a transaction open until the engine says commit, which a Kafka topic or a transactional
+         database can and a REST API usually cannot), or a write that does no harm twice. The upsert on
+         OrderID works against every target that can find a row by key.
+      5. Idempotent, and still wrong. On 2025-02-14 11:20 the second create of 10330 (ALPI1, EDI)
+         arrives with its own event_id; the upsert on OrderID writes it over GOLDE's order. Until
+         GOLDE's shipping update of 2025-02-16 13:34 overwrites it back, the sink says the order is
+         ALPI1's, and a lookup of GOLDE's orders misses it. Idempotency protects against the same
+         record twice, not against two different records with one key.
+      6. The myth, said plainly: most teams who believe they have exactly-once have at-least-once and
+         a unique constraint. Ask the learner to write down which one their pipeline has.
+      7. One line on the tools: Kafka transactions and Flink's two-phase-commit sinks made
+         exactly-once to a topic routine, and that is why the phrase is everywhere; Kafka Connect's
+         JDBC sink in upsert mode is the usual way to a database, and it is step 2's second sink.
+
+    THE DATA — WHICH, AND HOW. D2, northwind_co_changes_s.event_log, every Orders and Order Details
+    record, and the 90 _control records (orders, order_lines, amount per keyed day, the source's own
+    count). Planted in _plants: redelivery (offset 4254, day 60) for this lesson; sent-twice,
+    resent-late, keyed-in-error and bad-duplicate-order-id from earlier episodes show up in step 3.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Redelivered: seq 4269 to 4283, all at 2025-03-01 00:30:00, carrying offsets 4254 to 4268, first
+        delivered 2025-02-28 12:18:25 to 16:15:02; line value 3,174.92.
+      - Control for 2025-02-28: 7 orders, 9,583.47; the append-only sink: 9 orders, 12,758.39.
+      - Append-only over the quarter: 660 order rows (650 creates, 649 OrderIDs), 1,670 line rows,
+        995,120.28; control 648 orders, 976,659.29; difference 12 orders, 18,460.99, on 10 days:
+        01-24 +1 3,616.92; 02-02 +1 2,628.60; 02-07 +1 2,327.38; 02-09 +1 1,457.53; 02-10 +1 2,905.99;
+        02-14 +1 0.00; 02-15 +1 83.16; 02-24 +1 381.22; 02-28 +2 3,174.92; 03-31 +2 1,885.27.
+      - Upsert with deletes applied, once all 90 days are closed: counts agree on all 90 days, amounts
+        on 89 (2025-01-20 is 213.06 short: order 10145's deleted line, the reconciling episode's case).
+      - 10330 in the upsert sink: GOLDE from 2025-02-13 17:34, ALPI1 from 2025-02-14 11:20, GOLDE again
+        from 2025-02-16 13:34.
+      - Not measured: a two-phase-commit sink; no engine or broker is installed.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Which guarantee do I have: at-most, at-least or exactly once — 97,727 views over 4 questions.
+          "difference between exactly-once and at-least-once guarantees" (35,102)
+          "at-most-once and exactly-once" (30,282)
+          "Difference between idempotence and exactly-once in Kafka Stream" (21,775)
+          "Why is exactly once semantics infeasible?" (10,568)
+        HERE: steps 4 and 6.
+      - Writing a stream to a database exactly once — 55,031 views over 4 questions.
+          "How to use foreach or foreachBatch in PySpark to write to database?" (45,944)
+          "How does Structured Streaming ensure exactly-once writing semantics for file sinks?" (3,436)
+          "Confluent connect-jdbc and exactly once delivery" (3,113)
+          "End-to-end Exactly-once processing in Apache Flink" (2,538)
+        HERE: step 2, the upsert sink, and the 2025-02-28 that the append-only one gets wrong.
+      Left out: the batch form, "Skip-over/ignore duplicate rows on insert" (95,415): the idempotency
+      episode.
+
+    YOUR TURN, on PostgreSQL, each with the result to check against:
+      1. Run both sinks over the whole log and compare each with the source's control totals.
+         Expected: append-only 12 orders and 18,460.99 over, on 10 days; upsert agrees on the count of
+         all 90 days.
+      2. The append-only sink shows 9 orders and 12,758.39 for 2025-02-28; the control says 7 and
+         9,583.47. Find the cause. Expected: offsets 4254 to 4268 delivered again at 00:30 on 2025-03-01;
+         the two extra orders are 10435 and 10436.
+      3. Query the upsert sink for GOLDE's orders as it stood at 2025-02-15 12:00 and find the one that
+         is missing. Expected: 10330, overwritten by the second create for ALPI1 the day before.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:predict
@@ -73,7 +148,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

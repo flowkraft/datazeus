@@ -1,5 +1,5 @@
 ---
-title: "Query Performance on Columnar Engines — Reading the Plan Again"
+title: "Query Performance at Warehouse Scale — Reading the Plan Again"
 description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
 topic: "learn-data-warehousing"
 tags: []
@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series3/_00/ColumnarQueryPerformanceKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-dw-install.groovy   D5 at S, M and L: S gets join indexes, M and L carry none on the fact, on purpose (read its comment)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +25,118 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Advanced Warehousing (advanced) — "billions of rows, streaming loads, and controlling the cost"
-      before:  (first in the series)
-      THIS:    Query Performance on Columnar Engines — Reading the Plan Again
-      after:   Aggregating Materialized Views & Projections — ClickHouse Computing the Total at Insert Time
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: open the plan of a star query on PostgreSQL with EXPLAIN (ANALYZE, BUFFERS) and read
+    off it how many pages the fact scan read, how many rows it threw away, whether the date
+    filter reached the fact at all, and how far the estimate was from the actual. Then
+    recognise the plan of the same question written so that the filter cannot be used.
+    TEACHES, in this order:
+      - Learn SQL read a plan to find a slow query. A warehouse plan is read for one number
+        first: pages read for rows returned. Everything else explains that ratio.
+      - A row store reads whole rows: a question about 3 of the fact's 15 columns still reads
+        every page it touches. Columnar engines skip columns too (the columnar episodes); on
+        PostgreSQL the lever is reading fewer pages.
+      - Skipping pages: a B-tree on the date key, or a BRIN index (a min/max per block range,
+        PostgreSQL's zone map). How much BRIN skips depends on the ORDER the rows were written:
+        the same month needs 1, 3 or all 26 block ranges of the same table.
+      - The wrapped filter: arithmetic on the key column hides it from every index. The plan
+        shows a Seq Scan with "Rows Removed by Filter" in the hundreds of thousands.
+      - Through the date dimension: at S the planner loops the index once per date; at M it
+        hashes the 30 dates and reads the whole fact, because an index cannot be used through
+        a hash join.
+      - Estimates against actuals, and why the lesson counts pages and rows, never time.
+    CORE: yes, as the curriculum marks it. Every later episode in this series reads its
+    evidence off a plan (partitions pruned, pages per year, rows moved across a link), so a
+    reader who takes only the core episodes needs this one.
+    BUILDS ON: Learn SQL's episode on EXPLAIN and EXPLAIN ANALYZE (reading a plan to find why a
+    query is slow); this course's episodes on PostgreSQL as a warehouse (partitions, BRIN),
+    partitioning, sort keys and data skipping, and the date dimension.
+    LEAVES OUT: rewriting the SQL itself and index design in general: Learn SQL. Column skipping
+    inside a columnar engine: this course's columnar episodes. Partitions and shards: this
+    series' episode on billions of rows. Server settings (work_mem, parallel workers): Data Ops.
+
+    THE PLAN:
+      1. The question, with a known answer: net sales by category for June 2024. On D5-S it is
+         452 fact lines, 275,184.79, eight categories, Meat/Poultry first with 60,265.98.
+      2. Through dim_date at S (year = 2024 AND month = 6): dim_date's Seq Scan keeps 30 of 2,194
+         rows (Rows Removed by Filter: 2,164); a Nested Loop probes the fact's order_date_key
+         index once per date (loops=30, about 15 rows each) for 452 lines; dim_product (336
+         rows) is the hashed side. 130 buffers in all, 95 of them the fact's index probes.
+      3. The same question on the key itself (order_date_key BETWEEN 20240601 AND 20240630): one
+         Index Scan, 452 rows, 10 fact buffers, 15 in all. The estimate was 297 rows.
+      4. The wrapped filter (order_date_key / 100 = 202406): Seq Scan of the whole fact, 335
+         pages, 452 kept, Rows Removed by Filter: 24,738. Estimate 126 against 452. Same answer,
+         335 fact pages against step 3's 10.
+      5. Scale up to M (northwind_co_dw_m): 250,572 lines,
+         3,325 pages, no index on the fact by design. June 2024 is 4,782 lines, 2,855,994.43. The
+         plain range now reads every page: Parallel Seq Scan, 3,325 buffers, Rows Removed by
+         Filter 81,930 in each of 3 processes. Read why the install leaves M and L without
+         indexes (its comment): they would hide what partitioning and sort order are for.
+      6. Skipping by order: the reader copies the M fact three times into their own schema —
+         as installed, sorted by order_date_key, shuffled — and puts a BRIN index on
+         order_date_key (24,576 bytes on a 27,262,976-byte table; 26 ranges of 128 pages).
+         June 2024 must read: installed order 3 of 26 ranges (Heap Blocks: lossy=384, 24,449
+         rows removed on recheck); sorted 1 of 26 (lossy=128, 4,963 removed, 130 buffers);
+         shuffled 26 of 26, and the planner rightly gives up on BRIN for a Seq Scan of 3,328
+         pages. 4,782 lines every time.
+      7. The wrapped filter on the sorted copy: Seq Scan, 3,328 pages, against 130 for the plain
+         range. Through dim_date on the sorted copy: Hash Join over a full Seq Scan, 3,328 pages
+         again. Both questions are right; only one let PostgreSQL skip.
+      8. Why count, not time: a time on a laptop says nothing about the plan; pages read do.
+      9. Named only: other databases print the same numbers under other names — Snowflake's
+         query profile (partitions scanned of total), BigQuery (bytes processed, shown before
+         you run), ClickHouse (granules read). Reading pages-for-rows transfers to all of them.
+
+    THE DATA — WHICH, AND HOW. D5 at S and M on PostgreSQL (northwind_co_dw_s / _m, installed by
+    DataPallas): fact_order_line, dim_date, dim_product, dim_customer (YOUR TURN). S shows the
+    plan with an index, M without one; L is not needed. Nothing is
+    planted; the reader's three copies and BRIN indexes live in their own schema.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, S and M, default settings: 2
+    parallel workers, work_mem 4MB); copies built in a scratch schema and dropped:
+      - S fact: 25,190 lines, 335 pages (2,744,320 bytes), indexes on order_id, order_date_key,
+        customer_key, product_key. June 2024: 452 lines, 275,184.79.
+      - S plans: through dim_date 130 buffers (fact 95, loops=30); plain range 15 buffers (fact
+        10), estimate 297; wrapped 343 buffers (fact 335), removed 24,738, estimate 126.
+      - M fact: 250,572 lines, 99,904 orders, net 149,298,883.01, 3,325 pages, no index. June
+        2024: 4,782 lines, 2,855,994.43; plain range 3,325 buffers, 245,790 rows removed.
+      - M copies with BRIN: block ranges overlapping June 2024 — installed order 3 of 26, sorted
+        1 of 26, shuffled 26 of 26; heap blocks read 384 / 128 / Seq Scan 3,328.
+      - Not measured: D5-L (not installed on PostgreSQL here).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Reading EXPLAIN ANALYZE at all: loops, actual against estimated — 81,056 views over 4
+        questions.
+          "How to understand an EXPLAIN ANALYZE" (40,335)
+          "Explain vs explain analyze in PostgreSQL" (29,466)
+          "What does loop in explain analyze statement mean?" (8,388)
+          "How to make sense of postgres explain analyze?" (2,867)
+        HERE: step 2: loops=30 is one index probe per June date; multiply before you judge.
+      - "It has an index, why a Seq Scan?" — 101,169 views over 3 questions.
+          "Postgres not using index when index scan is much better option" (78,531)
+          "PostgreSQL query not using index in production" (14,959)
+          "postgres not using index on SELECT COUNT(*) for a large table" (7,679)
+        HERE: step 6: on the shuffled copy every block range holds June, so the Seq Scan is the
+        right plan; the fix is the order of the data, not a hint.
+      - A function or arithmetic on the column hides it from the index — 17,769 views over 3
+        questions.
+          "PostgreSQL daterange not using index correctly" (9,772)
+          "Postgres not using index for date field" (5,509)
+          "Postgres not using index when using date() function" (2,488)
+        HERE: steps 4 and 7, the wrapped filter.
+      Left out: memory limits of joins in ClickHouse and other engines (ClickHouse's course);
+      star against one big table (this course's episode on it).
+
+    YOUR TURN (PostgreSQL, in CloudBeaver or psql, on the installed D5-S and D5-M):
+      1. June 2024 net by category on D5-S with the plain key range. Expect 8 rows, Meat/Poultry
+         first with 60,265.98, and an Index Scan returning 452 rows.
+      2. The same with order_date_key / 100 = 202406. Expect the same 8 rows and a Seq Scan with
+         Rows Removed by Filter: 24,738.
+      3. Copy D5-M's fact into your own schema sorted by order_date_key, add a BRIN index on it,
+         and ask for June 2024. Expect 4,782 lines, 2,855,994.43, Heap Blocks: lossy=128.
+      4. Net sales by customer segment for October to December 2024 on D5-S, through
+         dim_customer. Expect Restaurant 224,133.69 (369 lines), Retail 417,429.34 (680),
+         Wholesale 468,048.22 (791).
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:scanned
@@ -59,7 +159,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, or the reason there are none. */}
 
 TODO
 

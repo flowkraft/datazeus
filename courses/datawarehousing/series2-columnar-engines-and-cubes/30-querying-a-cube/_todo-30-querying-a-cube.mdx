@@ -15,8 +15,11 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series2/_30/MdxAndPivotAnalysisKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the header box on cubes (Show SQL, no MDX), and the comment
+                                                ABOVE this episode (the skill)
+      content/docs/semantic-layer/dsl-reference.mdx  "No row counts twice" under Joins (DataPallas site docs)
+      the DataPallas generator, CubeSqlGenerator   how a cube with a primaryKey is turned into SQL that
+                                                counts each order once (read for this brief, not run)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +28,103 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Columnar Engines & Cubes (intermediate) — "make queries fast with columnar engines and cubes"
-      before:  The Northwind Cubes — Sales, Inventory, Customers, Warehouse
-      THIS:    MDX & Pivot Analysis — Querying a Cube Instead of a Table
-      after:   Materialized Views & Incremental Aggregation — Compute Once, Read Often
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: ask a cube a question by picking fields, then read the SQL it generated and prove, with a
+    hand-written query that must return the same rows, that no value was counted once per line.
+    TEACHES, in this order: picking dimensions and measures replaces writing the join and the GROUP
+    BY; the generated SQL is the only evidence of what was computed, so it is read every time a
+    field from another table is ticked; the double count: a value stored once per order (Freight)
+    summed through a one-to-many join to its lines is counted once per line; why the inflation is
+    not simply the average number of lines; how a layer that knows the order's key avoids it
+    (count each order once, then aggregate), and that a layer without the key must refuse; a
+    question with two honest answers (freight by category), where rows overlap and must not be
+    added into a total.
+    Not core: worth learning, blocks nobody. The habit transfers to any semantic layer.
+    BUILDS ON: the semantic layer episode (the cube, primaryKey); the episode on reading cubes
+    somebody else built (the Sales cube's TotalFreight warning, proven here); Series 1's grain
+    episode, which collects here; Series 1's episode on several fact tables in one question (the
+    same "do not multiply either" rule).
+    LEAVES OUT: MDX (not taught); dashboards on a cube (BI & Data Visualization); writing joins
+    (Learn SQL).
+
+    THE PLAN
+      1. The request: freight by ship-to country for 2024, with revenue beside it, so the cube
+         must reach Order Details. The learner ticks ShipCountry, TotalFreight and Revenue, adds a
+         2024 filter, and opens Show SQL before looking at a number.
+      2. The number a naive query gives. Hand-written the obvious way (Orders join Order Details,
+         sum Freight): 2024 freight 522,639.25. The true figure, from Orders alone: 167,683.21.
+         By country, honest against joined: USA 22,972.04 / 71,186.97, Spain 22,053.61 /
+         70,291.55, Germany 19,656.28 / 63,216.91, Finland 14,686.59 / 44,238.58. All time:
+         693,052.88 against 2,161,332.75.
+      3. One order, to see it: order 8982 has 6 lines and Freight 700.86, so the joined sum holds
+         its freight 6 times. Orders 633 (678.35) and 6595 (590.82) also have 6 lines.
+      4. Why 3.12 times and not 2.5: orders average 2.523 lines (25,233 / 10,000), but the
+         big-freight orders are the many-line ones, so the inflation is weighted by freight. Lines
+         per order: 1 line 2,597 orders, 2: 3,138, 3: 2,028, 4: 1,218, 5: 710, 6: 309.
+      5. Read the generated SQL. With OrderID declared primaryKey, DataPallas first collects the
+         distinct (country, order) pairs the filters leave (a WITH __keys AS (SELECT DISTINCT ...)
+         step), then sums Freight from Orders once per pair. Its result: 167,683.21, equal to the
+         hand query on Orders. Without a primaryKey the same selection is refused with a message.
+         The structure was read in the generator's source; the lesson captures the real Show SQL
+         text (not captured for this brief).
+      6. The general habit: in any layer, look for a sum of a header-level column under a
+         one-to-many join. Looker calls its fix symmetric aggregates; Cube.dev and the dbt
+         semantic layer have their own; a layer without one gives the 522,639.25.
+      7. Two honest answers. Freight by product category for 2024: an order with lines in three
+         categories belongs to all three. Counted once per (category, order): Meat/Poultry
+         80,640.68 (956 orders), Confections 70,906.56 (862), Produce 64,496.40 (788), Seafood
+         60,109.20 (704), Grains/Cereals 50,759.20 (569), Beverages 46,304.48 (565), Dairy
+         Products 45,544.00 (530), Condiments 22,625.66 (282). The rows add to 441,386.18, not
+         167,683.21: they overlap, so the total is the cube's total row, never the sum of rows.
+         The plain join gives a third set (Meat/Poultry 104,422.27), adding to 522,639.25.
+
+    THE DATA — WHICH, AND HOW. D1, Company S: Orders (Freight, once per order), Order Details,
+    Customers, Products, Categories; the cube from the semantic layer episode (or the academy Sales
+    cube, once academy-cubes.groovy writes the current syntax; see the reading-cubes episode's
+    BLOCKER). The double count is natural: nothing planted. Order 10185, often used elsewhere, is a
+    change-log order and is not in Company S.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Freight: all time 693,052.88 on Orders; 2,161,332.75 joined to Order Details (25,233
+        rows). Every order has at least one line.
+      - 2024: 2,398 orders, 6,015 lines; freight 167,683.21 honest, 522,639.25 joined; once per
+        (ShipCountry, order) 167,683.21 (one country per order, so no overlap).
+      - By ShipCountry 2024, honest / joined: USA 22,972.04 / 71,186.97; Spain 22,053.61 / 70,291.55;
+        Germany 19,656.28 / 63,216.91; Finland 14,686.59 / 44,238.58; Belgium 14,085.07 /
+        43,839.65; Brazil 13,617.98 / 42,725.15.
+      - Lines per order and the six-line orders as in steps 3 and 4.
+      - By category 2024, once per (category, order): as in step 7; 5,256 category-order pairs.
+      - Not measured: DataPallas run end to end (the generator's SQL shape was read in its source,
+        CubeSqlGenerator; the Show SQL text and the cube's own result are for the lesson to
+        capture and compare with 167,683.21).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Joins that multiply a header value — 275,305 views over 3 questions.
+          "Why do multiple-table joins produce duplicate rows?" (258,487)
+          "SQL duplicate rows with multiple left joins" (10,731)
+          "How do you roll up header-level values on a fact table with line-item granularity?" (6,087)
+        HERE: steps 2 to 5, order 8982 counted six times, and the key that stops it.
+      - The shape of the SQL a cube writes — 7,133 views over 2 questions.
+          "How to add OR condition in Cube.js filter query" (4,736)
+          "How to remove CubeJS default Group By clause from query" (2,397)
+        HERE: step 1 and 5: the ticked dimensions become the GROUP BY, filters the WHERE; reading
+        the SQL is how you know.
+      Left out: removing duplicate rows after a join in general ("Left Join without duplicate rows
+      from left table", 378,870): Learn SQL's joins.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql) on Company S, each hand query set beside the
+    cube's answer and its Show SQL. Each task gives the result to expect, so the learner checks
+    themselves:
+      1. Freight by ShipCountry for 2024 the obvious way, Orders joined to Order Details, sum of
+         Freight: USA 71,186.97, Spain 70,291.55; total 522,639.25. Order 8982 shows why: 6 lines,
+         Freight 700.86 counted six times.
+      2. The same written with freight taken from Orders once per order: total 167,683.21, USA
+         22,972.04, Spain 22,053.61. The cube (ShipCountry x TotalFreight x Revenue, 2024) must
+         give these rows; its Show SQL shows the WITH __keys step that makes it so.
+      3. Freight by category for 2024, each order's freight once per category: Meat/Poultry
+         80,640.68 (956 orders), Condiments last at 22,625.66. The eight rows add to 441,386.18
+         while the total row says 167,683.21: an order with lines in three categories belongs to
+         all three, so the rows overlap and only the total row is the company's freight.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:equivalent
@@ -58,7 +147,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with the result to expect. */}
 
 TODO
 

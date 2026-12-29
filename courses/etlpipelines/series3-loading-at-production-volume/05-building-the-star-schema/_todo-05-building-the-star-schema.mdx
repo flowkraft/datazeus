@@ -1,5 +1,5 @@
 ---
-title: "Building the Star Schema — The Production Load, Into DuckDB and ClickHouse"
+title: "Building the Star Schema — The Production Load, Reconciled Row for Row"
 description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
 topic: "learn-etl-pipelines"
 tags: []
@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series3/_05/BuildingTheStarSchemaKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-dw-install.groovy   D5, the star somebody else designed: its tables,
+                                                                its cutoff, and the reconciliation gates it runs
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,22 +26,126 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Production Data Flow (advanced) — "load a star schema, track changes, and re-run a whole month"
-      before:  ELT — Push the Transform Down into the Warehouse
-      THIS:    Building the Star Schema — SQLite → DuckDB and ClickHouse, Hands-On
-      after:   SCD Type 2 Loads — Keep History Without Duplicating It
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: load a star schema that somebody else designed from the operational source, so that it can be
+    run again tonight without doubling, every fact row finds the dimension row that was true on its date,
+    and the result reconciles row for row with the reference star.
+    TEACHES, in this order: the target's DDL is the specification (grain per table, which keys exist and
+    which do not, the calendar's two special rows); a load runs AS OF a cutoff, and rows keyed after it wait
+    for tomorrow; dimensions first, then facts; the surrogate-key lookup is AS OF the fact's date, not "the
+    current row"; a missing date is a dimension row that says why, never a NULL key; two grains, two
+    facts (freight once per order); re-runnable by replacing the load's window, because the line fact has
+    no key on purpose; reconcile with counts, sums and the target's own checks. All on PostgreSQL.
+    CORE: yes (curriculum `core: true`). Loading a designed star is the daily job this series exists for;
+    SCD loads, snapshot loads, backfills and the project all extend this load.
+    BUILDS ON: the surrogate-keys-and-lookups episode (business key to warehouse key), the load-order
+    episode (dimensions first, and what breaks otherwise), the idempotency episode (TRUNCATE+INSERT and
+    MERGE), the ELT decision just made (this load is pushed-down SQL), and the row-counts episode.
+    LEAVES OUT: deciding the star's grain, SCD types or star against snowflake (Data Modeling's dimensional
+    series designs it; here it is given); how the Type 2 rows themselves are kept current, change by change
+    (the SCD Type 2 load episode, next); querying the star and its performance (Data Warehousing's
+    fundamentals series); the warehouse engines themselves (Data Warehousing).
+
+    THE PLAN:
+      1. Read the target first: D5-S's tables and their grains. fact_order_line (one row per order line,
+         order number kept, NO primary key, on purpose), fact_order (one row per order, freight here),
+         dim_customer and dim_product (Type 2 rows with valid_from / valid_to / is_current; key -1 is
+         "Unknown"), dim_date 2020-2025 with key 0 'Not applicable' and -1 'Unknown'. The DDL is the spec.
+      2. The cutoff: the reference load ran at 2024-12-31 02:00. Orders keyed after it (CreatedAt): 12
+         (9987 and 9990 to 10000), with 43 lines. Not loaded tonight; tomorrow's run picks them up.
+         D5-S's _load_audit says the same: 9,988 loaded, 12 keyed after the cutoff, 0 changed after it.
+      3. Dimensions first: dim_customer 232 rows (120 customers, their Segment/City versions, Unknown),
+         dim_product 336 (80 products, their price versions, Unknown), dim_date 2,194 (2,192 days and the
+         two special rows), plus category, employee, shipper and the territory bridge. The Type 2 rows are
+         loaded whole here; how they are kept current is the next episode.
+      4. The lookup is AS OF the order date: valid_from <= order date < valid_to. Show customer AMBE2: three
+         rows (Wholesale to 2021-04-12, Retail to 2022-03-17, Restaurant since): 69 lines on the first, 39
+         on the second, 193 on the third. Then the mistake: look up is_current instead. 10,363 of 25,190
+         lines get a customer row that was not true on their date, and 17,356 a product row whose list
+         price is not the price they were sold at. Revenue by segment, as of the order date: Restaurant
+         3,713,413.18, Retail 5,374,816.85, Wholesale 5,903,966.76; by today's segment: 4,180,056.59,
+         5,363,913.38, 5,448,226.82. Same total, different history.
+      5. No NULL key on a fact: shipped_date_key is -1 for 188 orders that say Shipped with no date (the
+         courier outage) and 0 for 268 that have not shipped (175 Cancelled, 93 Open at the cutoff). An
+         inner join to the calendar on a NULL would drop 456 orders from "orders by ship month".
+      6. Two grains: freight belongs to the order. On fact_order it sums to 692,027.59; copied onto each
+         line and summed it would read 2,157,186.81. Load it once.
+      7. Run it twice. fact_order_line has no key, so a plain INSERT run twice holds 50,380 lines and no
+         error says so. Re-runnable means the run replaces its own window (delete what this cutoff
+         loaded, insert again, one transaction) or MERGEs on the order number and product.
+      8. Reconcile, the way D5's own install does before it lets itself finish: every staged line is on
+         the fact (25,190 = 25,233 minus the 43 after the cutoff); every line price equals its dim_product
+         row's list price (0 mismatches, which proves the as-of lookup); invoiced revenue equals the
+         invoices to the cent (9,532 invoices, 14,327,382.57 on both sides); freight once; no customer or
+         product versions overlapping in time.
+      9. The load runs on PostgreSQL, in plain SQL a reader can take to any warehouse: INSERT ... SELECT,
+         a range join for the as-of lookup, DELETE of the window. Do not write a second-engine version of this lesson (the PostgreSQL-only
+         rule, 2026-12-29).
+     10. Tools, named not taught: dbt (the load as SQL models plus tests such as "relationships"; usual
+         because it made this reviewable), the classic ETL tools' "lookup" step (SSIS, Informatica; usual
+         where the transform runs outside the warehouse).
+
+    THE DATA — WHICH, AND HOW. D1-S northwind_co_s (Orders, Order Details, Customers, CustomerChanges,
+    Products, PriceChanges, Employees, Shippers, Invoices), installed by DataPallas's academy install, is
+    the source. D5-S northwind_co_dw_s (academy-northwind-co-dw-install.groovy, SCALE=S, the lesson's setup
+    step) is the answer key the learner's star must equal; the learner loads into a schema of their own
+    in the same PostgreSQL database. Nothing is planted for this lesson beyond what the star
+    already shows: the outage's -1 rows, the late-keyed orders, the price and segment history.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Source: Orders 10,000; Order Details 25,233 (net 15,017,036.97); Customers 120; Products 80;
+        Invoices 9,532.
+      - Cutoff 2024-12-31 02:00: 12 orders keyed after it, 43 lines; 0 orders keyed before and changed
+        after.
+      - fact_order_line 25,190 lines, net 14,992,196.79, gross 15,787,938.36, quantity 953,524;
+        9,988 orders; customer_key -1 on 0 lines, product_key -1 on 0 lines.
+      - fact_order 9,988: Shipped 9,720, Cancelled 175, Open 93. shipped_date_key -1: 188,
+        0: 268 (175 Cancelled + 93 Open).
+      - Freight: 692,027.59 on fact_order; 2,157,186.81 if joined onto lines and summed.
+      - dim_customer 232 rows, 121 business keys (with UNKNOWN), 121 current; dim_product 336, 81, 81;
+        dim_date 2,194 rows, 2020-01-01 to 2025-12-31, plus keys 0 and -1.
+      - Lines whose as-of customer row is not the current one: 10,363 (4,091 orders); lines whose unit
+        price differs from the CURRENT list price: 17,356; lines whose segment then differs from today's:
+        6,133. Lines whose price differs from their as-of row's list price: 0.
+      - AMBE2: customer_key 11 Wholesale (69 lines, 26 orders), 12 Retail (39, 16), 13 Restaurant (193, 82).
+      - Invoiced orders (shipped_date_key > 0): 9,532; invoices 14,327,382.57 = fact_order net 14,327,382.57.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - How to fill the fact from the source, swapping in surrogate keys — 56,506 views over 5 questions.
+          "How can I populate my Fact table?" (14,170)
+          "How to populate fact table with Surrogate keys from dimensions" (11,586)
+          "SQL/SSIS DataWareHouse Fact table loading, best practices?" (10,920)
+          "Best Practise to populate Fact and Dimension Tables from Transactional Flat DB" (9,854)
+        HERE: steps 3 and 4: dimensions first, then one INSERT ... SELECT joining each dimension AS OF the
+        order date; AMBE2's three rows make "as of" visible.
+      - Does a fact table need a primary key — 63,902 views over 3 questions.
+          "Why primary key is (not) required on fact table in dimensional modelling?" (38,947)
+          "Are Surrogate Primary Keys needed on a Fact table in a Data Warehouse?" (16,508)
+          "Dimensional Modeling: should a fact table have a foreign key?" (8,447)
+        HERE: step 7. fact_order_line has none on purpose; what keeps it right is the run replacing its own
+        window, and the 50,380 you get without that.
+      - A missing date or key in the fact: NULL, or a row that says why — 27,919 views over 3 questions.
+          "SQL SERVER SSAS: How do I handle a NULL date value in my fact table, so I can process my time
+           dimension without errors?" (11,188)
+          "How to handle late arriving dimension and NULL business key in Kimball Data Mart?" (8,451)
+          "Fact table foreign keys null?" (8,280)
+        HERE: step 5, the 188 at -1 and the 268 at 0.
+      Left out: "Difference between Fact table and Dimension table?" (430,727) and the surrogate-key
+      definitions are Data Modeling's; a late-arriving customer is the
+      fact-before-dimension episode's in Series 4.
+
+    YOUR TURN, on PostgreSQL (psql or CloudBeaver), into a schema of your own:
+      1. Load fact_order_line as of 2024-12-31 02:00 with the as-of lookup. Expect 25,190 lines, net
+         14,992,196.79, and 0 lines whose unit price differs from their dim_product row's list price.
+      2. Change the product lookup to is_current and run the same price check. Expect 17,356.
+      3. Sum freight on fact_order, then on fact_order_line joined to fact_order. Expect 692,027.59 and
+         2,157,186.81.
+      4. Run "tomorrow's" load (orders keyed after the cutoff) twice. Expect 12 more orders and 43 more lines
+         after the first run (25,233 lines in all), and the same after the second.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
-      duckdb
+      cloudbeaver
       koan file: tests/src/koans/groovy/datazeus/etlpipelines/series3/_05/BuildingTheStarSchemaKoans.groovy
    ========================================================================== */}
 
@@ -59,7 +164,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

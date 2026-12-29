@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series1/_15/FactsDimensionsGrainInPracticeKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                                (the boundary with Data Modeling above it)
+      datasets/scripts/academy-northwind-co-dw-install.groovy   THE TABLES: the four facts and their grains,
+                                                                the inventory ledger, the date roles
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +27,105 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Warehousing Fundamentals (beginner) — "build a warehouse, load it, and prove it matches the source"
-      before:  The Star Schema from the Query Side — Why Analysts Like It
-      THIS:    Facts, Dimensions & Grain in Practice — Reading Someone Else's Warehouse
-      after:   Loading the Warehouse — From Northwind OLTP to fact_sales
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: handed a warehouse they did not build, find each fact table's grain with a query (not
+    from its name), tell facts from dimensions, say for every measure whether it may be summed
+    across every dimension, some, or none, and diagnose a wrong total as a grain or additivity
+    mistake before suspecting the data.
+    TEACHES, in this order: the vocabulary in full, for a reader who has not taken Data Modeling:
+    fact (a measurement of an event, many rows, numbers), dimension (the words you group by, few
+    rows), grain (what one fact row stands for, said in one sentence); finding the grain by asking
+    the data (GROUP BY the candidate key, HAVING count(*) > 1), not trusting a primary key that may
+    not be there; four grains side by side in one warehouse; the degenerate dimension (order_id on
+    the line); additive, semi-additive and non-additive measures, each on a real column; the wrong
+    totals each mistake produces, and how to see them coming.
+    CORE: yes. Every wrong number in this course after this point is one of these mistakes.
+    BUILDS ON: the star schema episode (the query shape); Learn SQL's GROUP BY and HAVING.
+    LEAVES OUT: choosing a grain when designing (Data Modeling, Series 3); factless facts and
+    accumulating snapshots (Data Modeling); joining two facts in one question (the several fact tables
+    episode, which this one sets up); averages over a summary table (the pre-aggregation episode).
+
+    THE PLAN:
+      1. The situation: the first week on a team, a warehouse you did not build, and a request for
+         "2024 freight by month". Four tables start with fact_. Which one, and what does a row mean?
+      2. Fact and dimension, on the tables: fact_order_line has 25,190 rows of keys and numbers;
+         dim_shipper has 4 rows of names. The words are what you group by, the numbers what you sum.
+      3. Grain, asked of the data. fact_order_line: GROUP BY order_id, product_key HAVING count(*) > 1
+         returns 0 rows, and the table has no primary key to tell you so: one row is one product on
+         one order. GROUP BY order_id alone: 7,392 orders have more than one line, so order_id alone is
+         not the grain. order_id stays on the line with no dimension behind it: a degenerate dimension.
+      4. The other three grains, one sentence each, each proved the same way:
+         fact_order, one row per order (9,988, primary key order_id), Freight once per order;
+         fact_inventory_monthly, one row per product per month-end (4,800: 80 products, 330 product
+         versions, 60 month-ends, primary key (product_key, month_end_date_key));
+         fact_sales_target, one row per category per month (488 = 8 categories x 61 months, January
+         2020 to January 2025), with no order behind any of them.
+      5. Back to freight, the wrong way first: sum fact_order.freight over a join to the lines and
+         2024 freight comes to 518,493.31. The right way, at the order grain: 166,657.92 over 2,386
+         orders. Order 9720, 3 lines, freight 75.86, counted three times in the first query. All
+         years: 2,157,186.81 against 692,027.59. The rule: a measure is summed at its own grain.
+      6. Additive: net_amount adds across every dimension (2024 lines 3,603,733.62, the same by
+         month, by category, by customer). Semi-additive: units_on_hand at 2024-12-31 is 5,015, equal
+         to "Products"."UnitsInStock" today; summed over 2024's 12 month-ends it is 119,694, a number
+         of nothing. Across products, at one month-end: fine. Across months: take the last, or the
+         average (9,974.5 per month-end in 2024), and say which. The flow beside it, units_sold, is
+         additive across months: 209,311 in 2024.
+      7. Non-additive: unit_price summed over 2024's lines is 148,170.19, a meaningless figure. A
+         ratio is recomputed from sums: discount as 1 - sum(net)/sum(gross) is 0.0500; the average of
+         the line discounts is 0.0499. Close here; the formula is still the rule, and the averages
+         episode on summary tables shows where it is not close.
+      8. Two facts, two definitions: 2024 units sold on the inventory fact (209,311, from the stock
+         movement ledger by movement date) against 2024 quantity on the order lines (218,665 by order
+         date, 207,145 shipped only). Neither is wrong; they count different events. Read the grain
+         sentence of each before comparing them.
+      9. The habit to leave with: for any table, write its grain sentence and run the GROUP BY that
+         proves it, before the first SUM.
+
+    THE DATA — WHICH, AND HOW. D5-S, northwind_co_dw_s, installed by DataPallas
+    (academy-northwind-co-dw-install). Nothing planted; the four grains are the design.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - fact_order_line: 25,190 rows, 9,988 orders, 0 duplicate (order_id, product_key), 7,392 orders
+        with more than one line; no primary key. fact_order: 9,988, PK order_id.
+        fact_inventory_monthly: 4,800 rows, 330 product keys, 80 products, 60 month-ends.
+        fact_sales_target: 488 rows, 8 categories, 61 months.
+      - Freight 2024: 166,657.92 (2,386 orders); joined to lines 518,493.31. All years 692,027.59 /
+        2,157,186.81. Order 9720: freight 75.86, line_count 3.
+      - Stock: 5,015 at 2024-12-31; 119,694 summed over 2024's month-ends; 9,974.5 average.
+        units_sold 2024: 209,311. Line quantity 2024: 218,665; shipped lines: 207,145.
+      - Discount 2024: average 0.0499, weighted 0.0500. Sum of unit_price 2024: 148,170.19.
+      - D5-S verified on PostgreSQL 16.2, 2026-12-29: all 12 tables match their _dataset_info row
+        counts and SHA-256 checksums (academy-verify's canonical form, recomputed in SQL).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Fact or dimension? — 457,539 views over 2 questions.
+          "Difference between Fact table and Dimension table?" (430,727)
+          "Database - fact table and dimension table" (26,812)
+        HERE: step 2, on fact_order_line and dim_shipper, before any definition.
+      - Additive, semi-additive, non-additive — 55,158 views over 1 question.
+          "What's the difference between additive, semi-additive, and non-additive measures" (55,158)
+        HERE: steps 6-7, one real column each.
+      - A primary key on a fact table? — 55,455 views over 2 questions.
+          "Why primary key is (not) required on fact table in dimensional modelling?" (38,947)
+          "Are Surrogate Primary Keys needed on a Fact table in a Data Warehouse?" (16,508)
+        HERE: step 3: fact_order_line has none and its grain still holds; the GROUP BY is the proof
+        whether or not a key is declared.
+      - What "grain" means — 16,130 views over 1 question.
+          "What's the Grain in the context of DW" (16,130)
+        HERE: steps 3-4, a grain sentence per table.
+      Left out: "What is the difference between fact-less fact and fact table?" (22,951): D5 has no
+      factless fact, and designing one is Data Modeling's.
+
+    YOUR TURN, on PostgreSQL in CloudBeaver, each task with the result to expect:
+      1. 2024 freight: fact_order.freight summed over a join to fact_order_line gives 518,493.31; at
+         its own grain, fact_order alone, 166,657.92 over 2,386 orders. In the first, order 9720's
+         75.86 sits on 3 rows.
+      2. Stock at the end of 2024: units_on_hand summed over 2024's 12 month-ends gives 119,694; read
+         at the 2024-12-31 month-end alone, 5,015, equal to northwind_co_s."Products" summed
+         "UnitsInStock".
+      3. Write the grain sentence of fact_sales_target and prove it: GROUP BY category_key,
+         month_date_key HAVING count(*) > 1 returns 0 rows; 488 rows = 8 categories x 61 months.
+         Then explain, from the grain, why "the 2024 target for Meadow Cider" has no answer.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:diagnose
@@ -58,7 +147,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

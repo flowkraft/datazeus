@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_15/DeduplicationAndConformanceKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-crm-export-install.groovy   D3, the CRM export, and its _plants table
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +25,121 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  Data Quality Gates — Nulls, Ranges and Referential Gaps, Before They Land
-      THIS:    Deduplication & Conformance — One Customer, One Row
-      after:   Late & Out-of-Order Data — Rows That Arrive After You Reported
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: bring a second system's customer list onto Company S's customer key: find the rows that
+    are the same customer under another spelling, choose one surviving row per customer, put every
+    attribute into one format, and prove the result joins to Orders without losing or doubling an
+    order.
+    TEACHES, in this order:
+      - A duplicate is rarely an exact copy. DISTINCT finds none here; the duplicates differ in case,
+        spaces, a legal suffix or a leading "The".
+      - The join fan-out: one extra row per key doubles every fact that joins to it, and a missing
+        key drops them. Both happen in one join and the total looks plausible.
+      - Matching in steps: an exact key first, then a normalised name, then a second independent
+        key (the phone) to confirm. Loose matching merges different customers, which is worse than
+        missing a duplicate.
+      - Survivorship: for each attribute, which copy wins, written down as a rule.
+      - Conformance: one format per attribute (a boolean is a boolean, an empty email is NULL), and
+        the conformed key is the one the rest of the warehouse already uses.
+    CORE: every load that joins two systems meets this, and the wrong join is silent.
+    BUILDS ON: the data quality gates episode (rules written per column), ETL Fundamentals' types and
+    casting episode ('Y', 'yes' and 1 all meaning true), its data profiling episode (spotting six
+    spellings of one format).
+    LEAVES OUT: probabilistic record linkage at scale (named only); keeping the history of a
+    customer's attributes (the SCD Type 2 episode in Loading at Production Volume); duplicates in a
+    stream that never ends (the deduplication with state episode in Streaming Pipelines); deciding
+    the customer dimension's design (Data Modeling).
+
+    THE PLAN:
+      1. The ask: sales wants the CRM's credit limit and active flag beside each order. The CRM
+         export (D3) has 135 rows; Company S has 120 customers and 10,000 orders.
+      2. The obvious join, Orders to the CRM on erp_account: 9,585 rows and freight 663,745.52,
+         against 10,000 orders and 693,052.88. Two errors that partly cancel: 850 orders vanish
+         (their customers have no erp_account in the CRM: EMERA, FJOR5, PAMPA, SAFF3, FJOR4, HARB1,
+         BALT2, QUAYS), and 435 orders appear twice, because DELTA, MEADO, VALLE and ZENI2 each
+         have two CRM rows with the same erp_account (870 joined rows, VALLE alone 768).
+      3. Look for duplicates the way everyone first does: SELECT DISTINCT on all columns. 0 exact
+         duplicate rows. The 12 duplicates are another export of the same customer.
+      4. Match on name, exactly: 123 CRM rows match, onto 120 customers. Only 3 duplicates keep
+         the original spelling (CRM-000075 for ZENI2 with an old city, CRM-000116 Saffron Pantry,
+         CRM-000118 Upland Delicatessen); the other 9 differ: CRM-000053 "UPLAND WHOLEFOODS",
+         000095 "Baltic Delicatessen AB", 000106 "TUNDRA PROVISIONS AS", 000113 " Valley
+         Delicatessen ", 000119 "MEADOW DELICATESSEN", 000120 "Delta Grocers AB", 000123
+         " Zenith  Traders AG ", 000130 "The Nordic Foods", 000133 " TUNDRA  GROCERS ".
+      5. Normalise the name: trim, lower case, collapse inner spaces, drop a leading "the", drop a
+         legal suffix (AB, AS, AG). Now 132 rows match onto 120 customers; the 3 that do not are
+         the prospects, CRM-000132 Linden Grocers, 000134 Marble Delicatessen, 000135 Heather
+         Provisions. They are not customers and are kept apart, not forced onto one.
+      6. The trap on the other side: match on the first word, the usual "fuzzy" shortcut. "upland"
+         spans 8 different customers, "quayside" 7. Golden Food Hall (GOLDE, CRM-000005) and Golden
+         Foods (GOLD1, CRM-000051) are two customers with near-identical names. A false merge
+         moves one customer's orders onto another; nothing downstream can see it.
+      7. A second, independent key: the phone's last 7 digits. Unique per customer; on its own it
+         matches 132 rows, and name plus phone matches the same 132. Two keys that agree is the
+         confidence a single fuzzy score never gives.
+      8. Survivorship, written as rules: the name and address come from Company S (the system that
+         invoices); credit limit and active from the CRM. Where a customer's two CRM rows disagree,
+         the rule names the winner (the later created_on, say) and the run lists those customers.
+         The export has no edit timestamp, so "the newest row" is not available. One row per
+         customer: 120.
+      9. Conform each attribute: active is sent as Y/N (73 rows), yes/no (28), 1/0 (21) and
+         true/false (13): one boolean. Email: NULL 4, '' 6, 'n/a' 2: all NULL. Credit limit as
+         "12,500.00" (63), "12,500" (43), "12500" (26): one number. Country as ISO code (78) or
+         name (57): one form. created_on is dd/mm on 98 rows and ISO on 37, and 37 of the dd/mm
+         dates are ambiguous (day 12 or under): the rule comes from the export's documented format,
+         never from guessing per row.
+     10. Prove it: the conformed table joins to Orders with 10,000 rows and freight 693,052.88,
+         every customer once.
+     11. Tools, named and not taught: OpenRefine's clustering made "key collision" matching (step 5)
+         usable by hand; Splink and dedupe became the usual Python libraries for probabilistic
+         matching at scale; MDM suites (master data management) run survivorship as a product.
+         Each still needs the two-key check of step 7.
+
+    THE DATA — WHICH, AND HOW. D3 (crm_export_s, table crm_customers, with its _plants table),
+    installed as its own schema with the datasets; D1-S Customers and Orders as the conformed side.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - crm_customers 135 rows; 0 exact duplicate rows; erp_account on 116 rows (112 distinct),
+        all 116 join to Customers. 8 customers have no erp_account in any row (step 2).
+      - Orders joined on erp_account: 9,585 rows, freight 663,745.52; 850 orders dropped, 435
+        doubled. Correct: 10,000 rows, 693,052.88.
+      - Exact name: 123 rows onto 120 customers. Normalised name: 132 rows onto 120. Phone last 7:
+        132, unique per customer. Name plus phone: 132.
+      - First word: "upland" 8 customers, "quayside" 7. Near names: GOLDE and GOLD1.
+      - Formats as in step 9.
+      - _plants names 49 rows: 12 duplicates, 12 email variants, 12 format variants (active,
+        created_on, credit_limit, country), 2 near-identical names, 8 customers with no
+        erp_account, 3 prospects.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Removing duplicates that are exact copies — 3,944,244 views over 4 questions.
+          "Delete duplicate rows keeping the first row" (1,558,347)
+          "How can I remove duplicate rows?" (1,399,969)
+          "Delete all Duplicate Rows except for One in MySQL?" (554,825)
+          "T-SQL: Deleting all duplicate rows but keeping one" (431,103)
+        HERE: step 3. The answer they find works and finds 0 rows here; step 4 is the real case.
+      - A join that returns more rows than the table it started from — 637,357 views over 2 questions.
+          "Left Join without duplicate rows from left table" (378,870)
+          "Why do multiple-table joins produce duplicate rows?" (258,487)
+        HERE: step 2, 435 orders doubled and 850 lost in one join.
+      - Merging rows that are nearly the same — 186,352 views over 3 questions.
+          "pandas - Merge nearly duplicate rows based on column value" (107,758)
+          "Consolidate duplicate rows" (77,336)
+          "Data Quality - Is SOUNDEX the solution?" (1,258)
+        HERE: steps 5 to 8; and step 6 is why a sound-alike key alone is not the answer.
+      Left out: deduplicating events by event id (the errors, retries and dead letters episode, and
+      Streaming Pipelines).
+
+    YOUR TURN (in PostgreSQL, CloudBeaver or psql, on the installed datasets; expected results
+    measured):
+      1. Compare count(*) with the count of SELECT DISTINCT over every column of crm_customers.
+         Expect 135 and 135: no exact duplicates.
+      2. Join Orders to crm_customers on erp_account. Expect 9,585 rows and freight 663,745.52
+         (against 10,000 and 693,052.88); list the erp_accounts that appear twice: DELTA, MEADO,
+         VALLE, ZENI2.
+      3. Match on the normalised name of step 5. Expect 132 CRM rows onto 120 customers, and
+         CRM-000132, CRM-000134 and CRM-000135 left over.
+      4. Count the spellings of active. Expect Y/N 73, yes/no 28, 1/0 21, true/false 13.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:predict
@@ -59,7 +162,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

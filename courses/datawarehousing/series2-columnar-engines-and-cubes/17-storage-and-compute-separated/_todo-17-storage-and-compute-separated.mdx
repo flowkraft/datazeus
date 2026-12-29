@@ -15,9 +15,11 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      the comment ABOVE THIS EPISODE in that file — the authority on coverage
-      tests/src/koans/groovy/datazeus/datawarehousing/series2/_17/StorageAndComputeSeparatedKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, and the comment ABOVE this
+                                                episode: the authority on what it covers
+      datasets/scripts/academy-files-export.groovy   order_lines/ (monthly) and order_lines_daily/
+      db/docker-compose.yml                      the MinIO service and the job that publishes an export
+                                                to the bucket 'academy' (never run; see THE DATA)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -26,75 +28,136 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Columnar Engines & Cubes (intermediate) — "make queries fast with columnar engines and cubes"
-      before:  Partitioning, Sort Keys & Data Skipping — Read Less, Answer Sooner
-      THIS:    Storage and Compute, Separated — Reads Cross a Network, Compute Can Sleep
-      after:   The Semantic Layer — Dimensions, Measures and Hierarchies, Declared Once
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: read a vendor's architecture page and know which properties follow from it —
-    what scales, what costs money, and why the first query of the morning is slow.
-    DECISION: an audit found this phrase mentioned ONCE in the whole academy, while
-    Snowflake is named in four courses and Databricks in one, always in passing. Nobody
-    CHOOSES this architecture — they inherit it by choosing a product — so the reader's
-    need is comprehension rather than a decision, and that is one episode rather than a
-    course.
+    GOAL: read a vendor's architecture page and say which properties follow from it (what scales,
+    what costs money, why the first query of the morning is slow), count the fetches a cold
+    compute pays, and count the requests a file layout will cost before it goes to a bucket.
+    TEACHES, in this order: the ladder the series has built, as a progression where each step gives
+    something up (the DuckDB episode: storage and compute in one process, on one disk; the
+    ClickHouse episode: compute owns its local disks, adding capacity means moving data; here: the
+    bytes live in object storage and stateless compute reads them over a network); what
+    separation buys, each a consequence (scale independently, compute to zero, one copy for many
+    engines, no rebalancing); what it costs, the half the episode exists for (every read that
+    misses memory crosses a network, so count those reads; caching becomes the performance story,
+    and a cold compute is slow in a way a warm one is not; requests are billed; listing is slow,
+    which is why table formats keep manifests); the two Snowflakes.
+    CORE: yes. Nobody chooses this architecture, they inherit it by choosing a product, so the
+    need is to understand it; that is one episode, not a course.
+    BUILDS ON: the DuckDB episode and the ClickHouse episode (the first two steps); the Parquet
+    episode (a reader fetches the footer first, then the chunks it needs); the partitioning episode
+    (a finer layout means more pieces); Learn SQL's EXPLAIN, with BUFFERS.
+    LEAVES OUT: the bucket and its bill (Data Ops); serverless billing as a purchasing decision
+    (Distributed SQL); cost, tiering and TTL (Series 3, cost and storage); manifests and table
+    formats (Apache Iceberg & Table Formats); the lakehouse built from them (Series 3, lakehouse).
 
-    ── THE LADDER THE SERIES HAS ALREADY BUILT, AND THIS IS ITS THIRD RUNG ─
-      05  DUCKDB        storage and compute in ONE PROCESS, on one disk
-      10  CLICKHOUSE    compute owns its LOCAL DISKS; adding capacity means moving data
-      17  SEPARATED     the bytes live in object storage; compute is stateless and reads
-                        them over a network
-    Teach it as a progression. Each rung gives something up, and saying what is given up
-    is what makes the third one land instead of sounding like marketing.
+    THE PLAN
+      1. The ladder, on what the learner already ran. One process holding a DuckDB file locks out
+         a second (the DuckDB episode); ClickHouse's parts live on its own disks, so a bigger
+         cluster means moving parts. Third step: the data in object storage, read by any compute
+         that can reach it, with nothing kept on the compute side.
+      2. What it buys, a line each, with the consequence: a big query gets a big cluster for ten
+         minutes and gives it back; a dataset nobody queried this month costs storage only; the
+         same files read by several engines (the lakehouse claim of Series 3); compute replaced or
+         resized without moving a byte.
+      3. What it costs, counted on PostgreSQL. EXPLAIN (ANALYZE, BUFFERS) splits every page a
+         query touched into "hit" (already in the server's memory) and "read" (fetched from below).
+         On one server "below" is a local disk; on a separated PostgreSQL such as Neon it is a
+         page server across a network, a request per miss. Company M's fact, sum(net_amount):
+         3,325 pages, 1,234 hit and 2,091 read. A fresh copy of it scanned three times: 1,280 read
+         on the first scan (2,048 were still in memory from writing the copy), then 0 read and
+         3,328 hit, twice. The June 2024 partition from the partitioning episode, untouched for a
+         while: 63 pages, all 63 read.
+      4. So caching is the performance story. A compute that scaled to zero overnight wakes with
+         nothing in memory: every page is a read, and on a separated system every read is a
+         request. The first query of the morning pays for all of them; the second pays for none.
+         The timing is not measured here (rule: no stopwatch); the counts are the evidence. This
+         is BEAT 4's story.
+      5. Files in a bucket, counted. Company S's export holds the same 25,233 lines twice:
+         order_lines/, 60 monthly Parquet files, 371,680 bytes, of which footers 69,626 (18.7%);
+         order_lines_daily/, 1,818 daily files, 3,676,706 bytes, of which footers 1,945,433
+         (52.9%). Each file costs at least one request (its footer) before any data. Files to
+         open: June 2024, 1 against 30; the year 2024, 12 against 364; everything, 60 against
+         1,818. Lines per file: 226 to 697 monthly, 1 to 48 daily (13.9 on average).
+      6. Point lookups are poor: one order's lines still cost a file, a footer and a chunk, or on a
+         separated database a page fetched over the network; which is why nobody serves an
+         application from a cold one.
+      7. Requests are billed, and listing is slow: a bucket listing of order_lines_daily/ returns
+         1,818 objects against 60. Table formats keep a manifest so a reader does not list at all;
+         Apache Iceberg & Table Formats opens on that argument. The export's iceberg/ folder is
+         there for that course.
+      8. Who works this way, named and stopped: Snowflake, BigQuery, Databricks, ClickHouse Cloud,
+         MotherDuck, Neon for PostgreSQL, any lakehouse built from a table format and an engine.
+         Examples of a shape, never taught.
+      9. Say it out loud: there are two Snowflakes. Snowflake Inc. sells a managed cloud warehouse
+         as SaaS (not self-hostable), and is the commercial proof of this architecture: three
+         separated layers, with virtual warehouses as independently sized compute over one copy
+         of the data. The snowflake SCHEMA is a star whose dimensions are normalised into
+         sub-dimensions, decades old and nobody's product; Data Modeling has it. This course's own
+         excludes say "star vs snowflake" while this episode says "Snowflake, BigQuery,
+         Databricks", so one sentence settles it here.
+     10. Reading pointer, not a credit: Dageville et al., "The Snowflake Elastic Data Warehouse",
+         SIGMOD 2016, the primary source for how Snowflake's engineers describe their own
+         architecture, read as an argument by interested parties. NOT the origin of separating
+         storage from compute. Verify authors, title and venue before citing it in the lesson.
 
-    ── WHAT SEPARATION BUYS ────────────────────────────────────────────────
-      SCALE INDEPENDENTLY        a big query gets a big cluster for ten minutes, then
-                                 gives it back
-      COMPUTE TO ZERO            a dataset nobody queried this month costs storage only,
-                                 which changes the economics of keeping history at all
-      ONE COPY, MANY ENGINES     the lakehouse claim from Series 3 · 20 — Trino, Spark and
-                                 DuckDB over the same files, no copy per tool
-      NO REBALANCING             replace or resize compute without moving a byte, which is
-                                 the operational cost the engine at 10 still has
+    THE DATA — WHICH, AND HOW. Runs on PostgreSQL for the cache counts (D5-M in the PostgreSQL
+    install, and the learner's own copies), and on the file system for the layout counts: D4-S,
+    northwind_co_files_s, order_lines/ (hive folders month=YYYY-MM) and order_lines_daily/
+    (day=YYYY-MM-DD), counted by listing them and by reading each file's last 8 bytes (the footer
+    length); no query engine reads the files. S has the same file counts as any scale.
+    db/docker-compose.yml defines a MinIO service and a job that publishes an export to the bucket
+    'academy', with s3:// and http:// URLs in manifest.json; none of it has ever run.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, D5-M and Company S; shared_buffers
+    128 MB), and on the export's files:
+      - D5-M fact_order_line, sum(net_amount): 3,325 pages, hit 1,234, read 2,091. Fresh copy
+        (CREATE TABLE AS, 3,328 pages): scan 1 hit 2,048, read 1,280; scans 2 and 3 hit 3,328,
+        read 0. Monthly partition fol_202406: read 63 of 63.
+      - Company S lines per order date: 1,818 days with orders, 1 to 48 lines (13.9 on average);
+        per month: 60 months, 226 to 697 (420.6). 2024: 364 days with orders in a leap year; no
+        order on 2024-01-15 and 2024-09-02. June 2024: 30 days with orders.
+        2020 to 2024 has 1,827 calendar days, so 9 days have no file.
+      - order_lines/: 60 files, 371,680 bytes, footers 69,626 (18.7%); 621,536 bytes on disk.
+        order_lines_daily/: 1,818 files, 3,676,706 bytes, footers 1,945,433 (52.9%); 11,192,866
+        bytes on disk (each small file fills whole disk blocks).
+      - Not measured: anything over a network. MinIO is not installed and no separated PostgreSQL
+        is available, so requests per query, latency, and request cost are unmeasured; so is the
+        effect of the operating system's own file cache beneath PostgreSQL's "read". The
+        curriculum's note says the same ("cold cache against warm ... still unmeasured").
 
-    ── WHAT IT COSTS, AND THIS HALF IS WHY THE EPISODE EXISTS ──────────────
-      EVERY READ CROSSES A NETWORK   a latency floor per request. These are throughput
-                                 machines and are genuinely poor at point lookups, which
-                                 is why nobody serves an application from one.
-      CACHING IS THE PERFORMANCE STORY   a local SSD cache on the compute node, so a COLD
-                                 cluster is slow in a way a warm one is not. This is the
-                                 "first query is always slow" phenomenon everybody notices
-                                 and nobody explains — naming it is worth the episode on
-                                 its own.
-      REQUESTS ARE BILLED        object storage charges per request, so a table stored as
-                                 two hundred thousand small files costs money as well as
-                                 time. Data Ops owns that cost model.
-      METADATA IS A BOTTLENECK   listing a bucket is slow and expensive, which is exactly
-                                 why a table format keeps manifests. Apache Iceberg &
-                                 Table Formats opens on that argument, and a
-                                 reader who meets this episode first will understand why
-                                 that one has to exist.
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - The cache, and the query that is fast the second time — 43,685 views over 2 questions.
+          "How to clear last run query (Cache) in snowflake" (43,416)
+          "Does each partition of a date partitioned table in Google Big Query have its own cache?" (269)
+        HERE: steps 3 and 4, 1,280 reads then 0. A cache of results and a cache of data are
+        different things; a scaled-to-zero compute has neither in the morning.
+      - Many small files, and listing them — 40,839 views over 3 questions.
+          "Spark lists all leaf node even in partitioned data" (21,904)
+          "What does MSCK REPAIR TABLE do behind the scenes and why it's so slow?" (16,178)
+          "Loading millions of small files from Azure Data Lake Store to Data Bricks" (2,757)
+        HERE: steps 5 and 7, 60 against 1,818 files, half the daily bytes being footers.
+      - The two Snowflakes — 7,859 views over 1 question.
+          "What is difference between Snowflake Database And Snowflake Schema" (7,859)
+        HERE: step 9, one sentence.
+      Left out: product pricing and serverless billing (Distributed SQL; Data Ops); one big file
+      against many as a row-group question (the Parquet episode).
 
-    NAME WHO WORKS THIS WAY AND STOP: Snowflake, BigQuery, Databricks, ClickHouse Cloud,
-    MotherDuck, Neon for PostgreSQL, and any lakehouse assembled from a table format and
-    an engine. Examples of a shape, never products taught here.
-
-    ── SAY THIS OUT LOUD: THERE ARE TWO SNOWFLAKES ─────────────────────────
-    The one above is SNOWFLAKE INC. — a company selling a managed cloud data warehouse as
-    SaaS, which you cannot self-host. It is named because it is the commercial proof of
-    this episode's architecture: three separated layers, with virtual warehouses as
-    independently sized compute over one copy of the data.
-    THE OTHER IS A SCHEMA SHAPE and has nothing to do with the company — a star whose
-    dimensions are normalised into sub-dimensions. Data Modeling has the
-    snowflake vs star episode.
-    PURE COINCIDENCE, and this course causes the collision itself: two of its own excludes
-    say "star vs snowflake" while this episode says "Snowflake, BigQuery, Databricks".
-    One sentence settles it, and it belongs here because this is where the VENDOR sense
-    appears.
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql); each task gives the result to expect, so the
+    learner checks themselves:
+      1. Predict, then count. Copy D5-M's fact into the learner's own schema (CREATE TABLE AS,
+         3,328 pages) and run sum(net_amount) under EXPLAIN (ANALYZE, BUFFERS) three times. On
+         the academy install (shared_buffers 128 MB) the first scan read 1,280 and hit 2,048; the
+         second and third read 0 and hit 3,328. "read" is what a separated system fetches over the
+         network.
+      2. Files each layout opens, counted from the data: on Company S, the days with order lines
+         in June 2024, in 2024 and in all five years are 30, 364 and 1,818, against 1, 12 and 60
+         months. The year 2024 is 364, not the leap year's 366: no order on 2024-01-15 and
+         2024-09-02.
+      3. Choose the layout the team publishes for the three reports (June 2024, the year 2024,
+         all five years): monthly opens fewer files for every one; daily would only win a one-day
+         question. Then the requests at minimum for the five-year revenue scan, one per file for
+         the footer and one per column chunk read (UnitPrice, Quantity, Discount): monthly 60 x 4
+         = 240, daily 1,818 x 4 = 7,272. Arithmetic from the file counts, labelled so.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:choose
@@ -117,7 +180,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with the result to expect. */}
 
 TODO
 

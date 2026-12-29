@@ -297,6 +297,28 @@
 # WHEN IS A PROJECT `core`? If the core path includes a series at all, it MUST include that
 # series' project — otherwise the shortest path has no proof point for the series.
 
+# ══ ENGINE: PostgreSQL ONLY (owner, 2026-12-29) ════════════════════════════════════════════
+# Unless this course is ABOUT another engine, every SQL example, koan, check and figure in it
+# runs on, and is measured on, PostgreSQL. Write ANSI SQL where it comes naturally, but nobody
+# writes, tests or maintains a DuckDB or ClickHouse twin of a lesson: one engine, never "both".
+# DuckDB (or ClickHouse) appears only in an episode that presents it, or where it is the best
+# tool for the job (reading a Parquet file, say), and NEVER as a second database engine beside
+# PostgreSQL, the way Learn SQL uses it. Learn SQL is the only two-engine course in the academy:
+# its four series teach SQL itself on PostgreSQL and DuckDB side by side. A line below that names
+# DuckDB or ClickHouse as the engine an episode runs on, or quotes a figure "verified on DuckDB",
+# predates this rule: the rule wins, and the line is fixed when its episode is written.
+# Owner, 2026-12-29: "in all other courses we are PostgreSQL only - no double engine anymore -
+# Yes, we try to write ANSI because it is a good practice but we do not write maintain or worry
+# about DuckDB there (unless it is an episode specific about Duckdb)".
+
+# ══ PRACTICE: NO KOANS, NO FLASHCARDS (owner, 2026-12-29) ══════════════════════════════════
+# Koans and Anki cards stay in Learn SQL only. In this course an episode's practice is its YOUR
+# TURN: small tasks the learner runs, each with the expected result stated, so they check
+# themselves without a test runner. The koan:* and cards values still in hands_on below predate
+# the rule; write no koan or card for them.
+# Owner: "no koans and no anki cards for courses other than Learn SQL (I am not sure it was a
+# good idea)".
+
 course: learn-data-modeling
 track: datamodeling
 title: Data Modeling
@@ -1317,8 +1339,8 @@ series:
       # three. Company S HAS change history: 154 CustomerChanges (42 of them a new City) and 255
       # PriceChanges, the moves Series 1 · 30 found, so last year's revenue-by-city visibly stays
       # put or rewrites itself.
-      # Name that Types 0 and 4-7 exist. Boundary: Data Warehousing, Series 3 queries SCD history;
-      # dbt snapshots load it.
+      # Name that Type 0 exists; Types 4-7 are built at 37. Boundary: Data Warehousing, Series 3
+      # queries SCD history; dbt snapshots load it.
       - n: "35"
         slug: slowly-changing-dimensions
         title: "Slowly Changing Dimensions — Type 1, 2 and 3, and Which to Pick"
@@ -1335,6 +1357,41 @@ series:
           tables: ["Customers", "CustomerChanges", "Products", "PriceChanges", "Orders"]
           fit: good
           reason: "Northwind Company S includes dated customer and price changes plus five years of orders, enough to implement and compare Type 1, Type 2, and Type 3 history. Minimum: 20 customers, 10 products, two changes, and facts before and after a change."
+      # NEW 2026-12-29 (owner). 35 builds Types 1, 2 and 3 and stops; the questions that follow it
+      # have no episode, and they are asked often: "SCD Type 6?", "Type 7?", "a slowly changing
+      # FACT?". Build each on Company S, one decision at a time:
+      #   TYPE 4, THE MINI-DIMENSION   Segment changes far more than the rest of a customer: 61 of
+      #                   120 customers changed it, 8 of them twice (measured 2026-12-29). Type 2 on
+      #                   Segment multiplies customer rows; a small segment dimension keyed on the
+      #                   fact does not.
+      #   TYPE 5          the mini-dimension plus its CURRENT key on the customer row (an outrigger),
+      #                   so "customers by today's segment" needs no trip through the facts.
+      #   TYPE 6          Type 2 rows that also carry the CURRENT value in every version (1 + 2 + 3),
+      #                   so a report can show history and today side by side.
+      #   TYPE 7          the fact carries BOTH keys, the surrogate (as it was) and the durable key
+      #                   (as it is now), and the reader picks per question.
+      #   CORRECTING A FACT ALREADY LOADED   the facts change too. Speedy Express's courier
+      #                   confirmations arrive 100 to 282 days after delivery, and 181 orders with
+      #                   no ship date have one (measured 2026-12-29). Overwrite in place (the
+      #                   accumulating snapshot's way), or a reversing row and a corrected row (the
+      #                   transaction fact's way, so last month's report can still be reproduced).
+      # Which type to pick stays 35's question; this episode is what each one costs to build and query.
+      # Boundary: ETL & Data Pipelines loads Type 2 changes and snapshot facts on a schedule.
+      - n: "37"
+        slug: beyond-type-2
+        title: "Beyond Type 2 — Mini-Dimensions, Types 4 to 7, and Correcting a Fact Already Loaded"
+        tags: ["kimball"]
+        credits:
+          - source: kimball
+            concept: "SCD TYPES 4, 5, 6 and 7, the MINI-DIMENSION, and correcting facts that were already loaded"
+        hands_on: ["check:answers", "check:reconciles", "build:star", "cards"]
+        dataset: northwind:star
+        status: planned
+        data:
+          source: northwind_co_s
+          tables: ["Customers", "CustomerChanges", "Orders", "Order Details", "CourierConfirmations"]
+          fit: good
+          reason: "Company S has a rapidly changing attribute and a late correction. CustomerChanges holds 154 dated changes to 101 customers, 69 of them to Segment (61 customers, 8 changed twice), enough to build a mini-dimension and compare it with Type 2 on Segment. CourierConfirmations holds 189 delivery confirmations from Speedy Express, received 100 to 282 days after delivery, and 164 orders without a ship date have one (181 confirmations, as some orders were confirmed twice): facts loaded without a ship date that must be corrected later. Measured on PostgreSQL 2026-12-29. Minimum: one attribute that changes often, one customer who changes it twice, and one fact corrected after it was loaded."
       # An employee covers several territories, so "revenue by territory" cannot come from a fact
       # keyed on employee. The data is Northwind Company's own EmployeeTerritories: 9 employees,
       # 21 territories, 15 of them shared (measured 2026-12-11). It carries no weights.
@@ -1403,6 +1460,37 @@ series:
           tables: ["Orders", "Order Details", "Products", "StockMovements", "SalesTargets", "Categories"]
           fit: good
           reason: "Orders, stock movements, and category-month targets are separate processes with shared product/date/category dimensions; SalesTargets runs to January 2025 and the orders end in December 2024, so its January 2025 rows are targets with no sales, for a real full drill-across. Minimum: two processes, two dimensions, 12 months, and one target with no sales."
+      # NEW 2026-12-29 (owner). The bus matrix at 45 describes a warehouse; this episode uses it to
+      # PLAN one, which is how Kimball's Lifecycle Toolkit uses it and the part the course never
+      # taught. Three moves, on Northwind Company:
+      #   REQUIREMENTS    start from the questions people ask and the decisions they make, grouped
+      #                   by BUSINESS PROCESS (taking an order, shipping it, invoicing it, moving
+      #                   stock, setting targets), never by department or by report.
+      #   THE BUS MATRIX AS A PLAN   one row per process, one column per dimension. The columns
+      #                   that cross several rows are the conformed dimensions to build once, first.
+      #   WHICH PROCESS FIRST   business value against feasibility. Feasibility is in the data:
+      #                   orders are complete; invoices exist only for shipped orders; courier
+      #                   confirmations cover one shipper and arrive months late. The first star is
+      #                   the valuable one the data can actually support.
+      # SOURCE: Kimball, Ross, Thornthwaite, Mundy and Becker, "The Data Warehouse Lifecycle
+      # Toolkit" (2nd ed., Wiley 2008). Credit it as the other Kimball sources are credited.
+      # Boundary: Series 2 opens with requirements for an operational model; this is the same
+      # habit for analytics, where the unit is the business process.
+      - n: "47"
+        slug: requirements-to-the-first-star
+        title: "From Requirements to the First Star — the Bus Matrix as a Plan, and Which Process Comes First"
+        tags: ["kimball"]
+        credits:
+          - source: kimball
+            concept: "THE LIFECYCLE: business requirements by process, the bus matrix as the plan, and the priority grid that picks the first star"
+        hands_on: ["check:answers", "build:star", "cards"]
+        dataset: northwind:star
+        status: planned
+        data:
+          source: northwind_co_s
+          tables: ["Orders", "Order Details", "Invoices", "CourierConfirmations", "StockMovements", "SalesTargets", "WebOrders", "Products", "Customers", "Employees"]
+          fit: good
+          reason: "Company S has five business processes with their own tables: orders (Orders, Order Details, and WebOrders, a second system feeding the same process: every one of its 2,765 rows is a Web-channel order already in Orders), invoicing (Invoices), delivery (CourierConfirmations), stock (StockMovements) and targets (SalesTargets), sharing customers, products, employees and dates in different combinations, so the matrix has real conformed columns. Their feasibility differs in the data itself: orders are complete, invoices exist only for shipped orders, and courier confirmations come from one shipper only, months late. Minimum: three processes, three shared dimensions, and one process whose data is not ready."
       # NOT Kimball — say whose alternative this is, out loud. When auditability and many changing
       # sources demand hubs, links and satellites, and when they only add machinery.
       # TRADEMARK: Linstedt asserts a mark on "Data Vault 2.0" and runs a certification programme;

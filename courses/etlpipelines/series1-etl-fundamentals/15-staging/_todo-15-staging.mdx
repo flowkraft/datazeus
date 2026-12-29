@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series1/_15/StagingKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comment in it: name BRONZE in one line)
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6, the raw copy: the staging shape to build
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +26,94 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · ETL Fundamentals (beginner) — "build a pipeline that loads data and is safe to run twice"
-      before:  Your First Pipeline — Load a CSV into a Table
-      THIS:    Staging — Land Raw Before You Transform Anything
-      after:   Transform with SQL — SELECT-Driven Reshaping
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: land a source exactly as it came, as text, with where-and-when columns, and transform from
+    that copy; then show that nothing was lost by diffing the staged rows against the source.
+    TEACHES, in this order: a typed load decides on the way in, and a bad value either stops it or is
+    silently "fixed"; land first, as text, every row, and decide later; a staging row carries where it
+    came from and when (batch, source file, offset, loaded at); staging has no business key, because
+    the same key arrives more than once; a staged copy can be re-read without asking the source again,
+    and diffed against it; the other name: a Databricks shop calls this layer BRONZE.
+    CORE: yes. Every later load in this track starts from a staged copy.
+    BUILDS ON: the profiling episode (its list: "land WebOrders as text, 2 payloads will not parse");
+    the pipeline episode (the T after landing).
+    LEAVES OUT: casting the staged text into types (the types episode, next); the SQL that reshapes it
+    (the transform episode); re-running the land (the idempotency episode); rows quarantined with a
+    reason (Series 2's errors and dead letters episode); the full bronze/silver/gold mapping
+    (Transforming Data with dbt, in Analytics Engineering); the staged log as a stream (Series 4).
+
+    THE PLAN:
+      1. The typed load, as most first loads are written: WebOrders into a table whose Payload column
+         is jsonb, and the items into a lines table with qty integer and unit_price numeric. 0 rows:
+         the first statement stops on WebOrderID 547 ("invalid input syntax for type json"); with the
+         broken payloads filtered out, the lines stop on order 17's "19,96" ("invalid input syntax for
+         type numeric").
+      2. The "fix" on the way in, which is worse: a load that turns what does not parse into NULL. It
+         finishes, and 293 item prices are NULL, worth 169,372.19, in 281 orders. Nothing failed.
+         Nobody will look. This is why staging exists.
+      3. Land raw. A staging table of text columns, one per source column, plus where and when:
+         _batch_id, _source_file, _offset (the row's position in what was delivered), _op, _loaded_at.
+         The shape is D6's, the raw copy every later episode of the track compares against. 2,765 rows
+         land, including 547 and 2180, byte for byte.
+      4. Prove it: the staged rows against the source as text, EXCEPT both ways, 0 rows. Against D6's
+         snapshot rows of WebOrders, 0 rows as well: the learner's staging and the reference agree.
+      5. Transform from the staged copy: the 6,898 item lines and their value 4,109,593.57, equal to
+         Order Details; the two broken payloads stay in staging where anyone can read them (the row
+         counts episode logs them as rejected). Re-running the transform does not touch the source.
+      6. No business key on staging. D6's Orders, staged through 90 days of changes, holds 11,347 rows
+         for 10,649 OrderIDs: a primary key on OrderID would refuse 698 of the rows that tell the
+         order's story. Key a staging row by where it came from (batch and offset), never by what it
+         says.
+      7. The other name, one line: this layer is what a Databricks shop calls BRONZE; Transforming Data
+         with dbt owns the bronze/silver/gold mapping.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s): WebOrders (Payload, ReceivedAt), Order Details;
+    D6 (northwind_co_raw_s), the raw copy, both installed by DataPallas. Planted, by the install: the
+    payload defects (2 truncated payloads, qty as text, decimal-comma prices, missing ship_to). The
+    learner's staging table is their own.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - WebOrders 2,765 rows; Payload valid JSON on 2,763; not valid: WebOrderID 547 (order 3652),
+        2180 (order 8535). Longest payload 557 characters (column varchar(2000)).
+      - Typed staging (Payload as jsonb, one INSERT ... SELECT): 0 rows, error on the first broken
+        payload. Typed lines from the 2,763: 0 rows, error on "19,96". Text staging: 2,765 rows.
+      - Prices that do not parse as numeric: 293 items in 281 orders, value 169,372.19 (qty x price x
+        (1 - discount)); with them NULL the lines sum to 3,940,221.39. qty as a JSON string: 253
+        items, and (e->>'qty')::int reads all 6,898.
+      - From staging: 6,898 lines, 4,109,593.57, equal to Order Details for the same orders.
+      - D6 WebOrders: 2,765 snapshot rows (_op 'r', _batch_id 'snapshot') + 252 created ('c', d2-day-001
+        to d2-day-070); columns WebOrderID, OrderID, ReceivedAt, Payload, ClientIP as text, then _op,
+        _offset, _batch_id, _source_file, _loaded_at. Its snapshot rows equal S cast to text (EXCEPT 0).
+      - D6 Orders: 11,347 rows, 10,649 distinct OrderIDs.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - What a staging table is for — 150,973 views over 4 questions.
+          "What is a staging table?" (87,223)
+          "Benefits of using Staging Database while designing Data Warehouse" (46,323)
+          "Structure within staging area of data warehouse" (10,107)
+          "Difference Between a Staging and the Production DWH" (7,320)
+        HERE: steps 1 to 4: 0 rows typed, 293 silent NULLs "fixed", 2,765 staged and diffed to 0.
+      - Keys and structure on a staging table — 5,488 views over 2.
+          "SQL Staging Tables: Primary Key Clustered or Heap" (2,915)
+          "Data Warehouse modelling: Data Vault vs Persistent Staging Area" (2,573)
+        HERE: step 6, D6's 11,347 rows for 10,649 orders.
+      - A conversion that fails at the edge — 271,356 views over 2.
+          "SSIS cannot convert because a potential loss of data" (138,337)
+          "SSIS - the value cannot be converted because of a potential loss of data" (133,019)
+        HERE: step 1. Converting at the edge is exactly what staging postpones; the types episode
+        does it deliberately.
+      Left out: staging environments (a deployment word, not this layer).
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), each with the result to expect:
+      1. Load WebOrders into a table whose Payload column is jsonb, in one INSERT ... SELECT: 0 rows,
+         "invalid input syntax for type json". Into a staging table of text columns plus _batch_id,
+         _source_file and _loaded_at: 2,765 rows.
+      2. Diff your staged rows against the source and against D6's snapshot rows of WebOrders, EXCEPT
+         both ways: 0 rows each time.
+      3. A staging table holds 2,763 rows and its load "finished fine": find the missing source rows
+         by anti-join: WebOrderIDs 547 and 2180, the two that are not valid JSON.
+      4. Type the lines with every price that does not parse set to NULL: 293 NULL prices in 281
+         orders, and the lines sum to 3,940,221.39 instead of Order Details' 4,109,593.57.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:predict
@@ -59,7 +136,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

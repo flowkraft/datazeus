@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series3/_15/BillionsOfRowsKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry (why it is MISSING)
+      datasets/scripts/academy-northwind-co-dw-install.groovy   D5 at M and L (primary keys only, on purpose), and its dimensions
+      datasets/README.md   the scales
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +26,120 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Advanced Warehousing (advanced) — "billions of rows, streaming loads, and controlling the cost"
-      before:  Slowly Changing Dimensions in the Warehouse — Querying History Correctly
-      THIS:    Billions of Rows — Partitions, Sharding & Distribution
-      after:   Lakehouse — Parquet, Iceberg and DuckDB Straight on Files
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: pick a partition key and a shard key for a fact table from the queries it serves and
+    the spread of its data, and count what a wrong pick costs: partitions scanned, the biggest
+    shard against the average, the rows that must cross between nodes to join.
+    TEACHES, in this order:
+      - Three different splits, often confused: PARTITIONS divide a table on one machine so a
+        filter can skip whole pieces and old pieces can be dropped; SHARDS divide it across
+        machines so each does part of the work; DISTRIBUTION decides which rows meet on the same
+        machine for a join.
+      - The partition key comes from the filter (the order date), and prunes only when the
+        filter is on that column. Through the date dimension, every partition is read.
+      - The shard key comes from spread and from joins: a key with many evenly used values
+        spreads; a key with few values or a few heavy ones does not.
+      - Co-location: tables joined on every query are sharded on the same key, or the join
+        moves rows across the network. Small dimensions are copied to every node.
+      - On a Type 2 dimension, the surrogate key splits one customer across shards.
+      - At a billion rows the same arithmetic holds; only the counts grow.
+    NOT CORE, as the curriculum leaves it (fit MISSING: its design generates a billion-row fact
+    inside ClickHouse, which the PostgreSQL-only rule rules out). Written here for PostgreSQL:
+    partitions are demonstrated, shards and distribution are counted on D5-M and named.
+    BUILDS ON: this course's episodes on PostgreSQL as a warehouse (declarative partitions),
+    partitioning, sort keys and data skipping, storage and compute separated, and the episode on
+    reading the plan again (rows out of a scan).
+    LEAVES OUT: what changes about a query on a Distributed table: ClickHouse's course, Running
+    Queries Well series. Running a cluster (replicas, rebalancing, failover): Data Ops. Disk,
+    partitions and TTL as capacity: Data Ops, Capacity, Storage & Retention. Small files and
+    bytes per tier: this series' episode on cost and storage.
+
+    THE PLAN:
+      1. The question the fact must serve fast: the last 90 days of net sales (order date from
+         2024-10-02), and sales per customer. On D5-S that is 1,820 lines.
+      2. Partitions on one machine: the S fact partitioned by year (2020–2024). Filter on
+         order_date_key >= 20241002: the plan touches only the 2024 partition, 79 pages read,
+         1,820 rows. The same 90 days asked through dim_date (full_date >= 2024-10-02, 456 date
+         rows): all 5 partitions scanned, 337 pages plus 30 for dim_date. Same answer.
+      3. Shards: split D5-M's 250,572 lines into 4 by hash of a candidate key, and compare the
+         largest shard with the average (62,643): order_id 62,990 (1.006×), country 69,647
+         (1.112×), customer_id 75,605 (1.207×), employee_key 96,228 (1.536×), shipper_key
+         187,237 (2.989×: a handful of shippers cannot spread over 4 shards).
+      4. Skew depends on the data: the top customer holds 0.39% of lines at M but 5.40% at S;
+         the top country 5.9% at M (Austria 14,822 lines) and 12.5% at S. The key that spreads
+         well at one scale may not at another: measure it.
+      5. Co-location: lines sharded by order_id and orders sharded by customer_id. Joining each
+         line to its order, 188,029 of 250,572 lines (75.0%) sit on another shard than their
+         order. Shard both on order_id and the join stays local.
+      6. The SCD2 trap: shard on customer_key and 791 of the 1,886 customers who have lines at M
+         are split across shards, because each version has its own key. Shard on the natural
+         key (customer_id) instead.
+      7. Replicate small dimensions: dim_customer at M 3,989 rows (491,520 bytes), dim_product
+         806 rows (98,304 bytes), dim_date 245,760 bytes. Copying them to every node costs less
+         than moving the fact to them.
+      8. From M to a billion: the counts scale, the ratios do not change. A billion-row fact is
+         about 4,000 times M; the same 90-day filter still reads one yearly partition in five,
+         and the same off-shard share (75.0%) is still the share that moves. Say it with M's
+         numbers; no billion-row table is built.
+      9. Mainstream, named only: Citus (sharding and distribution for PostgreSQL itself, with
+         "reference tables" for replicated dimensions); Redshift's DISTKEY and DISTSTYLE ALL (the
+         clearest names for distribution and replication); ClickHouse's Distributed tables;
+         BigQuery and Snowflake (partitioning and clustering managed for you, priced by what
+         you scan).
+
+    THE DATA — WHICH, AND HOW. D5-M (northwind_co_dw_m: fact_order_line, dim_customer,
+    dim_product, dim_date), as the curriculum's laptop variant of D5-L, installed by DataPallas;
+    D5-S for the partition demonstration, copied by the reader into a partitioned table in
+    their own schema (never in the installed one). Nothing is planted.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scales S and M); the S partitioned
+    copy was built in a scratch schema and dropped:
+      - D5-M: 250,572 lines, 99,904 orders, 3,077 customer keys on the fact; dim_customer 3,989
+        rows for 2,001 customer ids; fact heap 27,238,400 bytes (3,325 pages). D5-S heap
+        2,744,320 bytes (335 pages).
+      - S yearly partitions: 57 / 62 / 66 / 73 / 79 pages (2020 to 2024).
+      - Last 90 days: direct filter 1 of 5 partitions, 79 pages, 1,820 rows; through dim_date
+        5 of 5, 337 pages (+30 for dim_date, 456 date rows). The unpartitioned S fact with its
+        index on order_date_key: 36 pages — at S an index wins; say why it stops winning when a
+        quarter is millions of rows.
+      - Hash shards of 4 at M by mod(abs(hashtext(key::text)), 4), min–max lines: order_id
+        62,410–62,990; customer_id 55,578–75,605; country 58,404–69,647; employee_key
+        9,774–96,228; shipper_key 30,383–187,237.
+      - Off-shard lines (lines by order_id, orders by customer_id): 188,029 of 250,572.
+      - Customers split by a customer_key shard: 791 of 1,886.
+      - Monthly lines at M: 2,648 to 6,592 (average 4,176), so monthly partitions at M are
+        small; at L (curriculum: 2,508,372 lines over 60 months) about ten times that.
+      - Not measured: real shards (the 4 shards are hash buckets counted with SQL on one
+        server, not a cluster); D5-L (not installed on PostgreSQL here); any billion-row table.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - A filter that does not prune: through a subquery, a join or a "latest partition"
+        lookup — 80,989 views over 3 questions.
+          "How to choose the latest partition in BigQuery table?" (41,985)
+          "Cannot query over table without a filter that can be used for partition elimination" (37,081)
+          "When I query a partitioned table, is it possible to filter by partition column with a subquery and reduce cost at the same time" (1,923)
+        HERE: step 2, 1 partition against 5 for the same 1,820 lines.
+      - What a partition is, against a part, a file or a shard — 33,129 views over 2 questions.
+          "Understanding clickhouse partitions" (19,547)
+          "How to understand part and partition of ClickHouse?" (13,582)
+        HERE: the three splits in the first teaching point; ClickHouse's parts go to its course.
+      - Choosing the distribution key — 25,216 views over 2 questions.
+          "Redshift DISTKEY / SORTKEY" (24,323)
+          "AWS Redshift columnar storage vs distribution style" (893)
+        HERE: steps 3, 5 and 6: spread, co-location, and the surrogate-key trap.
+      Left out: "Is it better to have one large parquet file or lots of smaller parquet files?"
+      (80,909): the lakehouse episode.
+
+    YOUR TURN (PostgreSQL, in CloudBeaver or psql, on the installed D5-S and D5-M):
+      1. Partition a copy of D5-S's fact by year in your own schema. Expect 4,228 / 4,564 /
+         4,910 / 5,516 / 5,972 rows and 57 / 62 / 66 / 73 / 79 pages.
+      2. Ask it for the last 90 days with order_date_key >= 20241002, then through dim_date.
+         Expect 1,820 rows both ways: the 2024 partition alone (79 pages), then all 5.
+      3. Hash D5-M's lines into 4 shards with mod(abs(hashtext(key::text)), 4) on order_id,
+         customer_id and employee_key. Expect largest shards of 62,990, 75,605 and 96,228
+         against an average of 62,643.
+      4. Count the lines whose order sits on another shard when lines go by order_id and orders
+         by customer_id. Expect 188,029 of 250,572.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:scanned
@@ -57,7 +161,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, or the reason there are none. */}
 
 TODO
 

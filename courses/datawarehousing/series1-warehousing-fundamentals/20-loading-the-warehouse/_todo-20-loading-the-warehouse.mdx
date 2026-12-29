@@ -1,5 +1,5 @@
 ---
-title: "Loading the Warehouse — From Northwind OLTP to fact_sales"
+title: "Loading the Warehouse, Then Proving It — Dimensions First, and a Reconciliation You Keep"
 description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
 topic: "learn-data-warehousing"
 tags: []
@@ -15,8 +15,12 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series1/_20/LoadingTheWarehouseKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header ("The pipelines that load
+                                                it"), and this episode's entry: the MERGED note and the six reasons
+      datasets/scripts/academy-northwind-co-dw-install.groovy   the production version of this load: cutoff,
+                                                                status as of the cutoff, _load_audit
+      datasets/scripts/academy-northwind-co-install.groovy      Invoices, OrderStatusHistory, CreatedAt, and
+                                                                why test orders are deliberately absent
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,22 +29,145 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Warehousing Fundamentals (beginner) — "build a warehouse, load it, and prove it matches the source"
-      before:  Facts, Dimensions & Grain in Practice — Reading Someone Else's Warehouse
-      THIS:    Loading the Warehouse — From Northwind OLTP to fact_sales
-      after:   Slice, Dice, Roll-Up & Drill-Down — The Four Analytical Moves
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: load a star by hand from Company S as of one instant (dimensions first, surrogate keys
+    looked up by natural key, then the fact), make a second run change nothing, then prove the result
+    with a reconciliation query that is kept and re-run, and explain any gap with the six reasons
+    figures legitimately differ before calling anything a bug.
+    TEACHES, in this order: the load order and why (a fact row needs its keys to exist); the
+    surrogate key, assigned once and looked up by the natural key; the line price as it was, not
+    today's; the cutoff instant, applied to every table; the re-run that doubles the fact, and the
+    simplest cure (reload the window); then the second half: "Finance says X, the warehouse says Y";
+    the six reasons, in the order you check them (timing, grain, filters, late arrivals, type and
+    rounding, an actual bug), each on a measured gap; the reconciliation query that returns no rows
+    when all is well, kept beside the load as a control.
+    CORE: yes. Nobody trusts a warehouse until this conversation has been had once.
+    BUILDS ON: the star schema episode (surrogate keys from the reading side); the grain episode
+    (lines against orders, freight once per order); the OLTP vs OLAP episode (the copy is behind on
+    purpose); Learn SQL's FULL JOIN and IS DISTINCT FROM (used, not taught).
+    LEAVES OUT: SCD Type 2 versions in the load (the learner's dimensions keep one row per customer;
+    the history-keeping load is ETL & Data Pipelines', the history-reading queries Series 3's);
+    incremental, scheduled and MERGE-based loads, late-arriving dimensions, the production star load
+    (ETL & Data Pipelines); testing pipelines (ETL & Data Pipelines); test orders (deliberately not in
+    Company S, so the filters reason is shown on statuses instead).
+
+    THE PLAN:
+      THE LOAD
+      1. The situation: an empty star (customer, product, employee, shipper dimensions and an order
+         line fact, DDL given), Company S as the source, and one instruction: "load as of 2024-12-31
+         02:00". Same cutoff as the installed star, so the learner's result has an answer key.
+      2. The wrong order first: insert the fact before the dimensions, looking up keys with inner
+         joins. 0 rows. No error, just an empty fact. Dimensions first, said once, with the reason.
+      3. Dimensions: one row per entity, a surrogate key numbered by the load, the natural key kept
+         beside it. Customers 121 (120 plus an Unknown member, key -1), products 80, employees 29,
+         shippers 4. Why not just use "CustomerID": the key belongs to the warehouse, so a source
+         that renumbers or a second source cannot break it; the star schema episode showed the
+         history it makes possible.
+      4. The fact: every line of every order keyed by the cutoff ("CreatedAt" <= 02:00), each natural
+         key swapped for its surrogate, the status as of the cutoff from "OrderStatusHistory", the
+         price from "Order Details"."UnitPrice", net rounded per line. 25,190 rows, 14,992,196.79,
+         equal to northwind_co_dw_s.fact_order_line.
+      5. The price trap: take the price from "Products" instead and the same lines come to
+         15,880,986.09: 17,356 lines were sold at a price that has since changed.
+      6. Run it again: 50,380 rows, 29,984,393.58, every (order, product) pair twice (25,190
+         duplicates). The simplest cure that makes a re-run change nothing: delete the load's window,
+         then insert, in one transaction. Incremental and MERGE loads are ETL & Data Pipelines'.
+      THE PROOF
+      7. Monday: Finance's figure is 14,327,382.57; the warehouse says 14,992,196.79. Do not open the
+         load script yet. Check the six reasons in order, each a query:
+      8. TIMING. Compare as of one instant, never now against now. Today's source: 10,000 orders,
+         25,233 lines. Now against the star, per month: one row differs, December 2024, 665 against
+         622 lines, 395,971.04 against 371,130.86: 24,840.18, which is the 43 lines of the 12 orders
+         keyed after 02:00 (9990 to 10000 except 9992 keyed on 2024-12-31 between 10:02 and 17:23;
+         9992 on 2025-01-03; 9987, dated 2024-12-30, on 2025-01-06). As of _load_audit.load_cutoff:
+         0 rows differ.
+      9. GRAIN. The app counts orders, the fact counts lines: 9,988 orders, 25,190 lines; 2024 alone
+         2,386 against 5,972. count(*) on a fact is not an order count.
+     10. FILTERS, usually the real answer. Finance's figure is "Invoices": 9,532 invoices,
+         14,327,382.57, exactly the shipped orders with a ship date. The gap of 664,814.22 is
+         cancelled 262,396.65 (175 orders) + open 126,719.02 (93) + shipped with no recorded date
+         275,698.55 (188, the Speedy Express outage). Then the date: invoices dated 2024 come to
+         3,190,372.69, invoices of orders placed in 2024 to 3,156,878.38. Same table, two filters.
+     11. LATE ARRIVALS. 154 orders were keyed 1 to 10 days after their order date; 9987 is one, which
+         is why the cutoff is on "CreatedAt", not "OrderDate". Statuses arrive late too: order 9720
+         (JUNIP, 3 lines, 2,704.94) went Open, Cancelled on 2024-11-29, Open again, Shipped on 12-15.
+         A load run on 2024-11-30 at 02:00 reported 5 cancelled November orders, 9,281.09; today the
+         same question says 4, 6,576.15. Both were right at their instant. (D2's change log repeats
+         the path in 2025 on order 10185, for ETL & Data Pipelines' incremental loads.)
+     12. TYPE AND ROUNDING. Round each line, then sum: 14,992,196.79, the star's figure and the one
+         every invoice uses (0 invoices differ). Sum, then round: 14,992,190.99, a 5.80 gap spread
+         over 59 of 60 months, at most 0.20 a month (884 invoices would differ). Sum as real:
+         14,992,126. Money is numeric, and rounded where the business rounds.
+     13. AN ACTUAL BUG, the last suspect. Two real ones, shown as what a bug looks like when the
+         other five are ruled out: the price from "Products" (step 5, 888,789.30 too high) and a
+         dimension joined on its natural key when it holds history (48,775 rows, 29,018,650.28).
+     14. The deliverable: the reconciliation query, per month, source as of the recorded cutoff
+         against the star, FULL JOIN, compared with IS DISTINCT FROM on lines and net. It returns 0
+         rows on the installed star. Keep it with the load and run it after every load: a control,
+         not an investigation.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s) as the source, D5-S (northwind_co_dw_s) as the
+    answer key, both installed by DataPallas. The learner loads into a PostgreSQL schema of their own, in
+    CloudBeaver. Planted: order 9720's reinstated status
+    (academy-northwind-co-install, "PLANTED Warehousing reconciling"). Test orders: none, on purpose.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S), loads run in a scratch schema:
+      - Source today: 10,000 orders, 25,233 lines, 15,017,036.97 rounded per line. As of the cutoff:
+        9,988 orders, 25,190 lines, 14,992,196.79 (= the star), 14,992,190.99 rounded at the end.
+      - Fact before dimensions: 0 rows. Dimensions: 121 / 80 / 29 / 4. Fact: 25,190, 14,992,196.79.
+        Second run: 50,380, 29,984,393.58, 25,190 duplicated pairs. At today's prices: 15,880,986.09,
+        17,356 lines differ.
+      - Star by status: Shipped 9,720 orders / 24,536 lines / 14,603,081.12 (9,532 dated, 14,327,382.57;
+        188 undated, 275,698.55); Cancelled 175 / 440 / 262,396.65; Open 93 / 214 / 126,719.02.
+      - Invoices 9,532, 14,327,382.57; by invoice year 2024 3,190,372.69; for 2024 orders 3,156,878.38
+        (2,075 invoices). Star 2024: 3,603,733.62 all statuses, 3,414,198.13 shipped.
+      - Late: 154 orders keyed after their order date; 12 after the cutoff, 43 lines, 24,840.18.
+        Status paths: Open>Shipped 9,719, Open>Cancelled 175, Open 105, Open>Cancelled>Open>Shipped 1.
+      - Rounding: 59 of 60 months differ, at most 0.20, total 5.80. real: 14,992,126.
+      - Re-run made safe (delete the window, insert, one transaction): 25,190 rows, 14,992,196.79.
+      - D5-S verified on PostgreSQL 16.2, 2026-12-29: all 12 tables match their _dataset_info row
+        counts and SHA-256 checksums (academy-verify's canonical form, recomputed in SQL).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - What a surrogate key is and how it gets assigned — 190,653 views over 3 questions.
+          "What is the difference between a primary key and a surrogate key?" (157,771)
+          "INSERT ALL INTO and Sequence.nextval for a Surrogate Key" (21,449)
+          "Is there a difference between Surrogate key, Synthetic Key, and Artificial Key?" (11,433)
+        HERE: step 3; one line that the three names mean the same thing.
+      - Filling a fact with the dimensions' keys — 46,530 views over 4 questions.
+          "How can I populate my Fact table?" (14,170)
+          "How to populate fact table with Surrogate keys from dimensions" (11,586)
+          "SQL/SSIS DataWareHouse Fact table loading, best practices?" (10,920)
+          "Best Practise to populate Fact and Dimension Tables from Transactional Flat DB" (9,854)
+        HERE: steps 2-4, the lookup join, and the 0 rows when the order is wrong.
+      - Proving two tables agree — 125,339 views over 2 questions.
+          "Compare two similar Postgres databases for differences" (95,210)
+          "Quick way to validate two tables against each other" (30,129)
+        HERE: step 14, compare aggregates per month at one instant; row-by-row diffing is for when a
+        month differs.
+      Left out: "How to test (unit test) on ETL process?" (15,084): ETL & Data Pipelines.
+
+    YOUR TURN, on PostgreSQL in CloudBeaver, in a schema of your own, each task with the result to
+    expect:
+      1. Load the star by hand as of 2024-12-31 02:00, dimensions first: customers 121, products 80,
+         employees 29, shippers 4; the fact 25,190 rows, 14,992,196.79, so no line is lost in the key
+         lookups. Loaded before its dimensions, the fact gets 0 rows.
+      2. Run the fact load again as it stands: 50,380 rows, 29,984,393.58. Make it safe (delete the
+         window, then insert, in one transaction) and run it twice: 25,190 rows, 14,992,196.79.
+      3. Write the reconciliation per month, source as of _load_audit.load_cutoff against
+         northwind_co_dw_s.fact_order_line: 0 rows. Drop the cutoff: 1 row, December 2024, 665
+         against 622 lines, 395,971.04 against 371,130.86. Name the reason: timing, the 12 orders
+         keyed after 02:00 (24,840.18).
+      4. Set the source-side cutoff to 2024-11-30 02:00 and leave the star alone: November 2024
+         differs (676 against 697 lines, 416,278.88 against 430,005.56) and December 2024 has no
+         source lines against 622. Both are timing.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
       koan:rerun
+      koan:equivalent
+      koan:diagnose
+      cloudbeaver
       koan file: tests/src/koans/groovy/datazeus/datawarehousing/series1/_20/LoadingTheWarehouseKoans.groovy
    ========================================================================== */}
 
@@ -59,7 +186,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

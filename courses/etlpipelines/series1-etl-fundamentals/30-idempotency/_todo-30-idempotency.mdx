@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series1/_30/IdempotencyKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6: the second extract (days 1 and 2 of the change log)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +25,94 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · ETL Fundamentals (beginner) — "build a pipeline that loads data and is safe to run twice"
-      before:  Transform with SQL — SELECT-Driven Reshaping
-      THIS:    Idempotency — Re-Runnable Loads with TRUNCATE+INSERT and MERGE
-      after:   Incremental Loads & Watermarks — Only What Changed
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: make a load that gives the same table whether it runs once or five times, and prove it by
+    running it again and counting.
+    TEACHES, in this order: a load will run twice (a retry, a re-run by hand, a scheduler catching up),
+    so "what happens the second time" is part of its design; plain INSERT doubles everything;
+    TRUNCATE+INSERT replaces the whole target and is idempotent as long as the source is whole; MERGE
+    matches on the key and inserts or updates, and its key must be the table's real key; a MERGE that
+    updates only what changed reports 0 on a re-run, which is the proof; INSERT ... ON CONFLICT DO
+    NOTHING re-runs safely and drops every update, which is not the same thing.
+    CORE: yes. The property the whole series builds toward, and the one a single run cannot show.
+    BUILDS ON: the first-pipeline episode (the duplicate key on a second load, and the keyless table
+    that took it silently); the transform episode (INSERT ... SELECT from staging); the staging
+    episode (the D6 copy the second extract comes from).
+    LEAVES OUT: loading only what changed (the incremental loads episode, next); deletes that a MERGE
+    must apply (Series 3's change data capture episode); MERGE at volume and the vendors' differences
+    (Series 3's idempotent MERGE at scale episode); rows arriving late (Series 2's late data episode).
+
+    THE PLAN:
+      1. Run it twice, plainly. INSERT INTO a copy of Orders SELECT * FROM Orders, twice: 20,000 rows
+         for 10,000 orders, freight 1,386,105.76, exactly twice S's 693,052.88. Order Details the same
+         way: 50,466 lines, 30,034,062.31 against 15,017,031.15. No error, and every report built on it
+         is doubled.
+      2. TRUNCATE+INSERT, in one transaction: twice gives 10,000. The simplest idempotent load, right
+         when each run delivers the WHOLE source. Say what it costs: the target is emptied every run,
+         and an extract that comes back short makes the target short.
+      3. MERGE on the key. Orders by OrderID: the first run inserts 10,000 ("MERGE 10000"). The second,
+         with WHEN MATCHED THEN UPDATE, says "MERGE 10000" again: it rewrote every row to the same
+         values. Add the change condition (WHEN MATCHED AND t."UpdatedAt" IS DISTINCT FROM
+         s."UpdatedAt"): "MERGE 0". A re-run that reports 0 rows is the proof the learner can print.
+      4. The key must be the real key. Order Details is keyed by (OrderID, ProductID): MERGE on both
+         loads 25,233 and re-runs as 0. MERGE on OrderID alone fails on order 1264 (three lines):
+         "MERGE command cannot affect row a second time". The error is the database saying the key is
+         wrong.
+      5. A second extract that really changed. The source as of the change log's second day, built
+         from D6 (the latest version of each order through day 2): 10,016 orders, 16 new (10001 to
+         10016) and 13 updated (9885 to 10000; 9950 went from Open to Shipped on 2025-01-02). MERGE with
+         the change condition: "MERGE 29". Again: "MERGE 0". Open orders afterwards: 108.
+      6. The upsert that is not one. The same two runs with INSERT ... ON CONFLICT ("OrderID") DO
+         NOTHING: 10,000, then 0, then 16 new: 10,016 rows, and 121 Open: the 13 updates were dropped,
+         9950 is still Open. It re-runs safely and is wrong. ON CONFLICT DO UPDATE is PostgreSQL's
+         upsert and does what MERGE does here; name it, and say MERGE is the standard SQL form.
+      7. And a plain INSERT of the same extract into the keyed target stops on the first duplicate key:
+         the first-pipeline episode's error, now with its answer.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s): Orders and Order Details as the first extract;
+    D6 (northwind_co_raw_s, installed through day 90 of the change log): its snapshot plus days 1 and 2
+    as the second extract, both installed by DataPallas. Nothing planted for this episode; the change
+    log's first two days are ordinary new orders and shipments. Targets in the learner's own schema.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Orders 10,000, freight 693,052.88, 105 Open. Order Details 25,233 lines, value
+        (UnitPrice x Quantity x (1 - Discount)) 15,017,031.15, keys unique.
+      - Plain INSERT twice: 20,000 / 1,386,105.76; Order Details 50,466 / 30,034,062.31.
+      - TRUNCATE+INSERT twice: 10,000. MERGE: 10000, 10000 without the change condition, 0 with it.
+        Order Details MERGE on both key columns: 25233, then 0. On OrderID alone: the error in step 4.
+      - Extract through day 2 (latest version per OrderID from D6, _batch_id snapshot, d2-day-001,
+        d2-day-002): 10,016 orders; day 1 created 10001 to 10008, day 2 created 10009 to 10016 and
+        updated 13 (9885 to 10000). MERGE 29, then 0; 108 Open after.
+      - ON CONFLICT DO NOTHING: 10,000, 0, 16; 10,016 rows, 121 Open.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Insert or update, the upsert — 3,411,997 views over 5 questions.
+          "Solutions for INSERT OR UPDATE on SQL Server" (991,477)
+          "Insert, on duplicate update in PostgreSQL?" (774,492)
+          "Postgres: INSERT if does not exist already" (746,492)
+          "How to UPSERT (MERGE, INSERT ... ON DUPLICATE UPDATE) in PostgreSQL?" (433,008)
+        HERE: steps 3 and 6. "Insert if it does not exist" is ON CONFLICT DO NOTHING, and step 6 shows
+        what it loses: 13 updates, 9950 still Open.
+      - Emptying the target first — 118,855 views over 2.
+          "How to empty my destination table before inserting new records in SSIS?" (110,540)
+          "MERGE vs TRUNCATE and INSERT" (8,315)
+        HERE: step 2 against step 5: right for a whole source, wrong once the extract is partial.
+      - Duplicates after a re-run — 68,596 views over 2.
+          "To ignore duplicate keys during 'copy from' in postgresql" (68,083)
+          "Issue with duplicate records in database during ETL process" (513)
+        HERE: steps 1 and 7: no key, doubled silently; a key, stopped loudly; MERGE, neither.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), each with the result to expect:
+      1. INSERT Orders into an unkeyed copy twice: 20,000 rows, freight 1,386,105.76. The same with
+         TRUNCATE+INSERT in a transaction: 10,000.
+      2. MERGE the extract through day 2 onto a copy of Orders, updating only when UpdatedAt differs:
+         "MERGE 29", then "MERGE 0" on the re-run; 10,016 rows, 108 Open; 9950 is Shipped.
+      3. Do the same with INSERT ... ON CONFLICT ("OrderID") DO NOTHING: 10,016 rows, 121 Open, and 9950
+         still Open.
+      4. Build the extract through day 3 (10,022 orders; day 3 created 10017 to 10022 and updated 21,
+         among them 9926) and MERGE it on top: "MERGE 27", then "MERGE 0"; 10,022 rows, 93 Open. Say in
+         one sentence why TRUNCATE+INSERT of the same extract would also have been right (it is whole),
+         and when it would not (an extract of one day's changes).
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:rerun
@@ -58,7 +134,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

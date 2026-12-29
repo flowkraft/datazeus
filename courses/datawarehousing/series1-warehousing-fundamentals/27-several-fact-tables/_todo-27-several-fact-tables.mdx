@@ -1,0 +1,158 @@
+---
+title: "Several Fact Tables in One Question — Actual vs Target Without Multiplying Either"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-data-warehousing"
+tags: []
+level: "beginner"
+module: "series1-warehousing-fundamentals"
+order: 27
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                                (ADDED 2026-12-29: the rule, the full join, the stock beat)
+      datasets/scripts/academy-northwind-co-dw-install.groovy   fact_sales_target, fact_inventory_monthly
+                                                                (the ledger, the version valid at month end)
+
+    ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
+    This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
+    Teach the principle first, then show it: "here is how you do that in <tool>".
+    Whatever the reader learns must still be true away from our tools — if this
+    episode is only true inside DataPallas, it is product documentation and
+    belongs in content/docs, not here.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: answer a question that needs two fact tables (actual against target, stock against sales)
+    by summarising each fact on its own at a grain they share, then joining the summaries with a
+    FULL join; recognise the fan-out of joining two facts directly by its symptom; read a
+    semi-additive measure at one point in time while the other fact is summed.
+    TEACHES, in this order: the obvious query and the number it gives (no error, seventy-odd times
+    too big); why, in grain sentences (a target row meets every line of its category and month); the
+    rule, drill-across: each fact to the shared grain first, then join; the shared grain exists
+    because both facts use the same dimensions (conformed: the same category key, the same months);
+    FULL join, because one side can have cells the other has not (January 2025's targets); the
+    second pair, month-end stock beside monthly sales, where stock is read at the month-end, not
+    summed.
+    CORE: yes. Actual against target is asked of every warehouse in its second week.
+    BUILDS ON: the grain episode (four grains, semi-additive stock); the star schema episode (the
+    query shape); Learn SQL's CTEs and FULL JOIN.
+    LEAVES OUT: designing for drill-across (conformed dimensions, the bus matrix: Data Modeling,
+    Series 3); a semantic layer that does the drill-across for you (Series 2's semantic layer
+    episodes, where the generated SQL shows the same two-step shape); allocating targets down to
+    products (Data Modeling).
+
+    THE PLAN:
+      1. The situation: "2024 sales against target, by category, and stock against sales for
+         December." Two facts the reader has met in the grain episode: fact_order_line (25,190 lines)
+         and fact_sales_target (488 rows, one per category per month, 2020-01 to 2025-01).
+      2. The obvious query: lines joined to targets on category and month, both summed. 2024 comes
+         back with 5,972 rows and a target of 261,047,900.00. The real 2024 target is 3,637,500.00:
+         71.8 times smaller. No error, no warning.
+      3. Why, in one cell: Beverages, December 2024 has 69 lines and one target row of 39,100.00. The
+         join gives each line the target: 69 x 39,100.00 = 2,697,900.00. Say it in grain sentences:
+         a target is one per category-month; a line is one per order and product. Joining them
+         repeats the coarser fact once per row of the finer one.
+      4. The rule, drill-across: sum each fact to category and month on its own, then join the two
+         results on category and month. 2024: actual 3,603,733.62 against target 3,637,500.00, 99.1%.
+         By category: Seafood 92.5%, Produce 93.1, Confections 98.6, Beverages 99.8, Condiments
+         100.7, Meat/Poultry 102.1, Grains/Cereals 102.9, Dairy 108.5.
+      5. Why the join is possible at all: both facts reach the same category (dim_category's key; the
+         line through dim_product) and the same calendar (dim_date's months). Those shared
+         dimensions are called conformed; designing them is Data Modeling's.
+      6. Which join: over everything, the drill-across has 488 cells: 480 with sales and target, 8
+         with a target and no sales (January 2025, every category, 348,700.00 in all), 0 with sales
+         and no target. An inner join returns 480 and January 2025 vanishes from the "plan for next
+         month" report. FULL join, then COALESCE the missing side to 0 for display.
+      7. Stock beside sales, December 2024. The obvious join (each December line to its product's
+         month-end stock) returns 622 rows and stock of 35,971 units; the month-end stock is 5,015.
+         Drill-across again: stock at the 2024-12-31 month-end per category (read at one point,
+         never summed across months), December quantity per category, then join. Beverages: 538 on
+         hand, 2,481 sold; Confections 504 on hand, 3,402 sold; Condiments 805 on hand, 1,169 sold.
+      8. The symptom to remember: a total that grew when a second fact joined in is a fan-out. Check
+         by summing each fact alone first; the drill-across must give the same two totals.
+
+    THE DATA — WHICH, AND HOW. D5-S, northwind_co_dw_s, installed by DataPallas
+    (academy-northwind-co-dw-install). Nothing planted: January 2025's targets are budgeted before
+    the month has sales, as in any company.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - fact_sales_target: 488 rows, 8 categories, month keys 20200101 to 20250101 (61 months);
+        15,726,700.00 in all; 2024 3,637,500.00. January 2025: Beverages 29,700, Condiments 9,700,
+        Confections 70,500, Dairy 30,700, Grains/Cereals 34,300, Meat/Poultry 74,600, Produce
+        53,300, Seafood 45,900 (348,700.00).
+      - Naive join 2024: 5,972 rows, targets 261,047,900.00. Beverages December 2024: 69 lines,
+        2,697,900.00 against 39,100.00.
+      - Drill-across: 488 cells, 480 both, 8 target only, 0 sales only; percentages as in step 4.
+      - Inventory: 4,800 rows, 330 product keys, 60 month-ends. Stock 2024-12-31: 5,015. December
+        2024 line quantity 21,980 (units_sold on the inventory fact, from the stock ledger: 22,326).
+        Naive December join: 622 rows, stock 35,971. Per category, stock / December quantity:
+        Beverages 538 / 2,481, Condiments 805 / 1,169, Confections 504 / 3,402, Dairy 602 / 3,424,
+        Grains/Cereals 712 / 2,703, Meat/Poultry 544 / 2,565, Produce 628 / 3,465, Seafood 682 / 2,771.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Joining two fact tables and getting multiplied totals — 25,132 views over 4 questions.
+          "joining across multiple fact tables with a dimension in between" (16,908)
+          "How to accomplish star schema in Tableau with multiple facts (without records falling
+          off)" (3,731)
+          "Dealing with two fact granularities - Dimensional Model" (2,463)
+          "How to join two Fact tables?" (2,030)
+        HERE: steps 2-4 (the fan-out, the rule) and 6 (records falling off an inner join).
+      - One fact table or several, and how they relate — 101,883 views over 4 questions.
+          "Design of a data warehouse with more than one fact tables" (59,357)
+          "Handling multiple fact tables in Qlikview" (22,893)
+          "One or multiple fact tables?" (11,160)
+          "Model a relationship between two fact tables" (8,473)
+        HERE, one line in step 5: facts never join each other; they meet through the dimensions they
+        share. Whether to have several is a design question, Data Modeling's.
+
+    YOUR TURN, on PostgreSQL in CloudBeaver against northwind_co_dw_s, each task with the result to
+    expect:
+      1. Before running it, write down what joining 2024's lines straight to their targets will give
+         as the targets' total: equal to 3,637,500.00, larger or smaller. Run it: 261,047,900.00.
+         Beverages in December 2024 has 69 lines, so its 39,100.00 is counted 69 times: 2,697,900.00.
+      2. Write the drill-across (each fact to category and month, FULL join): 488 cells, 8 of them
+         January 2025 with a target and no sales; its two columns sum to each fact read alone,
+         14,992,196.79 of sales and 15,726,700.00 of target.
+      3. From it, 2024 by quarter (sum the months, do not re-join): Q1 871,294.80 against 945,600.00
+         (92.1%), Q2 824,948.22 against 824,500.00 (100.1%), Q3 797,879.35 against 816,300.00
+         (97.7%), Q4 1,109,611.25 against 1,051,100.00 (105.6%).
+      4. Add December 2024 month-end stock per category as a third summary in the same query: the
+         per-category stock and December quantity listed in THE DATA (Beverages 538 on hand, 2,481
+         sold), and 5,015 on hand in all.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:predict
+      koan:equivalent
+      koan file: tests/src/koans/groovy/datazeus/datawarehousing/series1/_27/SeveralFactTablesKoans.groovy
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the principle
+
+{/* BEAT 2 — the general idea, true anywhere. Then, and only then, how it is
+    done in the tool we demonstrate in. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

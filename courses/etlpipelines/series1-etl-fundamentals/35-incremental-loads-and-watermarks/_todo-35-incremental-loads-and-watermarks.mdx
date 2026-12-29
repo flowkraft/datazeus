@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series1/_35/IncrementalLoadsAndWatermarksKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy       D2: the change log, the planted watermark ties
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6: THROUGH_DAY, the source as of day N
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +26,101 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · ETL Fundamentals (beginner) — "build a pipeline that loads data and is safe to run twice"
-      before:  Idempotency — Re-Runnable Loads with TRUNCATE+INSERT and MERGE
-      THIS:    Incremental Loads & Watermarks — Only What Changed
-      after:   Types & Casting Across Sources — When 'Y', 'yes' and 1 All Mean True
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: load only what changed since the last run, using a watermark on the right column with the
+    right comparison, and know the three ways it misses rows.
+    TEACHES, in this order: a watermark is the highest value the last run saw, stored, and the next
+    run reads above it; it must sit on a column that moves when the row changes (UpdatedAt), not on a
+    business date (OrderDate), or every row keyed late is lost; > skips rows that share the watermark's
+    exact value, >= reads them again, and a MERGE that updates only what changed makes the re-read
+    harmless; a child table with no change column of its own (Order Details) is loaded through its
+    parent and replaced per parent; what a watermark never sees: a change that arrives carrying an
+    older timestamp, and a deleted row.
+    CORE: yes. Every nightly load past the first night is incremental.
+    BUILDS ON: the idempotency episode (MERGE with a change condition, "MERGE 0" as proof); the
+    staging episode (D6, the landed copy that serves as the source as of a given day).
+    LEAVES OUT: rows that arrive after their window was closed (Series 2's late and out-of-order data
+    episode: order 10047 below is its case); reading the database's own log, deletes included (Series
+    3's change data capture episode); replaying a range of days (Series 3's backfills episode);
+    watermarks in a stream (Series 4's event time episode).
+
+    THE PLAN:
+      1. Why incremental. A full reload re-reads 10,000 orders to pick up a day's 16 changes. Read only
+         what changed since last time; the question is how to know.
+      2. The wrong column. A nightly load that keeps the highest OrderDate it has loaded and reads
+         above it: 154 of S's 10,000 orders (1.54%) were keyed 1 to 10 days after their OrderDate and
+         are never read. 9816 has OrderDate 2024-12-10 and was keyed on 2024-12-20, after the load had
+         moved past the 10th (the first-pipeline episode saw it arrive in the file of the day it was
+         keyed). With >= instead of >, 137 are still lost. The column must move when the row changes:
+         UpdatedAt.
+      3. The source as of a day. The change log (D2) delivers 90 days of changes after the snapshot;
+         D6 holds them landed. The latest version of each order through day N is "the source as it
+         stood that night". Through day 15: 10,115 orders, the highest UpdatedAt 2025-01-15 17:59:00.
+         That is the watermark.
+      4. > against >=. Day 16 brings 16 changed orders (10,122 in all). WHERE "UpdatedAt" > watermark
+         reads 14 and misses 10077: it arrived in day 16's delivery with UpdatedAt 2025-01-15 17:59,
+         the same minute as 10073, which the day-15 run had already read. WHERE ... >= reads 16: 10077
+         and 10073 again. MERGE with the change condition: "MERGE 15" (10073 unchanged, not touched).
+         Run it again: it reads 1 row (the new watermark's own) and says "MERGE 0". The rule: >= plus
+         an idempotent MERGE. The change log plants the same tie at the boundaries of days 15/16, 40/41
+         and 65/66.
+      5. What no watermark sees. 10047 also arrives in day 16's delivery, but with UpdatedAt
+         2025-01-12 11:09 (Shipped): below the watermark, missed by > and by >=. After day 16 the
+         target differs from the source on exactly that row. One paragraph, and a pointer to Series 2's
+         late data episode.
+      6. The child table. Order Details has no UpdatedAt (its columns: OrderID, ProductID, UnitPrice,
+         Quantity, Discount). Order 10145 got three lines on day 20 (products 49, 56, 18); on day 21
+         product 18 was deleted; Orders.UpdatedAt for 10145 stayed 2025-01-20 09:03 until the order
+         shipped on day 25. Lines read "for orders changed since the watermark" miss the deletion until
+         day 25, and a MERGE that only inserts and updates keeps product 18 forever. The rule: load the
+         child through its parent, and REPLACE the parent's lines (delete that order's lines, insert the
+         current ones) inside the same transaction.
+      7. Store the watermark in a table of its own, written in the same transaction as the load, so a
+         failed run does not move it.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s): Orders (CreatedAt, OrderDate, UpdatedAt) for step
+    2; D2 (northwind_co_changes, 90 days after the 2024-12-31 snapshot) as landed in D6
+    (northwind_co_raw_s, installed THROUGH_DAY 90; the lesson's setup step can install it through day
+    15 and then 16), both by DataPallas. Planted in D2 for this lesson: the rows whose UpdatedAt equals
+    the previous watermark to the minute (days 15/16, 40/41, 65/66), the order keyed late, the deleted
+    line. In S: the 1.5% of orders keyed after their OrderDate.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S); "through day N" = the latest
+    version of each OrderID among D6's snapshot and d2-day-001 to d2-day-N batches, by _offset:
+      - S: 154 orders with CreatedAt after OrderDate, lag 1 to 10 days; an OrderDate watermark misses
+        154 with >, 137 with >=. 9816 (2024-12-10, keyed 2024-12-20), 9823, 9826, 9871 are in December.
+      - Through day 15: 10,115 orders, max UpdatedAt 2025-01-15 17:59:00 (order 10073, day 15).
+        Through day 16: 10,122; changed in day 16's batch: 16.
+      - Day 16: > 14 rows; >= 16 (ties 10073, 10077); MERGE 15; re-run reads 1, MERGE 0; target
+        against source after: 1 row differs (10047, UpdatedAt 2025-01-12 11:09, in day 16's batch).
+      - Ties at the boundaries over all 89 days: 4 (after days 15, 40, 65, and one in day 60's
+        redelivered rows, offset 4266, order 10436); rows arriving below the previous watermark: 45.
+      - 10145: lines created in d2-day-020 (49, 56, 18), product 18 deleted in d2-day-021; Orders
+        version created day 20 (UpdatedAt 2025-01-20T09:03), updated day 25 (2025-01-25T10:04).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - How to find the rows that changed since last time — 188,977 views over 5 questions.
+          "SQL Server row date last modified" (101,316)
+          "How to find last modified rows or records in a SQL table?" (39,255)
+          "What does "incremental load" mean?" (30,170)
+          "Delta Load - ETL process to identify updates" (3,758)
+        HERE: steps 2 and 3: a column that moves when the row changes, stored as a watermark; OrderDate
+        does not move, and 154 orders show it.
+      Left out: > against >= has no question in the survey; step 4 shows it on 10077. Change data
+      capture questions belong to Series 3.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), each with the result to expect:
+      1. Count the orders a nightly load on OrderDate never reads, those keyed after their OrderDate:
+         154 with >, 137 with >=. Find 9816 among them (ordered 2024-12-10, keyed 2024-12-20).
+      2. Build the source through days 15 and 16 from D6 and load day 16 above the watermark
+         (2025-01-15 17:59:00): > reads 14 and misses 10077; >= reads 16; MERGE 15; run it again:
+         "MERGE 0". The target then differs from the source on 1 row, 10047.
+      3. Do the same for day 41: watermark 2025-02-09 17:59:00; > 14, >= 16; the tie is 10265 and
+         10266; MERGE 15, then 0.
+      4. List order 10145's events in D6's Order Details and Orders: lines for products 49, 56 and 18
+         created on day 20, product 18 deleted on day 21, and the order's UpdatedAt unchanged
+         (2025-01-20 09:03) until day 25. Write the per-order replace that removes product 18 on the
+         first run after day 25.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:rerun
@@ -59,7 +143,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

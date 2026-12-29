@@ -8,7 +8,7 @@ import spock.lang.Stepwise
  * ║  KOANS — Data Warehousing · Series 1 · 20
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
- * Loading the Warehouse — From Northwind OLTP to fact_sales
+ * Loading the Warehouse, Then Proving It — Dimensions First, and a Reconciliation You Keep
  *
  * TODO — NOT A KOAN YET. Lives under src/koans/_todo/, which maven does not compile and zeus
  * does not see, so it cannot mislead anyone into thinking the exercise exists. MOVE IT into
@@ -34,6 +34,10 @@ import spock.lang.Stepwise
  *   AUTHOR — no scaffolding. They write the whole thing, graded on the result.
  *   RERUN — run it twice and assert the SECOND run changed nothing. This is the
  *     whole point: a single run cannot tell a correct load from a duplicating one.
+ *   EQUIVALENT — two queries/models must return the SAME result set. Assert the
+ *     ROWS, never the text of the SQL — that is what makes it gradeable at all.
+ *   DIAGNOSE — hand them something already broken and ask WHY. No fix required.
+ *     The habit this builds is noticing, which is the part nobody teaches.
  *
  * ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
  * GOAL: TODO — one sentence.

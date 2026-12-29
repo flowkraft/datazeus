@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series3/_00/EltPushDownKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6, the landed copy the ELT half starts from
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +25,115 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Production Data Flow (advanced) — "load a star schema, track changes, and re-run a whole month"
-      before:  (first in the series)
-      THIS:    ELT — Push the Transform Down into the Warehouse
-      after:   Building the Star Schema — SQLite → DuckDB and ClickHouse, Hands-On
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: decide, for one real transform, whether it runs in the pipeline on the way in (ETL) or in the
+    warehouse after the raw rows have landed (ELT), and back the decision with counts: rows that cross
+    the connection, pages the database reads, and what must be extracted again when a rule changes.
+    TEACHES, in this order: ETL and ELT are an answer to WHERE the transform runs, not two tools; the
+    same transform written both ways gives the same rows; what changes is what crosses the connection,
+    not what the source reads; pushing down buys set-based SQL, the warehouse's compute and a raw copy
+    you can transform again without going back to the source; it costs a warehouse bill and puts raw
+    data, personal columns included, where it may not be allowed to sit; most teams run the hybrid
+    (strip or mask on the way in, transform in the warehouse); the tools, named.
+    CORE: yes (curriculum `core: true`). It is the series' first decision, and the star load that comes
+    next is written as pushed-down SQL, so a reader who skips it loads the star without knowing why.
+    BUILDS ON: the episode on what a pipeline is (it only NAMED the two shapes; the decision was moved
+    here on purpose), the staging episode (land raw before transforming), the transform-with-SQL episode
+    (the same WebOrders reshaping), the idempotency episode (both versions must be safe to re-run), and
+    the Series 1 project, whose landed copy the learner may already have.
+    LEAVES OUT: writing the in-warehouse transforms as tested, versioned models, and the bronze/silver/
+    gold names (Transforming Data with dbt (Analytics Engineering)); warehouse engines, compute pricing and
+    columnar storage (Data Warehousing); what to do to the personal columns themselves (this course's
+    personal-data episode in Series 2); where the connection's credentials live (Data Ops, Series 1).
+
+    THE PLAN:
+      1. The situation: the web shop sends each order as a JSON payload. Show WebOrders row 1 (WebOrderID
+         1, order 17, "WEB-17", five items, one price sent as "19,96"). 2,765 payloads, 846,921 bytes of
+         text, 129 heap pages in PostgreSQL.
+      2. ETL, the transform in the pipeline: SELECT the payloads (2,765 rows cross the connection), parse
+         them in the pipeline's own code with the rules the transform-with-SQL episode set (253 quantities
+         sent as text, 293 prices sent as text with a decimal comma, 2 payloads cut short in transit:
+         WebOrderIDs 547 and 2180, orders 3652 and 8535; 6 with an empty items list), then write the
+         6,898 lines back across the connection.
+      3. ELT, the transform in the warehouse: land the payloads raw first (D6, northwind_co_raw_s.
+         WebOrders: every column text, the 2,765 snapshot rows plus 252 from the change log), then ONE
+         INSERT ... SELECT with the same rules in SQL. 6,898 lines written, 0 rows across the connection.
+         EXPLAIN (ANALYZE, BUFFERS): a sequential scan of WebOrders, 129 pages, 2 rows removed by the
+         "is this valid JSON" filter.
+      4. Same answer both ways, proved: all 6,898 lines match Order Details on (OrderID, ProductID) with the
+         same quantity, price and discount. Order Details holds 6,919 lines for the 2,765 web orders; the 21
+         the payloads cannot give (4 in the two cut-short payloads, 17 behind the six empty item lists) are
+         missing from BOTH versions. Web net revenue from the payloads: 4,109,594.99; from Order Details:
+         4,122,792.96.
+      5. Push down a question, not only a transform: monthly web revenue. In the pipeline: 2,765 rows out,
+         summed in code. Pushed down: 61 rows back (2020-01 to 2025-01; the last month holds one order of
+         2024-12-31 keyed 2025-01-03). The database reads the same 129 pages either way. Say in one line
+         that "pushdown" in a Parquet reader or Spark means something else (a filter that skips files) and
+         is Data Warehousing's.
+      6. A rule changes: the discount is now sent as "15%". ELT re-runs the SQL over the landed copy:
+         0 rows extracted again from the shop's database. ETL goes back to the source for all 2,765, and
+         the source may have changed since (D2 shows payloads still arriving, then stopping after day 70).
+      7. The cost side, on the same table: ClientIP is filled on all 2,765 payloads, and D6 lands it in
+         the warehouse with the rest. A rule "IP addresses never leave the shop" decides that column's
+         shape: dropped on the way in, everything else transformed in the warehouse. The warehouse
+         bill is named, not measured (no warehouse here charges by the query).
+      8. The decision as three questions: does a rule forbid the raw data landing; will the rules change
+         and need re-running over history; is the warehouse the cheaper place to compute. Then the tools,
+         one line each, named not taught: dbt (the T as SQL files run inside the warehouse; usual because
+         it made in-warehouse transforms reviewable and testable), Fivetran and Airbyte (the E and L as a
+         service; usual because extraction connectors are commodity work), Spark (the T outside the
+         warehouse; usual when the data is too big or too unstructured for the warehouse to take raw).
+
+    THE DATA — WHICH, AND HOW. D1-S northwind_co_s.WebOrders (installed by DataPallas's academy install:
+    Payload is JSON stored as text) with Order Details as the truth to reconcile to; D6-S
+    northwind_co_raw_s.WebOrders as the landed side, installed by the lesson's setup step
+    (academy-northwind-co-raw-install.groovy, SCALE=S, THROUGH_DAY=90), or the learner's own Series 1
+    project output. Planted for this lesson: the payload defects of Company S (text quantities, decimal-
+    comma prices, missing ship_to, two payloads cut short).
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - WebOrders: 2,765 rows, 2,765 distinct orders, all Channel 'Web'; Payload 846,921 bytes in all;
+        relpages 129. ClientIP filled on 2,765.
+      - Valid JSON: 2,763; not JSON: 2 (WebOrderID 547 / order 3652, WebOrderID 2180 / order 8535).
+        Empty items list: 6 (orders 1211, 5001, 6601, 6683, 7700, 8202).
+      - Items: 6,898 from 2,757 orders. qty as a JSON string: 253. unit_price as a string: 293, every
+        one with a decimal comma. Payload keys: ship_to missing on 111, present but null on 34.
+      - Pushed-down INSERT ... SELECT: Seq Scan on WebOrders, rows 2,763, Rows Removed by Filter 2,
+        Buffers shared hit=129; 6,898 rows inserted; 6,898 matched Order Details exactly, 0 unmatched.
+      - Order Details for web orders: 6,919 lines. Lines of the two cut-short orders: 4; of the six empty
+        ones: 17.
+      - Web net revenue (line rounded to the cent): payloads 4,109,594.99; Order Details 4,122,792.96.
+      - Monthly web revenue: 61 months.
+      - D6 raw WebOrders: 2,765 rows _op 'r' (the snapshot) and 252 _op 'c' (change log days 1-70); its
+        columns include ClientIP, plus _op, _offset, _batch_id, _source_file, _loaded_at.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Which is better, ETL or ELT, as if one were simply newer — 29,594 views over 3 questions.
+          "Which is better, ETL or ELT?" (15,291)
+          "What are the arguments in favor of using ELT process over ETL?" (14,195)
+          "Load BQ tables using python client libraries in Data Warehouse. Need Cost analysis. ETL vs
+           ELT" (108)
+        HERE: steps 4 to 8. Same 6,898 lines both ways; the difference is rows moved, re-run cost and
+        the ClientIP column. "Better" is a property of the requirement, not of the shape.
+      - A loop over rows in the application against one set-based statement in the database — 181,532
+        views over 1 question.
+          "Bulk Insert into Oracle database: Which is better: FOR Cursor loop or a simple Select?"
+           (181,532)
+        HERE: step 2 against step 3: 6,898 single-row writes from the pipeline, or one INSERT ... SELECT.
+      Left out: "What is a staging table?" (87,223) is the staging episode's; "What is the difference
+      between "predicate pushdown" and "projection pushdown"?" (28,156) is a reader skipping data, Data
+      Warehousing's Parquet episode, and step 5 says so in one line.
+
+    YOUR TURN, on PostgreSQL (psql or CloudBeaver), on northwind_co_s.WebOrders:
+      1. Count the payloads that are not valid JSON. Expect 2 (WebOrderIDs 547 and 2180).
+      2. Write the pushed-down INSERT ... SELECT that turns the payloads into order lines in a table of your
+         own, with the transform-with-SQL episode's rules. Expect 6,898 lines, every one equal to its Order
+         Details line on (OrderID, ProductID), quantity, price and discount.
+      3. Write monthly web revenue as one pushed-down query. Expect 61 rows; EXPLAIN (ANALYZE, BUFFERS)
+         shows 129 pages read, the same as a plain SELECT of all 2,765 payloads.
+      4. Explain the gap between web revenue from the payloads (4,109,594.99) and from Order Details
+         (4,122,792.96). Expect 13,197.97, exactly the 21 Order Details lines behind the 8 payloads that
+         were cut short or empty.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:choose
@@ -58,7 +156,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

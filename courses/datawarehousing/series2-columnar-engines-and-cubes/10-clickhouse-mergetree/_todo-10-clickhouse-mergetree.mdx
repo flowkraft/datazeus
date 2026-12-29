@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series2/_10/ClickhouseMergetreeKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's
+                                                entry (fit: MISSING, and why)
+      datasets/scripts/academy-northwind-co-install.groovy   its ClickHouse section: every table a
+                                                MergeTree ordered by its primary key, inserts of 20,000 rows
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +27,133 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Columnar Engines & Cubes (intermediate) — "make queries fast with columnar engines and cubes"
-      before:  DuckDB — An Embedded Analytical Warehouse, Hands-On
-      THIS:    ClickHouse & MergeTree — Columnar at Scale, Hands-On
-      after:   Partitioning, Sort Keys & Data Skipping — Read Less, Answer Sooner
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: predict how a server-side columnar table will be laid out on disk from its sort key and
+    the way it is loaded (how many parts, how many granules), and which filters that key lets the
+    engine skip.
+    TEACHES, in this order: the second step of the series' ladder, a server that owns its local
+    disks, so many users can write and read at once (what the in-process engine could not); a
+    MergeTree insert writes an immutable sorted part, and parts are merged later in the
+    background; the sort key (ORDER BY) is the primary key, and it is an order, not a uniqueness
+    rule; granules (8,192 rows by default) and the sparse primary index, one entry per granule;
+    a filter on the key reads the granules that can hold it, a filter on another column reads
+    them all unless the column is in the key, in a partition, or in a data-skipping index; many
+    small inserts make many parts.
+    CORE: yes. The commonest server engine of this shape, and the model for the episodes on
+    partitioning and on storage and compute separated.
+    BUILDS ON: the columnar storage episode (column chunks); the Parquet episode (min/max per
+    block, sorting before writing: a part is the same idea, managed by a server); the DuckDB
+    episode (one writer at a time, the limit this step removes).
+    LEAVES OUT: partitions as a design decision (the next episode); aggregating materialized views
+    and projections (Series 3, ClickHouse computing totals at insert time); sharding and
+    replication (Series 3, billions of rows); running the server (Data Ops).
+
+    THE STATE OF THE DATA, SAID FIRST. This episode is about ClickHouse, so it runs on ClickHouse;
+    PostgreSQL is the row-store side it is compared with. ClickHouse is not installed anywhere the academy has
+    measured. The install script takes ClickHouse but has never run against it: no part, merge or
+    granule below has been seen. Every ClickHouse figure in this brief is ARITHMETIC from the
+    script's settings and from row counts measured on PostgreSQL; the lesson cannot quote one as
+    observed until Company M (or L) is installed on ClickHouse and checked in system.parts.
+
+    THE PLAN
+      1. Why a server: the DuckDB episode's lock (a second process cannot open the file while one
+         writes). A team loading all day and querying all day needs one process that owns the
+         disks and serves everybody: ClickHouse is that, columnar underneath.
+      2. The table the install script writes: ENGINE = MergeTree ORDER BY the table's primary key,
+         Orders by (OrderID), Order Details by (OrderID, ProductID). The script's own comment:
+         ClickHouse keeps no unique keys; ordering is what its primary key does.
+      3. Parts. The script inserts 20,000 rows per INSERT, one part each. Arithmetic: Company S,
+         Orders 10,000 rows -> 1 part, Order Details 25,233 -> 2; Company M, Orders 100,000 -> 5,
+         Order Details 250,834 -> 13; the curriculum's L figures, about 50 and 126. Background
+         merges fold them into fewer, larger parts; OPTIMIZE ... FINAL forces it. At S there is
+         nothing to merge, which is why the episode wants M or L.
+      4. Granules and the sparse index. A part is cut into granules of 8,192 rows; the primary
+         index keeps one entry (the first key) per granule. M's Orders merged into one part: 13
+         granules; Order Details 31 (unmerged, its 13 parts would hold 38: twelve parts of 20,000
+         rows at 3 granules, one of 10,834 at 2). L, per the curriculum:
+         about 300 granules of lines.
+      5. What the key skips, on M's real IDs. M's order IDs run 1 to 100,000 without a gap, and
+         OrderDate never goes down as OrderID goes up (0 of 100,000 rows). June 2024 is 1,916
+         orders, IDs 85,700 to 87,615, with no other month's order inside that range. So a filter
+         WHERE OrderID BETWEEN 85700 AND 87615 reads 1 granule of 13 (rows 81,921 to 90,112,
+         dates 2024-04-02 to 2024-08-10). A filter on OrderDate reads all 13: the date is not in
+         the key. A minmax data-skipping index on OrderDate, or the date leading the key, gives
+         the 1 of 13 back. That decision is the next episode's.
+         PostgreSQL beside it, measured: M's Orders primary key is a B-tree with an entry for
+         every row, 276 pages for 100,000 orders; the same OrderID range is an index-only scan of
+         8 pages, and the OrderDate filter, with no index on the date, reads all 2,352 pages of
+         the table. A dense index of 100,000 entries against a sparse one of 13.
+      6. Duplicates are kept. Run one 20,000-row INSERT twice and the table holds both copies,
+         because the key is an order. ReplacingMergeTree removes them at merge time only, so a
+         query must still say FINAL or deduplicate. One line; deduplicating a feed is ETL &
+         Data Pipelines'.
+      7. Small inserts. One part per INSERT: a loader that inserts Company S's 10,000 orders one
+         at a time makes 10,000 parts before any merge (arithmetic), and ClickHouse refuses
+         inserts once a partition has too many. Batch the loads, as the script does.
+      8. Mainstream, a line each: ClickHouse became the usual open-source analytical server
+         because MergeTree loads fast and skips by sort key; Apache Druid and Apache Pinot serve
+         the same shape for real-time dashboards; Redshift is the managed columnar cluster. Named,
+         not taught.
+
+    THE DATA — WHICH, AND HOW. Curriculum source: Company L on ClickHouse (fit MISSING). What exists:
+    Company S and M in the PostgreSQL install (northwind_co_s, northwind_co_m: Orders, Order
+    Details), and the install script's ClickHouse settings (MergeTree, ORDER BY primary key,
+    batches of 20,000). When ClickHouse is installed, the lesson runs on M or L and reads
+    system.parts and EXPLAIN indexes = 1.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scales S and M):
+      - S: Orders 10,000 (IDs 1 to 10,000), Order Details 25,233.
+      - M: Orders 100,000 (IDs 1 to 100,000, no gap), Order Details 250,834. OrderDate in OrderID
+        order: never decreasing (0 rows). June 2024: 1,916 orders, IDs 85,700 to 87,615, 0 orders
+        of another month in that range, 4,782 lines. Rows 81,921 to 90,112 by OrderID (granule
+        10 by arithmetic) span 2024-04-02 to 2024-08-10.
+      - M: 3 statuses, 4 channels, 21 ship countries (the low-cardinality columns the compression
+        episode comes back to).
+      - PostgreSQL, M Orders: 2,352 pages; "Orders_pkey" 276 pages. OrderID 85,700 to 87,615:
+        index-only scan, 8 buffers, 1,916 rows. OrderDate in June 2024: sequential scan, 2,352
+        buffers, 98,084 rows removed by the filter.
+      - Not measured, arithmetic only: parts (S 1 and 2, M 5 and 13, L about 50 and 126 per the
+        curriculum), granules (M 13 and 31, L about 300), granules read for any filter, merge
+        behaviour, the too-many-parts refusal. ClickHouse has never run on this data.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Parts, partitions and granules: what each one is — 53,556 views over 4 questions.
+          "Understanding clickhouse partitions" (19,547)
+          "How to understand part and partition of ClickHouse?" (13,582)
+          "How understand the granularity and block in ClickHouse?" (13,350)
+          "What is the actual use of partitions in clickhouse?" (7,077)
+        HERE: steps 3 and 4. A part is one INSERT's sorted output, a granule 8,192 rows of a part;
+        partitions are named and left to the next episode.
+      - A primary key that does not keep rows unique — 41,835 views over 2 questions.
+          "How to create primary keys in ClickHouse" (21,174)
+          "How to avoid duplicates in clickhouse table?" (20,661)
+        HERE: steps 2 and 6, the install script's own sentence, and the batch inserted twice.
+      - Many small inserts — 20,506 views over 1 question.
+          "Multiple small inserts in clickhouse" (20,506)
+        HERE: step 7, one part per INSERT.
+      - Skipping on a column that is not the key — 7,384 views over 1 question.
+          "Clickhouse: how to use `Data Skipping Indexes` and `Manipulations With Data Skipping Indices` features in clickhouse?" (7,384)
+        HERE: step 5, OrderDate against OrderID on M.
+      Left out: joins in ClickHouse ("How make JOIN table in ClickHouse DB faster?", 16,984): the
+      star against one big table episode. Column types such as floats (3,967): the compression
+      episode.
+
+    YOUR TURN. Tasks 1 and 2 in PostgreSQL (CloudBeaver or psql) on Company M, measured; task 3 is
+    arithmetic on what task 1 returns; task 4 waits for ClickHouse. Each gives the result to expect:
+      1. June 2024 on M's Orders, twice, under EXPLAIN (ANALYZE, BUFFERS): WHERE "OrderID" BETWEEN
+         85700 AND 87615 is an index-only scan of 8 buffers for 1,916 rows; WHERE "OrderDate" in
+         June 2024 is a sequential scan of 2,352 buffers, 98,084 rows removed by the filter, the
+         same 1,916 orders.
+      2. The size of the dense index: "Orders_pkey" is 276 pages for 100,000 entries
+         (pg_relation_size / 8192). A sparse index of one entry per 8,192 rows would hold 13.
+      3. Which granule June 2024 would sit in: number the orders by OrderID (row_number), take the
+         first and last June order (rows 85,700 and 87,615), and divide by 8,192: both fall in
+         granule 10, counting from 0 (rows 81,921 to 90,112, dates 2024-04-02 to 2024-08-10), so
+         1 of 13. Arithmetic, labelled so.
+      4. When ClickHouse is installed: the same two filters under EXPLAIN indexes = 1, then a
+         minmax skipping index on OrderDate, then system.parts after a load in batches of 20,000.
+         Expected by arithmetic, not measured: 1 of 13 granules, 13 of 13, 1 of 13 again; 13
+         parts of Order Details before OPTIMIZE ... FINAL, 1 after, 31 granules.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:complete
@@ -59,7 +176,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with the result to expect. */}
 
 TODO
 

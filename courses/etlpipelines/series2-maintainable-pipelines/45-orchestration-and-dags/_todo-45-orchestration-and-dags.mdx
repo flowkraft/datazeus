@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_45/OrchestrationAndDagsKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comment above it, ADDED 2026-12-29 (owner): the three
+                                             orchestrators, and A RUN PROCESSES A DATE WINDOW)
+      datasets/scripts/academy-northwind-co-install.groovy   the tables and their keys (the graph)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +27,124 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  Cross-Database Pipelines — Northwind PostgreSQL → ClickHouse
-      THIS:    Orchestration & DAGs — Dependencies, Not a Pile of Cron Entries
-      after:   Project — One Job That Loads Five Tables in the Right Order
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: express a pipeline as tasks with dependencies (a DAG) instead of cron jobs spaced out in
+    time, run it for a given date window so any day can be re-run safely, and re-run one failed
+    task without redoing or losing the rest; demonstrated as a Rundeck job.
+    TEACHES, in this order:
+      - Chaining by clock ("Orders at 02:00, lines at 02:30") encodes a dependency as a guess about
+        duration. When the first job runs late or fails, the second runs anyway.
+      - A DAG: tasks are nodes, "needs" is an edge, no cycles. Tasks with no path between them can
+        run at the same time. The graph comes from the keys (the load order episode).
+      - A RUN PROCESSES A DATE WINDOW. A run is not "load whatever is new now"; it is "load
+        2024-12-23", the window it was scheduled for. The date is a parameter of the run, never
+        now(). That is what makes a re-run of one day safe and a backfill possible.
+      - Re-run the failed task for the same window; the tasks that succeeded stay done.
+      - The three orchestrators people meet, named in one line each and not taught.
+    CORE: the series project runs as one of these, and every later series assumes it.
+    BUILDS ON: the load order episode (the graph), the late data episode (the day a late row
+    belongs to), ETL Fundamentals' idempotency episode (a window reloaded twice) and its from-script-to-
+    scheduled-job episode (the single job this replaces).
+    LEAVES OUT: choosing and running the scheduler itself, cron against systemd against an
+    orchestrator (Data Ops, as the track's excludes say); reprocessing many windows at once (the
+    backfills episode in Loading at Production Volume, which uses this episode's window);
+    monitoring and alerting (Data Ops).
+
+    THE PLAN:
+      1. The cron chain, and the night it breaks. Two jobs spaced 30 minutes apart, each loading
+         "whatever is new since last time". The target holds everything up to 2024-12-22: 9,919
+         orders, 25,029 lines. On the night of 2024-12-23 the orders job loads 12 orders; the lines
+         job fails. Next night, re-run: the orders job finds 0 new orders (they are already in),
+         the lines job reads only new orders, and the 28 lines of 2024-12-23 are never loaded.
+      2. The graph, from the keys (the load order episode's layers), drawn as a DAG:
+           reference: Region -> Territories -> EmployeeTerritories
+           products:  Categories, Suppliers -> Products
+           parties:   Customers, Employees, Shippers
+           all join at Orders -> Order Details, Invoices, CourierConfirmations, StockMovements
+         The branches with no path between them run side by side; Orders waits for the ones it
+         needs; the four tables after Orders fan out. A chain would put all of it in one line.
+      3. A RUN PROCESSES A DATE WINDOW (the owner's fold-in, as a real step). The run for
+         2024-12-23 processes rows keyed from 2024-12-23 00:00 up to 2024-12-24 00:00, and it is
+         started after the window closes (02:00 on 2024-12-24). On Company S that window holds:
+         12 orders (freight 591.26), 28 order lines, 10 invoices, 21 status changes, 19 stock
+         movements, 4 web orders, 11 order updates, 0 courier confirmations, 0 customer or product
+         changes. Every task receives the window as its parameter; none of them asks the clock.
+      4. Which column defines the window is a decision: the time the row reached the system
+         (CreatedAt), not the business date. The 2024-12-24 window therefore holds order 9871,
+         dated 2024-12-17 (the late data episode queues 2024-12-17 for reprocessing), alongside
+         9933 to 9938.
+      5. The safe re-run, measured: the windowed tasks delete what belongs to 2024-12-23 and insert
+         it again. Run for 2024-12-23 from the 12-22 state: 9,931 orders, 25,057 lines, freight
+         for the window 591.26. Run it again: 9,931 and 25,057. Fail the lines task on the first
+         attempt, re-run only that task for the same window: 25,057, nothing missing.
+      6. Airflow calls the window the logical date and the data interval: the run labelled
+         2024-12-23 covers that day's interval and starts when it ends. The idea is the same in
+         every orchestrator; Airflow gave it the names people search for.
+      7. The three orchestrators, one line each, named and not taught:
+           Airflow   the incumbent: DAGs written as Python, a scheduler, a web UI, a large library
+                     of operators for every system.
+           Dagster   built around the data a step produces (assets) rather than the task that ran,
+                     so the graph is of tables, which is what this episode drew.
+           Prefect   plain Python functions turned into flows, with less ceremony to start.
+         Each runs the graph of step 2 for the window of step 3; none decides the window's column
+         or makes a task idempotent.
+      8. The demonstration, in Rundeck (the tool this course already uses): one job,
+         "northwind-nightly", with an option `date`; the 02:00 schedule leaves it empty and the
+         first step sets it to yesterday; a person can type 2024-12-23. Each branch is a job
+         reference run in parallel; Orders runs after them; the four fact tables run in parallel
+         after Orders. "Run again" with date 2024-12-23 is the safe re-run of step 5.
+      9. The pipeline as one command taking the window, `--date 2024-12-23`, printing one line per
+         task and exiting non-zero if any task failed. Rundeck calls that command; so would any
+         orchestrator. The exit code is how the scheduler knows step 1's failure happened.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s), installed by DataPallas: Region, Territories,
+    EmployeeTerritories, Categories, Suppliers, Products, Customers, Employees, Shippers, Orders,
+    Order Details, Invoices, CourierConfirmations, StockMovements; windows by CreatedAt (and by
+    the date column each table has). Target: a scratch schema preloaded up to 2024-12-22.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Window 2024-12-23: orders keyed 12 (and 12 by OrderDate), freight 591.26; lines 28;
+        invoices dated that day 10; courier confirmations 0; status changes 21; stock movements
+        19; web orders 4; orders updated 11; customer and product changes 0.
+      - Window 2024-12-24 includes 9871 (dated 2024-12-17) and 9933 to 9938.
+      - Target through 2024-12-22: 9,919 orders, 25,029 lines. "Whatever is new" with the lines
+        task failing, then re-run: 12 orders in, 0 found on re-run, 28 lines missing. Windowed
+        delete-then-insert for 2024-12-23, twice: 9,931 and 25,057 both times.
+      - Not measured: the Rundeck job itself (built in the lesson; its parallel branches and job
+        references were not run for this brief); Airflow, Dagster and Prefect were not run (named
+        only, as the curriculum asks).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Which date a run is for, and running past dates — 473,061 views over 5 questions.
+          "execution_date in airflow: need to access as a variable" (190,599)
+          "For Apache Airflow, How can I pass the parameters when manually trigger DAG via CLI?" (154,097)
+          "How to prevent airflow from backfilling dag runs?" (66,719)
+          "Airflow backfill clarification" (49,400)
+        HERE: steps 3, 6 and 8; the window is the run's parameter, 2024-12-23 typed by hand.
+      - Expressing dependencies and parallel branches — 344,339 views over 5 questions.
+          "Running airflow tasks/dags in parallel" (115,529)
+          "Airflow depends_on_past explanation" (74,435)
+          "How to Trigger a DAG on the success of a another DAG in Airflow using Python?" (73,983)
+          "How to set dependencies between DAGs in Airflow?" (57,501)
+        HERE: step 2; the edges come from the keys, the parallel branches from the missing edges.
+      - Re-running one failed task — 71,115 views over 1 question.
+          "How to restart a failed task on Airflow" (71,115)
+        HERE: steps 1 and 5; safe only because the task reloads its window.
+      Left out: backfilling many windows (the backfills episode); installing and operating a
+      scheduler (Data Ops).
+
+    YOUR TURN (in PostgreSQL, CloudBeaver or psql, on the installed Company S; expected results
+    measured):
+      1. Count what the 2024-12-23 window holds, one query per table, using CreatedAt for Orders
+         and the lines of those orders. Expect 12 orders, freight 591.26, and 28 lines.
+      2. In your own schema, copy Orders and Order Details up to 2024-12-22 (expect 9,919 and
+         25,029), then write the window load for 2024-12-23 as delete-then-insert inside one
+         transaction. Run it twice. Expect 9,931 and 25,057 after each run.
+      3. Write the "whatever is new" version instead (insert orders not yet present, then lines of
+         orders inserted in this run), stop it after the orders, run it again. Expect 0 new orders
+         on the second run and 28 lines still missing (25,029 instead of 25,057).
+      4. List the orders in the 2024-12-24 window whose OrderDate is earlier. Expect one: 9871,
+         dated 2024-12-17, the window the late data episode reprocesses.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:process:tool
@@ -59,7 +167,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

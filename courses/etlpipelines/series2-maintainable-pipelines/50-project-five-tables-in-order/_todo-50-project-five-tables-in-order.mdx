@@ -15,8 +15,11 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_50/ProjectFiveTablesInOrderKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comment above it: dimensions before facts, a gate before
+                                             either, a dead-letter path)
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6, the raw copy the job reads (snapshot and day batches)
+      datasets/scripts/academy-northwind-co-changes.groovy       D2, day 45's planted bad load
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,20 +28,114 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  Orchestration & DAGs — Dependencies, Not a Pile of Cron Entries
-      THIS:    Project — One Job That Loads Five Tables in the Right Order
-      after:   (last in the series)
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-    THIS IS THE SERIES PROJECT — not a new subject. Everything in the series,
-    applied once, graded by a number the reader can check by hand.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: build one job that loads Customers, Products, Employees, Orders and Order Details in the
+    right order for a given batch, with a quality gate in front, a dead-letter table for what fails,
+    a summary that proves received = loaded + dead-lettered, and the same result when run twice.
+    TEACHES, in this order (nothing new; the series, assembled):
+      - The job takes its batch as a parameter (the orchestration episode's window).
+      - Shape check, then the gate, then dimensions, then facts (the schema drift, quality gate
+        and load order episodes).
+      - Rows that fail go to dead letters with a reason; an order fails whole, with its lines.
+      - Every run prints its equation and matches the source's own count where there is one.
+      - Run it twice: same target, same dead letters.
+    CORE: the series project; the core path ends here with something built.
+    BUILDS ON: every episode of this series by subject: the scripted pipelines and parameterised
+    jobs episodes (the job), schema drift and data quality gates (the checks), deduplication (one
+    row per key), late data (the inferred member), errors and dead letters (the path for failures),
+    surrogate keys and load order (the order), orchestration (the batch window).
+    LEAVES OUT: loading the star with Type 2 history and backfilling months (Loading at Production
+    Volume); scheduling and alerting (Data Ops).
+
+    THE PLAN:
+      1. The source is the raw copy (D6, northwind_co_raw_s): every table as text with _op,
+         _offset, _batch_id and _source_file. Batch 'snapshot' is Company S (Customers 120,
+         Products 80, Employees 29, Orders 10,000, Order Details 25,233); then one batch per
+         arrival day of the change log ('d2-day-001', 'd2-day-002', ...), as landed. The job's one
+         parameter: the batch.
+      2. Run 1, batch 'snapshot'. Shape check (the five tables' columns as expected), the gate
+         (range, referential, unique and domain checks), then Customers, Products, Employees (in
+         one statement: employees 28 and 29 report to each other), then Orders, then Order
+         Details. Loaded: 120, 80, 29, 10,000, 25,233. Dead letters: 0. The gate finds nothing in
+         S, which is expected and proves nothing. The quality gate episode's Shipped-without-
+         ShippedDate rule is for nightly batches; on the historical snapshot its 188 rows are
+         recorded once as a known issue, not dead-lettered.
+      3. The web feed through the same path: WebOrders' 2,765 payloads parsed into lines; 8 go to
+         dead letters (547 and 2180 not JSON; 126, 917, 1446, 1475, 1824, 2052 with no items);
+         2,765 = 2,757 + 8. The lines that parse agree with Order Details: 6,898, 4,109,593.57.
+      4. Runs for 'd2-day-001' to 'd2-day-044', each applying creates, updates and deletes by key.
+         The gate holds back nothing on these days. Order 10178's create arrives twice on day 24
+         with the same event id: loaded once. Order 10242 is deleted on day 33 with its 3 lines.
+         After day 44: Orders 10,329, Order Details 26,073, Customers 122 (ELMFI, RIVE2 added),
+         Products 80, Employees 29.
+      5. Run for 'd2-day-045', the planted bad load. Received: 1 customer, 10 order creates, 12
+         order updates, 18 lines. Customers first: KEST5 loads, so its order 10331 (which arrived
+         before it) finds it. The gate fails 4 rows: 10330 (a second create for an order created
+         the day before for GOLDE), 10334 (a line with Quantity -25), 10338 (customer ALPIX,
+         unknown), 10279 (Status 'shipped '). Policy: an order fails whole, with its lines.
+         Orders: 10 received = 7 loaded + 3 dead letters (10330, 10334, 10338). Lines: 18 = 14 +
+         4 (10334's 3, 10338's 1). Updates: 12 = 11 + 1. After day 45: Orders 10,336, Order
+         Details 26,087, Customers 123.
+      6. Match the source's own count. The control total for 2025-02-14 (sent 2025-02-15 02:00)
+         says 10 orders, 19 lines, 9,783.85. Loaded for that day: 7 orders, 14 lines, 9,149.80.
+         The difference, row by row: 10332 (keyed that day, delivered on day 48: 1 line, 841.62),
+         10334 (dead letter: 3 lines, -250.91), 10338 (dead letter: 1 line, 43.34). 9,149.80 +
+         841.62 - 250.91 + 43.34 = 9,783.85. 10330 is not in the control at all: it was keyed the
+         day before. The summary prints this reconciliation; an unexplained difference exits
+         non-zero.
+      7. Run 'd2-day-045' again: Orders 10,336, Order Details 26,087, Customers 123, the same 4
+         dead letters (not 8). The window's delete-then-insert and the dead letters keyed by event
+         are what make it so.
+      8. The consequence the next day: day 46 cancels order 10334 (2025-02-15 09:30), an order the
+         job dead-lettered. The update has no row to apply to; it goes to dead letters with reason
+         "parent in dead letters", and is replayed with 10334 if 10334 is ever fixed.
+      9. What the job prints, per run: batch, per table received / loaded / dead-lettered, the
+         control-total reconciliation where the source sent one, and the exit code.
+
+    THE DATA — WHICH, AND HOW. D6 (northwind_co_raw_s), installed with the datasets: the snapshot
+    batch and the d2-day-NNN batches; _control holds the source's daily totals. D2
+    (northwind_co_changes_s) is the same log before landing, for checking. D1-S (northwind_co_s)
+    WebOrders and Order Details for step 3.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - D6 snapshot: Orders 10,000, Order Details 25,233, Customers 120 (op 'r').
+        d2-day-045: Orders c 10, u 12; Order Details c 18; Customers c 1.
+      - Days 1 to 44: 330 orders created, 844 lines created, 1 order deleted (10242, day 33) with
+        3 lines, 1 more line deleted (10145, product 18, day 21); 2 new customers. No negative
+        quantity, unknown status or unknown customer before day 45; 10178 delivered twice on
+        day 24 (same event id), an update to 10240 twice on day 38.
+      - Day 45 under the gate, and the counts after it, as in step 5.
+      - Control for 2025-02-14: 10 / 19 / 9,783.85 (net of discount); per-order amounts as in
+        step 6; loaded 7 orders 9,149.80.
+      - Web feed: 2,765 received, 2,757 parsed, 8 dead letters; 6,898 lines, 4,109,593.57.
+      - Not measured: the job's own run time and the learner's job code (written in the lesson).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Loading related tables in the wrong order — 241,661 views over 3 questions.
+          "insert or update on table violates foreign key constraint" (204,230)
+          "How to use BULK INSERT when rows depend on foreign keys values?" (21,290)
+          "How do I split flat file data and load into parent-child tables in database?" (16,141)
+        HERE: steps 2 and 5; KEST5 before 10331 inside one batch.
+      - One bad row stops the batch — 79,154 views over 2 questions.
+          "How to ignore errors with psql \copy meta-command" (54,558)
+          "skip bad record in redshift data load" (24,596)
+        HERE: step 5; 4 rows fail, 7 orders load, and the dead letters say why.
+      - The design of a load from transaction tables into a warehouse — 9,291 views over 1 question.
+          "best ETL design to transfer transaction tables records into the data-warehouse" (9,291)
+        HERE: the job as a whole, steps 1 to 9.
+
+    YOUR TURN (in PostgreSQL, CloudBeaver or psql, on the installed datasets; expected results
+    measured):
+      1. From the raw copy, count batch d2-day-045 by table and operation. Expect Orders 10
+         creates and 12 updates, Order Details 18 creates, Customers 1 create (KEST5).
+      2. Write the four gate checks as queries over that batch, with Customers and Orders taken
+         as they stood after day 44 plus the batch's own new customer. Expect exactly 10330,
+         10334 (product 32, Quantity -25), 10338 (ALPIX) and 10279 ('shipped ').
+      3. Sum the batch's lines for the orders keyed 2025-02-14 that pass the gate. Expect 7
+         orders, 14 lines, 9,149.80; then add 10332, 10334 and 10338 from the log and reach the
+         source's control total, 9,783.85.
+      4. Find what day 46 does to an order you dead-lettered. Expect order 10334 cancelled at
+         2025-02-15 09:30.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
@@ -61,7 +158,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

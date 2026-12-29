@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series1/_10/StarSchemaForAnalyticsKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header (the four-track
+                                                star boundary), and this episode's entry
+      datasets/scripts/academy-northwind-co-dw-install.groovy   D5: the fact, its five dimensions, SCD2
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +26,116 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Warehousing Fundamentals (beginner) — "build a warehouse, load it, and prove it matches the source"
-      before:  Warehouse, Lake & Lakehouse — What Each One Actually Is
-      THIS:    The Star Schema from the Query Side — Why Analysts Like It
-      after:   Facts, Dimensions & Grain in Practice — Reading Someone Else's Warehouse
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: given a star schema somebody else designed, write any "measure by attribute" question as
+    one query of the same shape (the fact, one join per dimension asked about, a GROUP BY), join on
+    the surrogate keys and never on the natural ones, and say why that shape is the reason analysts
+    ask for a star.
+    TEACHES, in this order: the shape, on the real star (one fact in the middle, five dimensions
+    round it, nothing joined to anything but the fact); the one query pattern, run four times on
+    four questions; what the source needed for the first of them, side by side; the measures that are
+    already computed on the line (gross_amount, net_amount), so nobody re-types the discount
+    arithmetic; the surrogate key, met as a reader: the star joins each line to the customer AS THEY
+    WERE, and the two ways to undo that by accident (joining on customer_id, filtering is_current);
+    no foreign keys declared, and none missing.
+    CORE: yes. Every episode of this course that queries a star writes this query shape.
+    BUILDS ON: the OLTP vs OLAP episode (the second copy, shaped for reading); Learn SQL's joins and
+    GROUP BY (used, not taught).
+    LEAVES OUT: designing the star, its grain, SCD types, star vs snowflake (Data Modeling, Series 3);
+    how the surrogate keys get assigned (the loading episode of this series); facts at other grains
+    (the facts, dimensions and grain episode); the star against one wide table, measured (Series 2's
+    star vs one big table episode).
+
+    THE PLAN:
+      1. The request: "2024 revenue by category by month, by country, by shipper, by sales rep." Four
+         questions in one email. Open northwind_co_dw_s and draw it from the columns: fact_order_line
+         (25,190 lines, 15 columns: 7 keys, three of them dates; the order id, status and channel;
+         quantity, unit_price, discount and the two amounts) and
+         dim_customer, dim_product, dim_date, dim_employee, dim_shipper. Every arrow points at the
+         fact. That is the star.
+      2. The pattern: FROM fact_order_line, JOIN each dimension you name by its key, GROUP BY its
+         attributes, SUM a measure. Revenue by category by month: two joins (dim_product, dim_date),
+         480 rows, 14,992,196.79.
+      3. The same pattern three more times, 2024 only, changing nothing but the dimension:
+         by country: USA 464,053.04, Spain 451,949.40, Germany 400,944.94 (20 countries bought);
+         by shipper: Speedy Express 2,654,177.80 over 1,760 orders, United Package 444,277.91,
+         Federal Shipping 327,845.87, Northern Freight Lines 177,432.04;
+         by sales rep: Hugo Dubois 591,534.00, Ravi Keller 551,406.93, Yara Schmidt 545,658.79 (9 reps
+         on the fact). The reader writes the fourth before the lesson shows it.
+      4. The first question on the source, for contrast: "Order Details" to "Orders", "Products" and
+         "Categories", three joins, the net computed in the query, 480 rows, 15,017,031.15. Not a
+         speed argument (the OLTP vs OLAP episode measured the reads): the source spreads one question
+         over four tables, the star puts it on one fact and the dimensions asked about. Name the gap
+         of 24,834.36 and send it to the loading episode, which explains every cent of it.
+      5. The measures: gross_amount and net_amount are on the line, computed once by the load.
+         2024 gross 3,793,508.08, net 3,603,733.62: name which one "revenue" means here (net, as
+         Finance's invoices do) and say it once, in the query.
+      6. Surrogate keys, from the reading side: dim_customer has 232 rows for 120 customers and one
+         Unknown member (key -1), because a customer who changed segment or city got a new row. The line points to the row valid when
+         the order was placed. YARRO, IBER1 and BALT1 have 3 rows each (YARRO: Wholesale in Lyon, Wholesale in Marseille,
+         Retail in Marseille).
+         Trap one: join on the natural key (customer_id) and every line meets every version of its
+         customer: 48,775 rows, 29,018,650.28, against 25,190 and 14,992,196.79.
+         Trap two: "only current customers" with is_current keeps 14,827 lines, 8,874,130.41: 10,363
+         lines are on a version that is no longer current, and they vanish without an error. Products
+         the same: 17,356 of 25,190 lines sit on a product version that is no longer current.
+         How customers are queried AS OF a past date belongs to Series 3; here the reader learns only
+         to join on the key and leave is_current alone.
+      7. No foreign keys: pg_constraint lists 10 constraints on northwind_co_dw_s, all primary keys
+         (each dimension's surrogate key, fact_order's order_id, the inventory and target grains;
+         fact_order_line has none), and not one foreign key. Yet 0 lines point at a missing dimension
+         row, on all 7 keys. (information_schema.table_constraints shows 0 to a read-only role: it
+         lists only tables the role has more than SELECT on, so read pg_constraint.) The load guarantees it and the
+         reconciliation checks it; the planner does not need the constraint to join. One line on why
+         many warehouses skip them, no side taken.
+      8. Why analysts like it, said only now: every question is the same query with a different
+         dimension; the measures are already on the line; the history of each customer is kept
+         without anyone writing a date filter.
+
+    THE DATA — WHICH, AND HOW. D5-S, northwind_co_dw_s, installed by DataPallas
+    (academy-northwind-co-dw-install); D1-S for the contrast in step 4. Nothing planted: the SCD2
+    versions are real Company S changes (CustomerChanges, ProductPriceHistory).
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - fact_order_line 25,190 lines, 9,988 orders; dim_customer 232 (121 current, the Unknown member included), dim_product 336,
+        dim_date 2,194, dim_employee 29, dim_shipper 4. Constraints (pg_constraint): 10, all primary keys, none on fact_order_line;
+        foreign keys: 0. Fact keys with no dimension row: 0, on all 7 keys.
+      - Category by month: star 2 joins, 480 rows, 14,992,196.79; source 3 joins, 480 rows,
+        15,017,031.15 (today's source, rounded at the end).
+      - 2024: gross 3,793,508.08, net 3,603,733.62, 5,972 lines, 20 countries; USA gross 487,960.61.
+      - Shippers, reps and countries as in step 3.
+      - customer_id join: 48,775 rows, 29,018,650.28. is_current: 14,827 lines, 8,874,130.41.
+        Lines on a non-current product version: 17,356. dim_product joined by product_id: 104,800 rows.
+      - D5-S verified on PostgreSQL 16.2, 2026-12-29: all 12 tables match their _dataset_info row
+        counts and SHA-256 checksums (academy-verify's canonical form, recomputed in SQL).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - How to query a fact table at all — 13,476 views over 1 question.
+          "How to write SQL to query a data warehouse fact table" (13,476)
+        HERE: steps 2-3, the one pattern, four times.
+      - Foreign keys in a warehouse: needed or not? — 43,454 views over 2 questions.
+          "Is it good practice to have foreign keys in a datawarehouse (relationships)?" (31,137)
+          "In a star schema, are foreign key constraints between facts and dimensions neccessary?"
+          (12,317)
+        HERE: step 7, on this star: none declared, none missing.
+      - A star or one flat table? — 17,245 views over 1 question.
+          "Data Warehousing - Star Schema vs Flat Table" (17,245)
+        HERE, one line in step 6: a flat table copies the customer onto each line, so it holds
+        whatever the customer was at load time; the measured comparison is Series 2's.
+      Left out: designing a star ("Star-Schema Design", 37,223; "How to design a star schema",
+      15,603): Data Modeling, Series 3. This course reads a design somebody already made.
+
+    YOUR TURN, on PostgreSQL in CloudBeaver against northwind_co_dw_s, each task with the result to
+    expect:
+      1. Revenue by category by month on the star: 480 rows, 14,992,196.79. All 8 categories sold in
+         all 60 months, so no cell is missing.
+      2. "2024 revenue by channel" and "2024 revenue by supplier country" in the same pattern: Web
+         1,436,157.89, Phone 965,567.42, Sales rep 793,432.69, EDI 408,575.62; 14 supplier countries,
+         led by USA 501,496.97, Norway 396,668.51, Brazil 395,562.30.
+      3. Join dim_customer and keep only is_current rows: 14,827 lines and 8,874,130.41 remain; 10,363
+         lines and 6,118,066.38 vanish without an error.
+      4. Join dim_customer on customer_id instead of customer_key: 48,775 rows and 29,018,650.28,
+         against 25,190 and 14,992,196.79.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:complete
@@ -59,7 +158,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

@@ -15,9 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      the comment ABOVE THIS EPISODE in that file — the authority on coverage
-      tests/src/koans/groovy/datazeus/datawarehousing/series3/_22/QueryingAcrossDatabasesKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and the comment ABOVE THIS EPISODE — the authority on coverage
+      datasets/scripts/academy-crm-export-install.groovy   D3, the CRM export, and its plants (_plants)
+      datasets/scripts/academy-northwind-co-install.groovy   D1, Company S's Orders and Order Details
+      PostgreSQL's postgres_fdw documentation, "Remote Query Optimization"   what it can send to the remote side
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -26,37 +27,126 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Advanced Warehousing (advanced) — "billions of rows, streaming loads, and controlling the cost"
-      before:  Lakehouse — Parquet, Iceberg and DuckDB Straight on Files
-      THIS:    Querying Across Databases — Federation, and Where the Join Actually Runs
-      after:   Streaming Ingestion — Minutes Behind Instead of a Day
-    NOT CORE — the shortest path does not run through here, so this episode
-    may assume the core ones before it.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: decide whether to copy a table from another database or query it across the wire, and know which side of the wire the work will happen on.
-    DECISION: an audit found federation present ONLY as engine mechanics — DuckDB's ATTACH and scanners, ClickHouse's table functions, PostgreSQL's foreign data wrappers — each taught correctly in its own delta track and nowhere taught as a DECISION. A reader knows three ways to do it and has never been asked whether to. After 20, because the lakehouse episode is the same shape of answer one step earlier: query it where it lies instead of copying it.
+    GOAL: decide whether to copy a table from another database or query it across the wire,
+    and know which side of the wire the work will happen on.
+    TEACHES, in this order (the curriculum's comment above the entry):
+      - WHERE DOES THE WORK HAPPEN: if the remote side applies the filter and the aggregate, a
+        small answer comes back; if not, the whole table crosses and is joined locally.
+        Pushdown is the word. Check it; never assume it.
+      - STATISTICS: the local planner knows little about the remote table's size, so it
+        guesses, and a join order chosen from a guess goes wrong in ways the plan does not
+        explain.
+      - THE BLAST RADIUS: a federated query puts analytical load on somebody else's OLTP
+        database at a time you chose.
+      - FRESHNESS AGAINST STABILITY, said fairly: no copy means no staleness and no pipeline.
+      - THE RULE: federate what is small, occasional or reference; copy what is large, hot, or
+        joined in every query. A fact table, never.
+    NOT CORE, as the curriculum leaves it (fit partial). It is a decision every warehouse meets,
+    taught once here because the engine courses teach only the mechanics.
+    BUILDS ON: the lakehouse episode (the same answer one step earlier: query it where it lies);
+    this course's episodes on loading the warehouse and proving it (reconciliation), on reading
+    the plan again (pages and rows out of a scan), and OLTP vs OLAP (why the source suffers).
+    LEAVES OUT: setting a wrapper up (servers, user mappings, IMPORT FOREIGN SCHEMA) and other
+    engines' mechanisms: their own courses. Copying on a schedule: ETL & Data Pipelines.
+    Federation as an engine's whole design (broadcast or partitioned joins, dynamic filtering,
+    connectors): Trino's course, its Federation, Sharing and Reality series. Reading files in
+    place: the lakehouse episode.
 
-    ── COVER (the full argument lives in curriculum.yaml, above this episode) ─
-      WHERE DOES THE WORK HAPPEN     the whole episode in one question. If the remote side applies your
-                                     filter and your aggregate, a small answer comes back. If it cannot,
-                                     the engine drags the whole table across the network and joins it
-                                     locally — one second against 100,000 rows becomes twenty minutes
-                                     against fifty million. PUSHDOWN is the word. Check it; never assume
-                                     it.
-      STATISTICS                     the local planner knows nothing about the remote table's size or
-                                     distribution, so it guesses — and a join order chosen from a guess is
-                                     where federated queries go wrong in ways the plan does not explain.
-      THE BLAST RADIUS               a federated query puts analytical load on somebody else's OLTP
-                                     database, at a time you chose. The first person to find out is on call
-                                     for that system.
-      FRESHNESS AGAINST STABILITY    the honest argument FOR it: no copy means no staleness and no pipeline
-                                     to maintain. Say that fairly.
-      THE RULE TO LEAVE THEM WITH    FEDERATE WHAT IS SMALL, OCCASIONAL OR REFERENCE. COPY WHAT IS LARGE,
-                                     HOT, OR JOINED IN EVERY QUERY. A currency table, a lookup somebody
-                                     maintains elsewhere, a one-off reconciliation — federate. A fact table
-                                     — never.
+    THE PLAN:
+      1. The situation: the monthly account review needs each customer's 2024 sales next to the
+         CRM's account record (credit limit, contact). The ERP's Orders and Order Details live in
+         another PostgreSQL database; the CRM table sits in the warehouse.
+      2. Size them first: crm_customers 135 rows, 24,576 bytes. Order Details 25,233 rows,
+         1,318,912 bytes; Orders 10,000 rows, 1,851,392 bytes.
+      3. postgres_fdw, the classic way PostgreSQL reads another PostgreSQL: the ERP's two tables
+         imported as foreign tables. "2024 net per customer" with the year as a range on
+         OrderDate: EXPLAIN (ANALYZE, VERBOSE) shows one Foreign Scan, "Relations: Aggregate on
+         (Orders JOIN Order Details)", and the Remote SQL carries the join, the date range and
+         the GROUP BY. 94 rows cross the wire. Total 3,628,573.80.
+      4. The same question with the year written as extract(year FROM OrderDate) = 2024, or
+         to_char(OrderDate, 'YYYY') = '2024', or through a PL/pgSQL function: the Remote SQL is
+         now SELECT ... FROM Orders and SELECT ... FROM Order Details with no WHERE. 10,000 orders
+         and 25,233 lines cross; the filter runs locally (Rows Removed by Filter: 7,602), the
+         join runs locally (6,015 rows), then the GROUP BY (94). Same 3,628,573.80; 35,233 rows
+         across the wire instead of 94.
+      5. A surprise worth one line: the same filter in a plain SQL function was inlined by the
+         planner and pushed (94 rows). Only the plan says which case you are in.
+      6. Statistics: before anyone asked, the planner estimated 835 rows for Order Details and 6
+         for the year's orders (actual 25,233 and 2,398). With the server option
+         use_remote_estimate, it asks the remote: 25,233 and 2,403. Show what a guess of 6 does
+         to the join order in a bigger query.
+      7. Joining the local CRM table: the two foreign tables are still joined and filtered on the
+         remote side (6,015 rows cross), then hash-joined locally to crm_customers (116 rows with
+         an ERP account): 5,753 rows, 91 groups. The aggregate cannot go remote because the CRM
+         is local; pushdown stops at the first local table.
+      8. Blast radius: the 35,233-row pull of step 4 runs on the ERP's database whenever the
+         dashboard refreshes. Nothing in the warehouse shows it; the ERP's on-call sees it.
+      9. Freshness, fairly: the CRM's 135 rows change during the day. Queried live they are never
+         stale; copying them buys nothing at this size.
+     10. The join still needs proving: erp_account is filled on 116 of 135 CRM rows, 112
+         distinct; VALLE, MEADO, ZENI2 and DELTA appear twice. Through the CRM link 2024 net is
+         3,464,922.02 over 91 CRM rows against 3,628,573.80 in the ERP: unlinked customers drop
+         out, duplicates count twice. Federation moves the key problems, it does not fix them.
+     11. The rule, applied: federate crm_customers (small, reference, changes during the day);
+         copy Order Details and Orders (large, joined in every query). Then the last beat: the
+         remote table that is small today.
+     12. Named only: Trino (built for one SQL over many sources); dblink (PostgreSQL's older,
+         query-as-text way); the cloud warehouses' external tables and connections.
+
+    THE DATA — WHICH, AND HOW. D3 (crm_export_s: crm_customers, _plants) and D1-S
+    (northwind_co_s: Orders, Order Details), installed by DataPallas. For the lesson the ERP
+    tables must sit in a second PostgreSQL database (or server) reached through postgres_fdw,
+    and the extension must be created in the warehouse database, which takes a superuser. Planted
+    in D3 (_plants): duplicate 12, email 12, format 12, no erp_account 8, prospect 3, near name 2.
+    Measured 2026-12-29 on PostgreSQL 16.2: sizes and totals on the academy install (scale S);
+    the federation plans in a throwaway PostgreSQL 16.2 with two databases, Company S's Orders
+    (OrderID, CustomerID, OrderDate) and Order Details copied into one, postgres_fdw from the
+    other, then removed:
+      - crm_customers 135 rows, 116 with erp_account, 112 distinct; twice: VALLE, MEADO, ZENI2,
+        DELTA. Order Details 25,233 rows; Orders 10,000.
+      - 2024: 2,398 orders, 6,015 lines, 94 customers; net 3,628,573.80; through the CRM link
+        3,464,922.02 over 91 CRM rows.
+      - Range on OrderDate: join, filter and aggregate pushed, 94 rows returned by the Foreign
+        Scan. extract(...) = 2024, to_char(...) = '2024' and a PL/pgSQL function: no WHERE in
+        the Remote SQL, 10,000 + 25,233 rows returned. Plain SQL function: inlined, pushed.
+      - Estimates without remote estimates: Order Details 835 (later 871), filtered Orders 6–7;
+        with use_remote_estimate: 25,233 and 2,403.
+      - With the local CRM table: 6,015 rows cross, 5,753 after the local join, 91 groups.
+      - Not measured: postgres_fdw inside the academy install itself (the extension is not
+        created there and the read-only role cannot create it); a real network between two
+        servers (both databases were on one server, so rows crossed a socket, not a network).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Picking the mechanism instead of asking where the work happens — 21,643 views over 1
+        question.
+          "DBLINK vs Postgres_FDW, which one may provide better performance?" (21,643)
+        HERE: steps 3–4: 94 rows or 35,233 rows, by how the filter was written.
+      - Treating a foreign table as a local one (indexes, parallel scans) — 15,061 views over 2
+        questions.
+          "Create index on foreign table PostgreSQL" (14,341)
+          "Need parallel append on foreign tables in PostgreSQL" (720)
+        HERE: step 6: the indexes and statistics live on the remote side; the local side has
+        only what it is told.
+      - The filter that never reached the remote — 6,008 views over 3 questions.
+          "Postgres_FDW not pushing down WHERE criteria" (3,474)
+          "postgres_fdw: possible to push data to foreign server for join?" (2,360)
+          "Where did the where clause go? Updating a date column in Oracle via oracle_fdw foreign table and postgres_fdw" (174)
+        HERE: steps 4–5 and the Remote SQL line, read every time.
+      Left out: setup errors ("Postgres: user mapping not found for "postgres"" (43,662)):
+      PostgreSQL's own course.
+
+    YOUR TURN (PostgreSQL, in CloudBeaver or psql, on the installed D1-S and D3):
+      1. 2024 net per customer from Orders and Order Details. Expect 94 rows, 3,628,573.80.
+      2. The same through crm_customers.erp_account. Expect 3,464,922.02 over 91 CRM rows.
+      3. Name the difference. Expect 7 customers with 2024 orders and no CRM link (FJOR4,
+         EMERA, BALT2, HARB1, QUAYS, PAMPA, FJOR5: 310,043.94) and 4 counted twice (VALLE,
+         DELTA, MEADO, ZENI2: 146,392.16).
+      4. Where postgres_fdw is available, put Orders and Order Details behind it and run task 1
+         with extract(year FROM "OrderDate") = 2024. Expect a Remote SQL with no WHERE and
+         Foreign Scans returning 10,000 and 25,233 rows; with the date range, one Foreign Scan
+         returning 94.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:choose
@@ -79,7 +169,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, or the reason there are none. */}
 
 TODO
 

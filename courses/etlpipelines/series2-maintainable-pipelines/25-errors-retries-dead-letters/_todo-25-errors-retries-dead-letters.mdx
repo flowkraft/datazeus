@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_25/ErrorsRetriesDeadLettersKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-install.groovy   the WebOrders.Payload defects
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6: _rejects and _load_audit, the raw copy's own dead letters
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: the poison record, the reject burst, the redelivery
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +27,115 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  Late & Out-of-Order Data — Rows That Arrive After You Reported
-      THIS:    Errors, Retries & Dead Letters — Fail Without Losing Rows
-      after:   Surrogate Keys & Dimension Lookups — Business Keys to Warehouse IDs
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: build a load that never stops for one bad row and never loses one: rows it cannot load go
+    to a dead-letter table with the payload and the reason, every run proves received = loaded +
+    dead-lettered, transient failures are retried safely, and a burst of dead letters is read as
+    one incident, not twenty.
+    TEACHES, in this order:
+      - Two kinds of failure: TRANSIENT (the connection dropped, a lock timed out: try again) and
+        PERMANENT (the row itself is bad: trying again gives the same answer). Retrying a
+        permanent failure is how a pipeline spins on one record all night.
+      - Dead-letter what cannot be loaded, not what looks odd. A payload the parser can fix is
+        loaded; one it cannot is kept whole, with the reason and where it came from.
+      - The equation every run prints: received = loaded + dead-lettered. If it does not hold, a
+        row went somewhere nobody looks.
+      - Retries are safe only when the write is idempotent: a retried batch must not double rows.
+        Retry with a limit and a growing wait, then fail loudly.
+      - Reading the dead-letter table: reasons grouped by time and source. Twenty rejects in twenty
+        minutes from one file are one upstream fault.
+      - Replay: once the cause is fixed, dead letters go back through the same load, and leave the
+        table.
+    CORE: the series' argument (gate, collapse, handle late, fail without losing rows) ends here.
+    BUILDS ON: the scripted pipelines episode (it logged the unparsable payloads; now they are
+    kept), the data quality gates episode (rows held back), the late data episode (the source's
+    own count per day), ETL Fundamentals' idempotency episode (what makes a retry safe).
+    LEAVES OUT: alerting and on-call (Data Ops, as the track's excludes say); quarantine in a
+    pipeline that never stops (the bad records episode in Streaming Pipelines); the personal data
+    a dead-letter table keeps (the personal data episode, next: a dead letter holds the whole
+    payload, customer included).
+
+    THE PLAN:
+      1. The load that stops: the scripted pipelines episode's chain of SQL files died on
+         WebOrderID 547. The script logged it and moved on. Logged is not kept: the next morning
+         nobody can replay a log line.
+      2. Decide what is a dead letter. Strict rule ("anything odd"): 602 of 2,765 payloads, because
+         the script already fixes text quantities, decimal-comma prices and a missing ship_to.
+         Structural rule ("cannot be turned into lines"): 8 payloads, 2 not JSON (WebOrderIDs 547
+         and 2180) and 6 with no items (126, 917, 1446, 1475, 1824, 2052). The strict rule buries
+         8 real problems under 594 handled ones.
+      3. The dead-letter table: the payload as received, WebOrderID, the reason, the run, the time.
+         The equation: 2,765 received = 2,757 loaded + 8 dead-lettered. Lines: 6,898 loaded;
+         Order Details has 21 more lines for the 8 dead-lettered orders, which is exactly what is
+         waiting in the dead-letter table.
+      4. The raw copy does the same on the change log, and is the worked example: D6's _rejects
+         holds 21 rows with reason, the raw line, offset, batch and source file. Its _load_audit
+         prints the equation per day: day 45 87 read, 87 landed, 0 rejected; day 52 77, 76, 1;
+         day 58 95, 75, 20; day 60 84, 84, 0.
+      5. The poison record: day 52 (arrival 2025-02-21 13:57), offset 3721, an Orders create for
+         order 10381 cut short at 357 characters. Retrying it gives the same error forever; one
+         dead letter and the other 76 records land.
+      6. The burst: day 58 (2025-02-27), 20 rejects between 14:00 and 14:20, offsets 4153 to
+         4173: 5 "no key", 5 "no row", 5 "unknown op" (op 'x'), 5 "unknown table" ('Ordrs').
+         Grouped by reason and time it reads as one upstream fault on one afternoon. The response
+         is one ticket to the source and a replay once it is fixed, not twenty fixes by hand.
+      7. Retries, on a simulated failure (no data needed, as the curriculum says): the write step
+         is given a connection that drops on the first two attempts. Retry up to three times with
+         a growing wait; the batch commits once. The same retry around INSERT-only code that had
+         already written half the batch doubles it; around delete-then-insert in one transaction
+         it cannot. On all of S: 6,898 lines after the retried run, not 13,796.
+      8. A retry seen from the other side: the source retries too. On day 60, 18 of 84 events
+         repeat an event already delivered (15 in one block, offsets 4254 to 4268). D6 lands all
+         84 raw, as a raw layer should; the load after it keeps the first copy of each event.
+      9. Replay: once a cause is fixed, the dead letters go back through the same load and leave
+         the table when they load. The 2 cut-short payloads cannot be repaired from what was
+         received and wait for the source to send them again; the 6 with no items can be resolved
+         (YOUR TURN). A dead-letter table that only grows is a log with extra steps.
+     10. Tools, named and not taught: a dead-letter queue is a built-in setting in Kafka Connect
+         and in cloud queues such as Amazon SQS, which is why the name stuck; Airflow and most
+         schedulers retry a failed task with a count and a delay. None of them decides which
+         errors are transient; that is step 1.
+
+    THE DATA — WHICH, AND HOW. D1-S WebOrders.Payload and Order Details (installed by DataPallas).
+    D2 (northwind_co_changes_s.event_log; arrival day N is 2024-12-31 + N) and D6
+    (northwind_co_raw_s: _rejects, _load_audit, and the raw tables with _offset, _batch_id,
+    _source_file), installed with the datasets; D6 is what the ETL Fundamentals project produces.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - WebOrders: 2,765; any defect 602 (600 parse, 2 do not); not JSON 2; empty items 6. Loaded
+        2,757 orders, 6,898 lines; Order Details for all web orders 6,919 lines.
+      - Defect frequencies: ship_to missing 111 of 2,763 parsed (1 in 25), qty as text in 239
+        payloads (1 in 12), decimal-comma price in 281 (1 in 10), ship_to null 34.
+      - D6 _rejects: 21 rows (day 52: 1 "not JSON"; day 58: 20, as in step 6). _load_audit as in step 4.
+      - D2 poison: offset 3721, 357 characters, day 52. Day 60: 84 events, 81 distinct event ids,
+        18 repeats of earlier events (offsets 4254 to 4327, 15 of them 4254 to 4268); D6 batch
+        d2-day-060 lands all of them.
+      - Not measured: retry waits and timings (the simulated failure is counted in attempts, never
+        in seconds).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - One bad row stops the load; how do I skip it — 405,514 views over 3 questions.
+          "PG COPY error: invalid input syntax for integer" (326,360)
+          "How to ignore errors with psql \copy meta-command" (54,558)
+          "skip bad record in redshift data load" (24,596)
+        HERE: steps 2 and 3. Skipping is half the answer; keeping what was skipped is the other half.
+      - Rerunning a failed step without doubling what it already did — 122,469 views over 2 questions.
+          "How to restart a failed task on Airflow" (71,115)
+          "Pandas to_sql fails on duplicate primary key" (51,354)
+        HERE: step 7; the retry is safe because the write is delete-then-insert in one transaction.
+      Left out: alerting on the dead-letter table (Data Ops).
+
+    YOUR TURN (in PostgreSQL, CloudBeaver or psql, on the installed datasets; expected results
+    measured):
+      1. Count the WebOrders payloads with any defect, then only those that cannot become lines
+         (not JSON, or no items). Expect 602, then 8.
+      2. Write the equation for the structural rule. Expect 2,765 received = 2,757 loaded + 8
+         dead-lettered.
+      3. Group the raw copy's _rejects by batch and reason. Expect day 52: 1 "not JSON"; day 58:
+         5 each of "no key", "no row", "unknown op" and "unknown table".
+      4. For the 6 orders whose payload had no items, count their lines in Order Details. Expect
+         1211 6, 5001 2, 6601 4, 6683 1, 7700 3, 8202 1: 17 lines, so they can be resolved; 547
+         and 2180 cannot.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:capture
@@ -59,7 +158,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

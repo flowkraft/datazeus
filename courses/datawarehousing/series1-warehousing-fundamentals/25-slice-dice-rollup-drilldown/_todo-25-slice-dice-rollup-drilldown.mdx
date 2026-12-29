@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series1/_25/SliceDiceRollupDrilldownKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                                (the ABSORBED note: use ROLLUP, do not teach it)
+      datasets/scripts/academy-northwind-co-dw-install.groovy   dim_date, dim_customer (Region), dim_product
+      Learn SQL's GROUPING SETS / ROLLUP / CUBE lesson          the syntax this episode uses and does not reteach
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +27,100 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Warehousing Fundamentals (beginner) — "build a warehouse, load it, and prove it matches the source"
-      before:  Loading the Warehouse — From Northwind OLTP to fact_sales
-      THIS:    Slice, Dice, Roll-Up & Drill-Down — The Four Analytical Moves
-      after:   ROLLUP, CUBE & GROUPING SETS — Subtotals the Standard Way
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: answer a manager's chain of follow-up questions on a star by naming each move (slice, dice,
+    roll up, drill down), find the hierarchy each move walks in the dimension's columns, produce
+    subtotals and a grand total beside the detail with ROLLUP, and never mistake a real NULL in a
+    dimension for ROLLUP's subtotal NULL.
+    TEACHES, in this order: the four moves as edits to the same star query (a WHERE on one
+    dimension, a WHERE on several, a coarser GROUP BY, a finer one); the hierarchies that make the
+    moves possible are columns of the dimension (year > quarter > month > day; country > region >
+    city; category > product); a level against a hierarchy; ROLLUP as roll-up in one query, with the
+    grand total row; the trap this star has: Region is NULL where the country has none, so a real
+    NULL sits beside ROLLUP's subtotal NULL; GROUPING() to tell them apart and to keep only the rows
+    wanted.
+    CORE: yes. These four words are how business users ask for everything after the first report.
+    BUILDS ON: the star schema episode (the query shape); Learn SQL's ROLLUP and GROUPING() lesson
+    (used here, not taught again).
+    LEAVES OUT: the syntax of GROUPING SETS, ROLLUP and CUBE (Learn SQL); cubes and pivot tools that
+    do these moves by clicking (Series 2's semantic layer episodes); drill-across between two facts
+    (the several fact tables episode); drill-through to source rows in a BI tool (BI & Data
+    Visualization).
+
+    THE PLAN:
+      1. The situation: the sales director's meeting, one chain of questions: "How was 2024? By
+         quarter? Why is Q4 up, which month? Germany only. Beverages in Germany in Q4, which orders?"
+         Each question is the previous query with one edit. The four words name the edits.
+      2. Slice, one dimension fixed: 2024 (dim_date.year = 2024): 5,972 lines, 3,603,733.62.
+      3. Roll-up and drill-down walk a hierarchy, and the hierarchy is in the dimension's columns:
+         dim_date has year, quarter, month and full_date on every row. By quarter: Q1 871,294.80,
+         Q2 824,948.22, Q3 797,879.35, Q4 1,109,611.25. Drill down into Q4: October 308,474.83 (521
+         lines), November 430,005.56 (697), December 371,130.86 (622). Roll back up, and the three
+         months add to the quarter: additive, as the grain episode said.
+      4. ROLLUP, as the roll-up in one query: ROLLUP(year, quarter, month) over 2020-2024 returns 86
+         rows: 60 months, 20 quarter subtotals, 5 year subtotals, 1 grand total. Show it, name the
+         Learn SQL lesson for the syntax, move on. GROUPING() keeps only the levels wanted (the
+         quarter rows of 2024 and the grand total, say).
+      5. The same moves on the other two hierarchies. Geography: Germany 2024, 400,944.94, by city:
+         Munich 201,620.08, Berlin 157,559.18, Cologne 37,953.65, Hamburg 3,812.03. Product:
+         Meat/Poultry is 2024's largest category, 747,252.10; Beverages 366,455.23 drills to 9
+         products sold, led by Meadow Cider 141,694.54, Classic Tonic 80,472.05, Smoked Cider 46,812.97.
+      6. Dice, several dimensions fixed at once: Q4 2024 x Beverages x Germany: 23 lines, 21 orders,
+         15,079.06. Small enough to read the orders, which is where the chain of questions ends.
+      7. The trap: ROLLUP(country, region) for 2024. Region is filled only where the country uses one
+         (Brazil RJ; Canada BC and QC; USA MA, OR and WA); 106 of the 121 current customer rows,
+         the Unknown member included, have it NULL. USA's rows read MA 23,742.22, OR 196,331.04,
+         WA 243,979.78, then a NULL-region subtotal of 464,053.04: correct. Germany's read NULL
+         400,944.94, then NULL 400,944.94: one is the German customers, whose region is a real NULL;
+         the other is ROLLUP's subtotal. Label NULL as "(all regions)" with COALESCE and Germany shows
+         "(all regions)" twice. GROUPING(region) is 0 for the detail row and 1 for the subtotal: label
+         from GROUPING(), never from the NULL.
+      8. Close: a chain of questions is a chain of edits to one query, and the star is what makes
+         each edit a WHERE or a GROUP BY rather than a new join.
+
+    THE DATA — WHICH, AND HOW. D5-S, northwind_co_dw_s, installed by DataPallas
+    (academy-northwind-co-dw-install). Nothing planted: the NULL regions are Company S's own data.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - 60 months of sales (2020-2024); ROLLUP(year, quarter, month) 86 rows.
+      - dim_customer current rows: 121, 21 countries, 45 cities; Region NULL on 106. The fact's
+        customer versions cover 46 cities (a moved customer keeps an old city on old lines). 2024
+        sales come from 20 of the 21 countries.
+      - 2024: 5,972 lines, 3,603,733.62; quarters, Q4 months, Germany's cities and the Beverages
+        products as in the plan. Categories 2024: Meat/Poultry 747,252.10, Confections 615,911.95,
+        Produce 531,319.26, Seafood 473,344.36, Beverages 366,455.23, Grains/Cereals 349,056.14, Dairy
+        347,236.01, Condiments 173,158.57.
+      - ROLLUP(country, region) 2024: Germany 400,944.94 at GROUPING(region) 0 and 1; USA as above.
+      - Dice Q4 2024 x Beverages x Germany: 23 lines, 21 orders, 15,079.06.
+      - D5-S verified on PostgreSQL 16.2, 2026-12-29: all 12 tables match their _dataset_info row
+        counts and SHA-256 checksums (academy-verify's canonical form, recomputed in SQL).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Getting the subtotal rows wanted out of ROLLUP — 100,035 views over 2 questions.
+          "Sum with SQL server RollUP - but only last summary?" (54,088)
+          "MySQL: Total GROUP BY WITH ROLLUP curiosity" (45,947)
+        HERE: step 4, GROUPING() keeps the levels asked for.
+      - Labelling ROLLUP's NULLs — 45,150 views over 2 questions.
+          "Alias names to with rollup in SQL queries?" (27,898)
+          "Replace NULL with SUBTOTAL and TOTAL in a ROLLUP" (17,252)
+        HERE: step 7: the usual answer (COALESCE) is wrong on this star, Germany shows why.
+      - Hierarchy against level — 13,331 views over 1 question.
+          "Difference between hierarchy and levels" (13,331)
+        HERE: step 3, on dim_date's columns.
+      Left out: "Understanding the differences between CUBE and ROLLUP" (113,798) and "When to use
+      GROUPING SETS, CUBE and ROLLUP" (56,262): Learn SQL's syntax lesson. Slice, dice and drill-down
+      themselves: no question in the survey asks about them by name.
+
+    YOUR TURN, on PostgreSQL in CloudBeaver against northwind_co_dw_s, each task with the result to
+    expect:
+      1. ROLLUP(country, region) over 2024's lines: Germany shows twice with a NULL region, both
+         400,944.94, GROUPING(region) 0 (the German customers, who have no region) and 1 (ROLLUP's
+         subtotal). Label with COALESCE and "(all regions)" appears twice; label from GROUPING().
+      2. The dice, 2024 Q4 x Beverages x Germany: 23 lines, 21 orders, 15,079.06.
+      3. Drill 2024's USA revenue to region and city: MA Boston 23,742.22, OR Portland 196,331.04, WA
+         Seattle 243,979.78. Roll it back up with ROLLUP(country, region, city): 8 rows (3 cities, 3
+         region subtotals, the USA subtotal 464,053.04, the grand total), each labelled from
+         GROUPING() only.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:complete
@@ -58,7 +142,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series3/_40/BulkLoadingAndParallelismKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-install.groovy   SCALE S, M and L: what each holds (only S and M are installed)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +25,111 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Production Data Flow (advanced) — "load a star schema, track changes, and re-run a whole month"
-      before:  Data Contracts, Lineage & Observability — Know What Broke, and Who Depends On It
-      THIS:    Bulk Loading & Parallelism — COPY, Partitions and Throughput
-      after:   Project — Orchestrate the Full Northwind Pipeline End to End
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: load a quarter of a million order lines into PostgreSQL in about half a second instead of half
+    a minute, by choosing how many statements and commits the load costs, when the indexes are built, and
+    how the work is split across partitions and loaders; and say which choice did it, in counts.
+    TEACHES, in this order: a load's cost is statements and commits before it is rows (row by row in
+    autocommit, row by row in one transaction, multi-row INSERT, COPY); COPY is one statement and is
+    all-or-nothing, so bad rows are dealt with before it (staging as text); indexes: maintained during the
+    load or built after, and the answer changes with size; partitions turn "reload a month" into replacing
+    one partition and "read a month" into reading one; parallel loaders, one per partition, and what
+    parallelism cannot fix; every claim checked by a count, timings shown once as illustration.
+    Not core (the curriculum does not mark it core): most Company S loads fit in a second however they
+    are written; this is the episode for the day they do not.
+    BUILDS ON: the first-pipeline episode (loading a CSV), the staging episode (land as
+    text, cast after), the idempotency episode (replace a window), the backfills episode (windows; a
+    partition is a window the database knows about).
+    LEAVES OUT: partitioning, compression and storage design of the warehouse (Data Warehousing); Parquet
+    files and the readers that skip them (Data Warehousing's file-format episodes); the drivers' own batch
+    APIs (named only: JDBC batches, psycopg's copy, as the client side of the same statement counts).
+
+    THE PLAN:
+      1. The situation: Company M's Order Details, 250,834 lines (100,000 orders, 2020-01-01 to
+         2024-12-31), into an empty table on PostgreSQL. Company S's 25,233 alongside, to show what grows
+         with size and what does not.
+      2. Four ways, counted first in statements and commits, then timed once. At S: row by row with a
+         commit each 25,233 statements and 25,233 commits (4.8 s); row by row in one transaction 25,233
+         statements, 1 commit (3.5 to 4.2 s); multi-row INSERT of 1,000 rows each, 26 statements (0.47 to
+         0.52 s); COPY, 1 statement (0.26 s). At M: 250,834 / 250,834 (45.0 s); 250,834 / 1 (33.5 s); 251
+         statements (3.0 s); 1 statement (0.51 s). The ratio between the ways grows with size: COPY is
+         13 to 16 times faster than one-transaction row by row at S and 66 times at M.
+      3. COPY is all-or-nothing. A three-row COPY whose second row has quantity "x" fails with "invalid
+         input syntax for type smallint" at line 2, and the table holds 0 rows, the good first row
+         included. At a quarter of a million rows that is the whole load. Land as text in staging, check,
+         then cast (the staging episode's rule); the most-viewed question below is this error.
+      4. Indexes. Table with a primary key and one more index, at S: COPY into the indexed table 0.35 s;
+         COPY then build the indexes 0.50 to 0.58 s. At M: into the indexed table 1.36 s; then build 0.93 s.
+         The advice "drop indexes, load, rebuild" is a size rule, and here it starts paying between S and
+         M. Pages, for the record: heap 176 and indexes 96 at S; 1,648 and 912 at M.
+      5. Partitions. The same M lines into a table partitioned by order month, 60 partitions (2020-01 to
+         2024-12). Reload one month: TRUNCATE that partition and COPY its 4,782 rows (0.43 to 0.49 s),
+         nothing else touched. Read one month: the June 2024 query reads 1 partition of 60, 64 pages of
+         2,662. That is the backfills episode's window, made physical.
+      6. Parallel loaders, one per group of partitions: one COPY of all M lines 0.82 s; four COPYs at once,
+         each a quarter of the months, 0.41 to 0.42 s. Twice, not four times: the four share one disk and
+         one server. Say what stops parallel loading paying: one table without partitions and its indexes
+         (every loader updates the same index), the source as the bottleneck, and order-dependent loads
+         (the stock snapshot's running total).
+      7. Company L, named not measured: 1,000,000 orders and 2,510,619 lines. It
+         is not installed on the measuring server; the counts in steps 2 to 6 grow tenfold from S to M, and
+         the writer either measures L or says plainly that L is projected, never timed.
+      8. Tools, named not taught: COPY (PostgreSQL) and its relatives, bcp and BULK INSERT (SQL Server),
+         LOAD DATA (MySQL), COPY INTO (cloud warehouses), each usual for the same reason: one statement,
+         rows streamed; JDBC batch and psycopg's copy on the client side.
+
+    THE DATA — WHICH, AND HOW. D1-S and D1-M (northwind_co_s, northwind_co_m; DataPallas's academy install,
+    SCALE S and M) on PostgreSQL. The loads stream "Order Details" out of the installed table and into an
+    empty one (so the times include reading it); the partitioned table adds the order month from Orders.
+    Company L (northwind_co_l) is not needed and not installed, and D4's Parquet files need a Parquet
+    reader, which this PostgreSQL-only track does not use here; loading D4's CSV copies with one COPY per
+    file is the natural variant and was not measured.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, S and M), on a shared 48-core server under
+    other load (load average about 6); times include starting psql through docker exec, so they illustrate
+    ratios, not the server's limit:
+      - S, 25,233 lines: COPY 260-264 ms; multi-row 1,000 per statement (26 statements) 473-516 ms; row
+        by row in one transaction (25,233 statements) 3,463-4,228 ms; autocommit 4,751-4,801 ms. COPY into
+        a table with PK + index 346-365 ms; COPY then build them 496-580 ms. Heap 176 pages, indexes 96.
+      - M, 250,834 lines, one run each: COPY 506 ms; multi-row (251 statements) 3,005 ms; row by row one
+        transaction 33,487 ms; autocommit 44,972 ms; COPY into indexed 1,363 ms; COPY then index 927 ms.
+        Heap 1,648 pages, indexes 912.
+      - M, 60 monthly partitions: one COPY 818-821 ms; four parallel COPYs 409-421 ms; reload 2024-06
+        (TRUNCATE partition + COPY of 4,782 rows) 426-486 ms; June 2024 query: 1 partition read, 64 of
+        2,662 pages.
+      - COPY with one bad value in three rows: error at line 2, 0 rows loaded.
+      - Not measured: Company L (not installed); D4's CSV and Parquet files; any timing on a quiet server.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - The fastest way to bulk insert — 946,164 views over 5 questions.
+          "What's the fastest way to do a bulk insert into Postgres?" (610,605)
+          "How to speed up bulk insert to MS SQL Server using pyodbc" (128,412)
+          "How does COPY work and why is it so much faster than INSERT?" (64,356)
+        HERE: step 2, statements and commits: 250,834 / 251 / 1.
+      - COPY failing on one row — 332,807 views over 2 questions.
+          "PG COPY error: invalid input syntax for integer" (326,360)
+          "copy csv postgres ignore rows that violate constraints" (6,447)
+        HERE: step 3, 0 rows after one bad value; stage as text.
+      - Indexes during a bulk load — 57,986 views over 2 questions.
+          "Slow bulk insert for table with many indexes" (41,507)
+          "bulk insert with or without index" (16,479)
+        HERE: step 4: at S keep them, at M build after.
+      - Commits and transactions in a bulk load — 39,345 views over 2 questions.
+          "Is SQL Server Bulk Insert Transactional?" (29,439)
+          "InnoDB: Bulk insert using transaction OR combine multiple queries?" (9,906)
+        HERE: step 2's first two rows, and step 3.
+      Left out: "How to import CSV file data into a PostgreSQL table" (1,278,063) and the other first-
+      import questions are the first-pipeline episode's.
+
+    YOUR TURN, on PostgreSQL (psql or CloudBeaver):
+      1. Load northwind_co_s."Order Details" into an empty table by COPY and by multi-row INSERTs of 1,000
+         rows. Expect 25,233 rows both ways, from 1 statement and from 26.
+      2. COPY three rows of which the second has quantity "x". Expect an error at line 2 and 0 rows.
+      3. Create a table partitioned by order month and load Company M into it. Expect 60 partitions and
+         250,834 rows; EXPLAIN (ANALYZE, BUFFERS) of a June 2024 query reads 1 partition and 64 pages.
+      4. Reload June 2024 by TRUNCATE of its partition and COPY. Expect 4,782 rows replaced and the other
+         246,052 untouched. Then load all months with four parallel COPYs and compare with one COPY: about
+         half the time on the measuring server, not a quarter.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:scanned
@@ -57,7 +151,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

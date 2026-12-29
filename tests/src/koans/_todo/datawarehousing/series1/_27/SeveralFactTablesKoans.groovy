@@ -1,21 +1,21 @@
-package datazeus.datawarehousing.series1._22
+package datazeus.datawarehousing.series1._27
 
 import datazeus._internal.KoanBase
 import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Data Warehousing · Series 1 · 22
+ * ║  KOANS — Data Warehousing · Series 1 · 27
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
- * Reconciling With the Source — Proving the Warehouse Agrees With the App
+ * Several Fact Tables in One Question — Actual vs Target Without Multiplying Either
  *
  * TODO — NOT A KOAN YET. Lives under src/koans/_todo/, which maven does not compile and zeus
  * does not see, so it cannot mislead anyone into thinking the exercise exists. MOVE IT into
- * src/koans/groovy/datazeus/datawarehousing/series1/_22/ when it is real.
+ * src/koans/groovy/datazeus/datawarehousing/series1/_27/ when it is real.
  *
- *     zeus.bat koans datawarehousing series1 _22     (Windows)
- *     ./zeus.sh koans datawarehousing series1 _22    (macOS/Linux)
+ *     zeus.bat koans datawarehousing series1 _27     (Windows)
+ *     ./zeus.sh koans datawarehousing series1 _27    (macOS/Linux)
  *
  * ── READ THESE FIRST ────────────────────────────────────────────────────
  *   _internal/KoanBase.groovy       the ___ blank and the assertion helpers
@@ -31,9 +31,10 @@ import spock.lang.Stepwise
  *  4. Use the SAME Northwind numbers every other track uses wherever the topic allows it.
  *
  * ── WHAT THIS EPISODE'S RUNGS OBLIGE YOU TO WRITE ───────────────────────
- *   AUTHOR — no scaffolding. They write the whole thing, graded on the result.
- *   RERUN — run it twice and assert the SECOND run changed nothing. This is the
- *     whole point: a single run cannot tell a correct load from a duplicating one.
+ *   PREDICT — state the answer BEFORE running it. The blank is a number or a row
+ *     count the reader should be able to reason out; being wrong is the lesson.
+ *   EQUIVALENT — two queries/models must return the SAME result set. Assert the
+ *     ROWS, never the text of the SQL — that is what makes it gradeable at all.
  *
  * ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
  * GOAL: TODO — one sentence.
@@ -41,7 +42,7 @@ import spock.lang.Stepwise
  * plausibly wrong. This is the only part of this file a machine could not write for you.
  */
 @Stepwise
-class ReconcilingWithTheSourceKoans extends KoanBase {
+class SeveralFactTablesKoans extends KoanBase {
 
     // TODO: koans, one per idea in the lesson, in the lesson's order.
 }

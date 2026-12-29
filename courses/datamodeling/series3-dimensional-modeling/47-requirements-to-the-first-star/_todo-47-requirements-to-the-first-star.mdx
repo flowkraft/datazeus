@@ -1,0 +1,249 @@
+---
+title: "From Requirements to the First Star — the Bus Matrix as a Plan, and Which Process Comes First"
+description: "TODO — one sentence, written from THE SITUATION beat below, not from the topic."
+topic: "learn-data-modeling"
+tags: []
+level: "advanced"
+module: "series3-dimensional-modeling"
+order: 47
+published: false
+---
+
+{/* ==========================================================================
+    BOILERPLATE — not written yet. Everything below is the brief for whoever
+    writes it. Delete these comments as each beat is filled in.
+
+    The track-level method (the modelling loop, the proofs, how an episode is
+    practised — working file, one checks file per series, Anki cards — and which
+    DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
+    Read that header first — it is the argument this lesson is one instance of.
+
+    WHY THIS EPISODE, SPECIFICALLY
+    GOAL: plan a warehouse before building it: group what people ask by business process, lay the
+    processes out as a bus matrix that says which dimensions to build once, and pick the first star
+    by business value against feasibility, with feasibility measured in the source's own tables.
+    MODELS: Kimball's Lifecycle in three moves: business requirements, grouped by process; the
+    enterprise bus matrix as the plan (a row per process at its grain, a column per dimension, a
+    mark where the grain carries it); the prioritization grid, value against feasibility. A
+    process is an event the business performs, never a department, a report, a table or a system.
+    BUILDS ON: Series 2's opening episode (from a brief to a table list: the nouns, the verbs and
+    the questions to ask; the same habit for an operational model); the four-step design episode
+    (step one, the business process: restate in a line); the bus-matrix episode just before (the
+    matrix that describes a warehouse; here it plans one); the several-systems episode (two systems
+    feeding one process); the fact-table-types episode (the grain decides the shape).
+    SOURCE: Kimball, Ross, Thornthwaite, Mundy and Becker, "The Data Warehouse Lifecycle Toolkit"
+    (2nd ed., Wiley 2008), credited as the other Kimball sources are (courses/learnsql/
+    curriculum.yaml, HOW TO CREDIT). Use its words: business process, bus matrix, prioritization
+    grid.
+
+    THE SITUATION. The managing director says "we want a warehouse; where do we start?" The
+    learner has built this series' stars in the order the series chose. This episode is how a
+    team chooses that order before writing any code, and the method keeps choosing after the
+    first star: the grid picks the next row, and the learner builds it.
+
+    MOVE 1 — REQUIREMENTS, GROUPED BY PROCESS (curriculum). The lesson hands over twelve requests as
+    interview notes, in business words (the author writes the wording; the grouping is the lesson):
+     1 sales director  what did we sell last month by category, against target?  orders, targets
+     2 sales director  which customers buy less than last year?                   orders
+     3 head of reps    revenue and orders per rep and territory                   orders
+     4 web shop lead   is the web shop taking over from the reps?                 orders
+     5 purchasing      which suppliers' products sell, and which do not?          orders
+     6 marketing       revenue by customer segment, then and now                  orders
+     7 finance         how long do customers take to pay; who has not paid?       invoicing
+     8 finance         what have we shipped and not invoiced?                     shipping, invoicing
+     9 warehouse       stock at month-end per product; what is running out?       stock
+    10 logistics       which courier ships late?                                  shipping
+    11 cust. service   was it delivered on time?                                  shipping
+    12 planning        are we on target this month, category by category?         targets, orders
+    By process: taking an order 7 of the 12, shipping it 3, invoicing it 2, setting targets 2,
+    moving stock 1. Never by department ("finance's dashboard") or by report: finance's requests
+    need shipping and invoicing, the sales director's first needs orders and targets.
+
+    THE TABLES ARE NOT THE PROCESSES (checklist 7: where the two readings part). Company S has 19
+    tables and five processes. WebOrders looks like a sixth and is not: each of its 2,765 payloads
+    is an order already in Orders (every Web-channel order has exactly one), so it is a second
+    system feeding the order process, the several-systems episode's key map; a row of its own
+    counts 2,765 orders twice. OrderStatusHistory (19,897 status events on all 10,000 orders) is
+    the order process too: its pipeline, the factless events the fact-table-types episode named.
+    CustomerChanges and PriceChanges are the history of dimensions; EmployeeTerritories is a
+    bridge.
+
+    MOVE 2 — THE BUS MATRIX AS A PLAN. The grain decides each mark. An invoice is one per order and
+    7,061 of the 9,532 cover several products: invoicing gets no product mark. A stock movement
+    has a customer only through the order on Sale and Return rows (24,842 of 29,264): stock gets
+    no customer. Targets carry category and month, the shrunken forms of product and date. Drawn
+    here, the learner draws their own:
+                        date              customer  product    employee  shipper
+      taking an order   order/req/ship    X         X          X         X
+      shipping it       ship              X         X                    X
+      invoicing it      invoice/paid      X
+      moving stock      movement                    X
+      setting targets   month                       category
+    Date crosses all five rows, product four, customer three: build those once, first, and every
+    later star reuses them. Employee serves one row today; shipper two.
+
+    MOVE 3 — WHICH PROCESS FIRST (curriculum). Value comes from the requirements: how many need the
+    process, and whose decisions they feed. Feasibility is measured, four questions asked of each
+    process's own tables: does every event have its keys and dates; does it cover the five years;
+    does it cover every customer, product and courier the requests name; does it agree with
+    another table?
+      - Taking an order: 10,000 orders and 25,233 lines, 2020-01-01 to 2024-12-31, no NULL and no
+        orphan key; each of the 24,536 lines of its Shipped orders has one Sale movement in the
+        warehouse, with the same quantity. Ready.
+      - Shipping it: a ship date on 9,532 of the 9,720 Shipped orders; 188 have none (187 Speedy
+        Express, 1 United Package). Delivery: 172 orders confirmed, one courier of four, 172 of
+        Speedy Express's 7,295 shipped orders, delivered March to September 2024, received in
+        December. Ship dates ready, with a known gap; delivery not ready.
+      - Invoicing it: 9,532 invoices, one per order, exactly the orders with a recorded ship date
+        and dated that day; Amount equals the order's lines rounded per line on all 9,532; 281
+        unpaid. Ready, inheriting shipping's gap: 188 shipped orders were never invoiced.
+      - Moving stock: 29,264 movements; all 80 products end at Products.UnitsInStock. Ready.
+      - Setting targets: 488 category-months to January 2025. Ready, and useless without actuals.
+    The order process is the most wanted and fully ready: the first star. Budget against actual is
+    the most visible request but needs two processes at two grains; Kimball's order is one process
+    first, consolidated after (the bus-matrix episode built it once orders existed). Delivery is
+    wanted and not there: the plan sends request 11 back to the business (ask every courier for
+    its confirmations) rather than build a star on 1.8% of the shipments. Request 10 has an answer
+    and no story: 1.4% to 2.5% of each courier's shipments were late, no courier stands out.
+
+    THE NEXT ROW, BUILT (build:star). The grid keeps choosing: orders, stock and targets are built;
+    the next row that is wanted and ready is invoicing. It needs no new dimension (date and
+    customer are there, which is the matrix paying off): fact_invoice, one row per invoice, with
+    the invoice date and the paid date as two roles of the date dimension, and the 281 unpaid
+    pointing at a date row that says why ("not yet paid"), as the fact-table-types episode did for
+    the missing ship date. Finance's two requests then come back, request 8 by drilling across
+    orders and invoices at the order's grain.
+
+    Boundary: Series 2's opening episode gathers requirements for an operational model; this is the
+    same habit where the unit is the business process. Interviewing people is a skill of its own:
+    the requests are handed over. Data Warehousing's episode on what a warehouse is names Kimball
+    against Inmon and takes no side; here, one line: the Lifecycle is Kimball's road, one process
+    at a time, kept one warehouse by conformed dimensions. Which revenue counts as invoiced revenue
+    is the semantic-model episode's definition.
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star) as this series has built it, and
+    northwind_co_s for the feasibility queries: Orders, Order Details, Invoices,
+    CourierConfirmations, StockMovements, SalesTargets, WebOrders, OrderStatusHistory, Products,
+    Customers, Employees. Read, never changed. Never northwind_co_dw_s.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82). Beyond the figures above:
+      - Orders: Shipped 9,720, Cancelled 175, Open 105; channel Sales rep 3,749, Web 2,765, Phone
+        2,485, EDI 1,001; courier Speedy Express 7,513, United Package 1,145, Federal Shipping 831,
+        Northern Freight Lines 511. 9 of the 29 employees take orders. Revenue by order year,
+        2020 to 2024: 2,474,139.21; 2,728,699.14; 2,903,360.34; 3,282,259.91; 3,628,572.55.
+      - Request 4: Web orders 159 of 1,638 in 2020 (9.7%), 323 of 1,802, 560 of 1,982, 738 of
+        2,180, 985 of 2,398 in 2024 (41.1%).
+      - Request 2: of the 99 customers who ordered in 2023, 51 bought less in 2024, 18 of them
+        nothing.
+      - Invoices: 2020-01-04 to 2024-12-29, Amount 14,327,382.57, Freight 662,063.60. Days to pay,
+        median 31 (30, 31, 31, 31, 29 by invoice year), average 40.0. The 281 unpaid were all
+        invoiced in 2024, from 2024-05-15: 449,225.13.
+      - Request 8: 188 orders marked Shipped with no invoice, 275,698.44 (187 Speedy Express).
+      - Stock: Receipt 4,222, Sale 24,536, Return 306, Adjustment 200; receipts and adjustments
+        carry no order.
+      - Late shipments: 193 (Speedy Express 146 of 7,108 dated, 2.1%; United Package 28 of 1,114,
+        2.5%; Federal Shipping 12 of 809, 1.5%; Northern Freight Lines 7 of 501, 1.4%).
+      - CourierConfirmations: 189 rows on 172 orders, all Speedy Express.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion; the bus-matrix question comes from an extra title search the same day). Answer each
+    on this lesson's own data, a line where a line does it, naturally, never as a quiz.
+      - Which facts, which process, where to start — 9,121 views over 3 questions.
+          "Designing a Data Warehouse/ Star Schema - Choosing facts" (4,053)
+          "Designing a data warehouse for inventory management" (2,985)
+          "Identifying the fact table in data warehouse design" (2,083)
+        HERE, the core: requests grouped by process; a process is an event, not a table.
+      - Kimball or Inmon: one process at a time, or the enterprise model first? — 3,214 views over 2
+        questions.
+          "EDW Kimball vs Inmon" (2,405)
+          "Inmon data Marts vs Kimball data marts" (809)
+        ONE LINE HERE (the Boundary above); Data Warehousing names both.
+      - Drawing the bus matrix — 350 views over 1 question.
+          "EDW Bus Matrix for Model with Dimensional Bridge Table" (350)
+        HERE: a bridge is a detail of a column (employee and territory), never a row.
+      Nothing in the survey on gathering requirements for a warehouse (an extra title search found
+      only off-topic questions). "How to design a star schema" (15,603) is the star-schema
+      episode's. About 12,700 views in all, a small topic: keep the lesson short and on the data.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate the four-step design's first step and the bus matrix in a line each.
+      3: one request first ("is the web shop taking over from the reps?": the order process, 9.7%
+        of orders in 2020, 41.1% in 2024), then all twelve.
+      7: the table reading and the process reading part on WebOrders (2,765 orders counted twice)
+        and on the invoice's product (7,061 of 9,532 invoices cover several products).
+      10: "customer service asked: why not delivery first?" must survive: 172 of 9,720 shipped
+        orders, one courier of four, confirmed months late.
+      72: no scoring formula and no weights: value from the requests, feasibility from four
+        measured questions.
+      78-79: the request in business words, "where do we start?"; and the honest answer to request
+        10: no courier stands out.
+      K: the bus-matrix episode built the matrix, drill-across and budget against actual; this one
+        plans with the matrix and rebuilds none of them. Series 2 owns requirements for an
+        operational model; Data Warehousing owns Kimball against Inmon.
+
+    YOUR TURN: write the plan in star.sql as three small tables: the requests (who asked, the
+    question, the processes it needs), the bus matrix (process, dimension), and the grid (each
+    process's value, and its feasibility as queries over northwind_co_s). Then build the next row
+    the grid picks, fact_invoice on the date and customer dimensions already in the star, and make
+    the checks pass.
+    CARDS: a business process against a department, a report, a table and a system; requirements
+    grouped by process; the bus matrix as a plan, and the grain deciding each mark; value against
+    feasibility; why one process before the consolidated fact; a request sent back when the data is
+    not there. Scenarios both ways: a source that is a second system for an existing process; a
+    request the business ranks first and the data cannot answer.
+    CHECKS this episode adds to series3.sql, in words: the process the plan ranks first is one the
+    source supports in full, recomputed (orders: every one of 10,000 events with its keys and
+    dates); every dimension marked on two or more rows of the matrix is one table in the star, not
+    a copy per fact; finance's requests come back from fact_invoice with the source's numbers
+    (14,327,382.57 invoiced on 9,532 invoices, one per invoiced order; median 31 days to pay; 281
+    unpaid for 449,225.13; 188 shipped orders without an invoice for 275,698.44); the web shop's
+    share is answered from the order process, no order counted twice (985 of 2,398 in 2024).
+
+    HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
+      check:answers
+      build:star
+      cards
+      dataset: northwind:star
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
+      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work where this bites. Never a definition.
+    The hook in the episode title is the one-line version of this paragraph. */}
+
+TODO
+
+## TODO — the decision
+
+{/* BEAT 2 — the modeling choice itself, on the learner's own Northwind star.
+    NAME THE ALTERNATIVES YOU DID NOT PICK, and why. The alternatives are the lesson;
+    a single option presented as obvious teaches a rule instead of judgement. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The learner proves it: the YOUR TURN decision in their
+    working file, and the checks it adds to the series suite (or the tab, where none).
+    If this beat cannot be written, the episode is not ready to be written. */}
+
+TODO
+
+## Your turn
+
+{/* The ONE decision the learner makes in their working file — the YOUR TURN line above.
+    One paragraph and the command that runs the checks. Nothing to install. */}
+
+TODO
+
+## What it costs you
+
+{/* BEAT 4 — every modeling choice is a trade. What does this buy, and what will
+    it cost in eighteen months? An episode that presents a choice as free is the
+    academic reflex this track exists to avoid. */}
+
+TODO

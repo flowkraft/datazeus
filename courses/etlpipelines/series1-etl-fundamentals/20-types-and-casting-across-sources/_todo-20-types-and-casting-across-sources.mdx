@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series1/_20/TypesAndCastingAcrossSourcesKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comment above it: ADDED 2026-12-29 (owner), encodings and truncation)
+      datasets/scripts/academy-crm-export-install.groovy   crm_customers: active, created_on, credit_limit, country
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +26,127 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · ETL Fundamentals (beginner) — "build a pipeline that loads data and is safe to run twice"
-      before:  Incremental Loads & Watermarks — Only What Changed
-      THIS:    Types & Casting Across Sources — When 'Y', 'yes' and 1 All Mean True
-      after:   Row Counts & Logging — Proving the Load Did What You Think
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: cast staged text from two sources into one set of types on purpose, value by value, and
+    catch the casts that succeed and are wrong.
+    TEACHES, in this order: a cast is a decision about what a spelling means, and the default is
+    somebody else's decision; booleans: map the spellings the profile found, explicitly, and fail on a
+    new one; dates: one explicit format per shape, never the session's guess; numbers: the same comma
+    is a decimal point in one source and a thousands separator in another; encodings: say which
+    encoding a file is in, convert once at the edge, keep everything after it UTF-8; a BOM in front of
+    a header renames its first column; truncation: measure the longest value before choosing the
+    target's length, because some engines refuse and some cut without a word.
+    CORE: yes. Every source in the track disagrees with the target about types somewhere.
+    BUILDS ON: the profiling episode (its list: 8 spellings of active, 2 date shapes, 7 credit_limit
+    shapes, country up to 14 long); the staging episode (the staged text this episode casts).
+    LEAVES OUT: reshaping rows (the transform episode, next); one customer under two keys (Series 2's
+    deduplication episode); encodings inside a program (Learn Python's files and encodings episode);
+    time zones (Series 2's late and out-of-order data episode); how other databases truncate (named in
+    one line, not measured: this course runs on PostgreSQL).
+
+    THE PLAN:
+      1. The title case. crm_customers.active holds 8 spellings: Y 57, N 16, yes 22, no 6, 1 14, 0 7,
+         true 9, false 4. PostgreSQL's ::boolean accepts all 8 (102 true, 33 false), and that is luck,
+         not a rule: the pipeline's own language disagrees. Groovy truth says 135 true, Groovy's
+         toBoolean() 80 (Y, 1, true; 'yes' is false), Java's Boolean.parseBoolean 9, Python's bool()
+         135. Write the mapping as a CASE over the 8 values the profile listed, ELSE an error: a ninth
+         spelling stops the load instead of becoming false.
+      2. Dates in two formats. created_on: 98 as dd/mm/yyyy, 37 ISO. Cast under the session default
+         (DateStyle 'ISO, MDY'): '27/12/2014' (CRM-000002) stops it, "date/time field value out of
+         range ... Perhaps you need a different "datestyle""; worse, the rows that do cast are wrong:
+         '10/04/2015' (CRM-000012) becomes 2015-10-04; 37 of the 39 rows whose day is 12 or less are
+         silently month-for-day. SET datestyle = 'ISO, DMY' fixes this file and breaks the next one.
+         The rule: choose the format by shape (the profile's '99/99/9999' and '9999-99-99') and say it:
+         to_date(x, 'DD/MM/YYYY') for one, ISO for the other; to_date on the wrong shape errors. All
+         135 then cast, 2014-12-01 to 2024-12-19.
+      3. Numbers, and whose comma. credit_limit: 63 like '12,500.00', 43 like '12,500', 26 plain, 3
+         empty (prospects CRM-000132, 134, 135). '12,500.00'::numeric and ''::numeric both error. In
+         WebOrders the comma is a decimal point ('15,01' is 15.01). Apply WebOrders' fix to the CRM and
+         '12,500' becomes 12.500; apply the CRM's fix to WebOrders and '15,01' becomes 1501. One rule
+         per source, named. Total with NULLIF for the empties: 1,190,000.00 over 132 accounts. And
+         qty: (e->'qty')::int errors on "38" ("cannot cast jsonb string to type integer");
+         (e->>'qty')::int reads all 6,898, because ->> hands over text either way.
+      4. ENCODINGS (ADDED 2026-12-29, owner). Company S and the CRM hold no byte above ASCII (0 in
+         every table), so the case is built from a real row the learner can reproduce: export
+         crm_customers to CSV (16,368 bytes), and on CRM-000069 (Quayside Stores, QUAY2, CH, line 70
+         of the file) write the city as Zürich. Save it as UTF-8 (16,369 bytes) and as Windows-1252
+         (16,368: ü is one byte there). Load the 1252 file as UTF-8: "invalid byte sequence for
+         encoding "UTF8": 0xfc", COPY line 70, 0 rows. With ENCODING 'WIN1252' (or 'LATIN1'): Zürich.
+         The silent way round: the UTF-8 file read as WIN1252 loads 135 rows without a word and stores
+         "ZÃ¼rich", 7 characters. The rule: say the encoding, convert at the edge, UTF-8 after it.
+      5. THE BOM (ADDED 2026-12-29, owner). The UTF-8 file with a byte order mark in front (16,372
+         bytes). HEADER true: 135 rows, no harm, the header line is skipped. HEADER MATCH: "column name
+         mismatch in header line field 1: got "﻿crm_id", expected "crm_id"" (the BOM is invisible in
+         the message). Read as WIN1252 it shows: got "ï»¿crm_id". HEADER false: 136 rows, the header
+         is now a customer. A table created from that header has a first column no SELECT matches:
+         select crm_id fails, HINT Perhaps you meant "﻿crm_id"; length 7, octet_length 9.
+      6. TRUNCATION (ADDED 2026-12-29, owner). A target that expects ISO codes gets CRM country into
+         varchar(2). INSERT: "value too long for type character varying(2)", 0 rows. COPY: the same,
+         line 2, column country: "Germany". An explicit cast ::varchar(2) cuts silently: 135 rows, 39
+         distinct values, Sweden and Switzerland both 'Sw' (8 customers), Austria 'Au', Germany 'Ge'.
+         Trailing spaces are cut without an error ('DE   ' becomes 'DE'). Other engines and drivers
+         may cut where PostgreSQL refuses (one line, not measured). The rule: the profile's max
+         length (14) before the DDL; map names to codes explicitly instead of shortening them.
+
+    THE DATA — WHICH, AND HOW. D3-S (crm_export_s.crm_customers, 135 rows, every column varchar(80))
+    and D1-S (WebOrders.Payload, Order Details), installed by DataPallas. Planted, by the CRM install:
+    the 8 spellings of active, dates in two formats, credit limits with separators, country as codes
+    and names. The encoding and BOM files are made by the learner from the CRM export, by hand, because
+    no academy data holds a non-ASCII byte.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S; server and client encoding
+    UTF8); the language truth values in Groovy, Java and Python, as named:
+      - active: ::boolean 102 true, 33 false; Groovy truth 135; toBoolean() 80; parseBoolean 9;
+        bool() 135.
+      - created_on: 98 dd/mm/yyyy, 37 ISO; 39 with day <= 12, 37 of them wrong under 'ISO, MDY'; error
+        on CRM-000002 '27/12/2014'; under 'ISO, DMY' all 135, 2014-12-01 to 2024-12-19.
+      - credit_limit: 7 shapes, 63 / 43 / 26 / 3 empty; 1,190,000.00 over 132.
+      - WebOrders: 293 prices with a decimal comma, 253 quantities as strings, 6,898 items.
+      - Files: CRM CSV 16,368 bytes; UTF-8 with Zürich 16,369; Windows-1252 16,368; UTF-8 with BOM
+        16,372. Results as in steps 4 and 5; convert_from('\xefbbbf', 'WIN1252') is 'ï»¿'.
+      - Truncation: as in step 6; crm_id (10 characters) into varchar(5) errors the same way.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - A BOM in front of the data — 1,857,705 views over 4 questions.
+          "What's the difference between UTF-8 and UTF-8 with BOM?" (1,064,965)
+          "How can I output a UTF-8 CSV in PHP that Excel will read properly?" (453,818)
+          "How do I remove ï»¿ from the beginning of a file?" (243,115)
+          "Byte order mark screws up file reading in Java" (95,807)
+        HERE: step 5, the column called "﻿crm_id" and the 136th row.
+      - Too long for the column: refused, or cut — 1,347,812 views over 5.
+          "Difference between text and varchar (character varying)" (689,838)
+          "SSIS Text was truncated with status value 4" (211,710)
+          ""Column is too long" error with BULK INSERT" (64,541)
+          "Pandas to_sql() not working with PostgreSQL - value too long for type character varying"
+           (1,702)
+        HERE: step 6: PostgreSQL refuses on INSERT and COPY and cuts on an explicit cast; 'Sw' twice.
+      - Bytes in the wrong encoding — 835,807 views over 5.
+          "SSIS Convert Between Unicode and Non-Unicode Error" (491,889)
+          "How to write UTF-8 characters using bulk insert in SQL Server?" (150,024)
+          "PostgreSQL: character with byte sequence 0xc2 0x81 in encoding "UTF8" has no equivalent in
+           encoding "WIN1252"" (93,346)
+          "Import-Csv / Export-Csv with german umlauts (ä,ö,ü)" (37,949)
+        HERE: step 4, line 70 and byte 0xfc, then ZÃ¼rich loaded without an error.
+      - Dates in a text column — 228,017 views over 2.
+          "How do I fix 'Invalid character value for cast specification' on a date column in flat
+           file?" (199,375)
+          "How to cast date Strings to DateTime format with extended parsing in ClickHouse?" (28,642)
+        HERE: step 2, and the 37 dates that cast and are wrong.
+      Left out: booleans have no question in the survey worth quoting; step 1 stands on the data.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), each with the result to expect:
+      1. Map active with a CASE over its 8 spellings, ELSE an error: 102 true, 33 false; then add a
+         row spelled 'Ja' to a copy and watch the CASE stop it.
+      2. Among the 98 dd/mm/yyyy values of created_on, count those whose day is 12 or less and whose
+         ::date under DateStyle 'ISO, MDY' differs from to_date(x, 'DD/MM/YYYY'): 37 of 39. Cast all
+         135 by shape instead: 2014-12-01 to 2024-12-19.
+      3. Build the Windows-1252 file (CRM-000069's city written Zürich) and load it as UTF-8: "invalid
+         byte sequence for encoding "UTF8": 0xfc", line 70, 0 rows; with ENCODING 'WIN1252': Zürich.
+         Put a BOM in front of the UTF-8 file and load it with HEADER MATCH: "column name mismatch in
+         header line field 1".
+      4. Insert crm_customers.country into a varchar(2) column: "value too long for type character
+         varying(2)", 0 rows. Cast it with ::varchar(2) instead: 135 rows, 39 distinct values, 'Sw' on
+         8 customers (Sweden and Switzerland).
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:predict
@@ -59,7 +169,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

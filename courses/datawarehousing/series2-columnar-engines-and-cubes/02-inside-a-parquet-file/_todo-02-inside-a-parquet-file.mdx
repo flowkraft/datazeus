@@ -15,10 +15,11 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      the comment ABOVE THIS EPISODE in that file — the authority on coverage
+      courses/datawarehousing/curriculum.yaml   the track's decisions, and the comment ABOVE this
+                                                episode: the authority on what it covers
       courses/sources.yaml                       melnik-dremel, and what it is credited for
-      tests/src/koans/groovy/datazeus/datawarehousing/series2/_02/InsideAParquetFileKoans.groovy
+      datasets/scripts/academy-files-export.groovy   writes the sorted/unsorted pair, web_orders.parquet
+                                                and manifest.json's 'pruning' counts, at S, M or L
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -27,67 +28,146 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Columnar Engines & Cubes (intermediate) — "make queries fast with columnar engines and cubes"
-      before:  Columnar Storage — Why Analytics Loves Columns
-      THIS:    Inside a Parquet File — Row Groups, Encodings and Why Skipping Works
-      after:   DuckDB — An Analytical Warehouse That Runs Inside Your Process
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: know what is actually inside the file, so "Parquet is faster" becomes a mechanism
-    you can predict from rather than a slogan you repeat.
-    DECISION: TEN COURSES mention Parquet — Java & Groovy, Learn Python, DuckDB, Spark,
-    Trino, Polars, Iceberg, this one — and Learn Python's Parquet episode is even called
-    "why Parquet usually wins". NOT ONE OF THEM EXPLAINS WHY. Checked by grep: zero hits
-    anywhere for row group, column chunk, dictionary encoding or footer.
-    AND IT IS LOAD-BEARING FOR FOUR OTHER COURSES. Trino's pushdown, DuckDB's speed,
-    Iceberg's data skipping and Spark's partition pruning are the SAME MECHANISM seen from
-    four sides, and none of them can explain it because none of them owns the file format.
-    Beside 00, which credits C-Store for the column-store idea: this is the file that idea
-    produced.
+    GOAL: open a Parquet file's footer, read its row groups and their min/max, and predict how much
+    of the file a filter will read before running it; and write files that can be skipped (sorted,
+    with a sensible row group size).
+    TEACHES, in this order (outside in, as the curriculum comment orders it): the layout, file ->
+    row groups -> column chunks -> pages, and the footer that holds the metadata and is read
+    first; min/max statistics per row group, which is why a filter can discard a whole row group
+    without decompressing a byte; sort before you write, because min/max only skips when values are
+    clustered; encoding is not compression (dictionary, run-length, bit-packing first, then zstd or
+    snappy on top; ClickHouse's LowCardinality is the dictionary idea as a column type); row group
+    size as the second dial; nested data, repetition and definition levels, last.
+    CORE: yes. Ten courses use Parquet and none explains why it wins; Trino's pushdown, DuckDB's
+    speed, Iceberg's data skipping and Spark's partition pruning are this one mechanism.
+    BUILDS ON: the columnar storage episode (a reader of one column reads one chunk; PostgreSQL
+    reads whole pages). Learn SQL's WHERE: this is what the file does with the filter.
+    LEAVES OUT: sort order, partitions and BRIN as warehouse decisions (the episode on
+    partitioning, sort keys and data skipping); many files against few (the episode on storage and
+    compute, separated); table formats and manifests (Apache Iceberg & Table Formats); reading
+    Parquet into a DataFrame (Learn Python).
+    CREDIT: melnik-dremel for the NESTED ENCODING ONLY, repetition and definition levels, which
+    Parquet took from that paper. Not for columnar storage (the C-Store credit of the columnar
+    storage episode) and not for the file format.
 
-    ── COVER, OUTSIDE IN ───────────────────────────────────────────────────
-      THE LAYOUT            file → ROW GROUPS → column chunks → pages. And the fact that
-                            decides everything: THE FOOTER HOLDS THE METADATA AND IS READ
-                            FIRST, so a reader knows what is in the file before reading any
-                            of it.
-      MIN/MAX STATISTICS    per row group and per page. This is why predicate pushdown
-                            works at all — a whole row group is discarded without
-                            decompressing a byte. Learn SQL taught filtering
-                            early; this is what the file does with your filter.
-      ENCODINGS             dictionary, run-length, bit-packing, delta — and the
-                            distinction nobody draws: ENCODING IS NOT COMPRESSION. A
-                            low-cardinality column becomes tiny because it is
-                            dictionary-encoded, and snappy or zstd is applied on top.
-                            ClickHouse's LowCardinality is the same idea in another product.
-      NESTED DATA           repetition and definition levels, from the Dremel paper — how a
-                            COLUMN-ORIENTED file stores a record containing arrays and
-                            structs without losing its shape. Most readers have never
-                            wondered how that is possible, and the answer is elegant.
+    THE PLAN
+      1. The row-store side first, in one query. On PostgreSQL, Company M's June 2024 lines
+         (Orders join Order Details, filtered on OrderDate) read every page of both tables:
+         2,352 + 1,648 pages, 4,078 buffers for 4,782 lines. A heap page carries no summary of
+         what is on it. Then the same rows as files.
+      2. The files handed over: order_lines_sorted.parquet and order_lines_unsorted.parquet in
+         Company M's export, the same 250,834 order lines, row groups of 10,240, zstd. The
+         question: June 2024's lines, 4,782 of them.
+      3. The footer first. parquet_file_metadata() and parquet_metadata(): the sorted file is
+         1,717,217 bytes and its footer 24,827; 25 row groups. A reader knows all of that before
+         it reads a single value.
+      4. Min/max per row group, OrderDate. Sorted: each group covers a stretch of dates, and June
+         2024 can only be in groups 20 (2024-03-28 to 2024-06-01) and 21 (2024-06-01 to
+         2024-08-05): 2 of 25 read. A month can straddle two groups. Unsorted (the export's hash
+         order): every group spans 2020-01-01 to 2024-12-31: 25 of 25. manifest.json records the
+         same counts under 'pruning'. Name it: predicate pushdown is this.
+      5. Why not S: the S export's pair has 3 row groups, and June reads 1 of 3 against 3 of 3,
+         too few groups for the point to land. L was never exported (about 245 row groups by the
+         curriculum's arithmetic).
+      6. Sorting also shrinks the file: 1,717,217 bytes sorted against 2,821,498 unsorted.
+         Neighbours that look alike encode into less.
+      7. Encoding is not compression. parquet_metadata shows OrderID PLAIN, the other columns
+         PLAIN_DICTIONARY, codec ZSTD on all. Then the Status column alone, 250,834 values with
+         3 distinct (Shipped 244,451, Cancelled 3,746, Open 2,637), written four ways: PLAIN
+         uncompressed 2,759,528 bytes; PLAIN + zstd 16,056; dictionary uncompressed 40,617;
+         dictionary + zstd 9,453. The dictionary does most of the work; the codec goes on top.
+         One line: ClickHouse's LowCardinality is the same idea.
+      8. Row group size. The sorted rows rewritten with row_group_size 2048: 123 row groups, June
+         reads 4 of them (8,192 rows' worth against 20,480 before); the file grows to 2,219,468
+         bytes and the footer to 117,036. Too small and the metadata and per-group overhead grow;
+         too large and nothing is left to skip.
+      9. Nested data, last. web_orders.parquet: ship_to a STRUCT(city, country), items a LIST of
+         STRUCT(sku, qty, unit_price, discount). parquet_schema shows the path items (optional)
+         -> list (repeated) -> element (optional). In the S file, 2,763 web orders hold 6,898
+         items, yet each leaf column (items.list.element.sku and its siblings) holds 6,904
+         values: 6 orders have an empty list, and an entry with a low definition level records
+         each. ship_to is missing on 145 orders: null_count 145 in both its leaf chunks. WEB-17
+         has 5 items (P0054, qty 8, 57.99 first). Repetition level: new record, or the next item
+         of the same list; definition level: how much of the path is present.
+     10. Mainstream, one line each, not taught: every engine reads Parquet (DuckDB, Spark, Trino,
+         pandas through pyarrow), which is why it became the exchange format of analytics; ORC is
+         the sibling from the Hive world with the same row-group idea; PostgreSQL's BRIN keeps the
+         same kind of min/max per block range, which the partitioning episode uses.
 
-    ── THE CONSEQUENCE THAT MAKES IT ACTIONABLE ────────────────────────────
-    SORT BEFORE YOU WRITE. Min/max statistics only skip when values are clustered. Write
-    the same rows in random order and every row group's range covers everything, so nothing
-    is skipped and the file is no faster than a CSV with better compression. Series 2 · 15
-    owns sort keys as a warehouse decision; this is why they exist at the file level.
-    ROW GROUP SIZE is the second dial: too small and per-group overhead dominates, too
-    large and there is nothing granular left to skip.
+    THE DATA — WHICH, AND HOW. The subject is a file format, so the files are read with DuckDB, the
+    best tool for the job: it reads a Parquet file and its footer (parquet_metadata, parquet_schema)
+    with one SQL call and nothing to install. PostgreSQL appears once, in step 1, as the row store
+    the files are compared with; no query is run on both. Source: D4 at M, northwind_co_files_m,
+    written by academy-files-export.groovy from Company M (the pair and web_orders.parquet are
+    planted for this lesson; manifest.json carries the pruning counts). The M export is not
+    installed here: the M pair below was rebuilt by hand with the export's own settings (the same
+    columns from northwind_co_m, OrderDate order for the sorted file, the export's hash order for
+    the unsorted one, zstd, 10,240 rows a group). The nested figures are from the S export's
+    web_orders.parquet; the M file was not built.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, Company M) for step 1, the files read
+    and written with DuckDB 1.4.5:
+      - PostgreSQL, Company M: Orders 100,000 rows, 2,352 pages; Order Details 250,834 rows, 1,648
+        pages. June 2024: 1,916 orders, 4,782 lines; the query read 4,078 buffers.
+      - M pair: 250,834 lines; 25 row groups each; June 2024 reads 2 of 25 sorted (groups 20 and
+        21), 25 of 25 unsorted; files 1,717,217 and 2,821,498 bytes, footers 24,827 and 25,032.
+        Matches the curriculum's "2 of 25 against 25 of 25 at M".
+      - Status four ways at M: 2,759,528 / 16,056 / 40,617 / 9,453 bytes.
+      - row_group_size 2048 at M (sorted): 123 row groups, June 4 of 123, 2,219,468 bytes, footer
+        117,036.
+      - S export, for step 5 and the nested beat: 25,233 lines, 3 row groups, June 2024 1 of 3
+        sorted, 3 of 3 unsorted; web_orders.parquet 2,763 orders, 6,898 items, 6 empty lists
+        (WEB-1211, WEB-5001, WEB-6601, WEB-6683, WEB-7700, WEB-8202), leaf num_values 6,904,
+        ship_to null 145.
+      - Not measured: the official M export (not installed; the pair was rebuilt); M's
+        web_orders.parquet; L (no L export exists); page-level statistics (DuckDB reports row
+        groups, not pages); elapsed time.
 
-    ── ATTRIBUTION ─────────────────────────────────────────────────────────
-    Credited to melnik-dremel for the NESTED ENCODING ONLY — repetition and definition
-    levels, which Parquet took directly from that paper. Not for columnar storage, which is
-    00's C-Store credit, and not for the file format itself.
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Seeing inside the file: schema, metadata, "where is the index" — 505,514 views over 3
+        questions.
+          "Inspect Parquet from command line" (306,684)
+          "How do I get schema / column names from parquet file?" (152,593)
+          "Index in Parquet" (46,237)
+        HERE: step 3, parquet_metadata and parquet_schema from a command line. There is no index
+        in a Parquet file; the min/max in the footer is what stands in for one (step 4).
+      - Row group size, and one big file against many small ones — 99,848 views over 2 questions.
+          "Is it better to have one large parquet file or lots of smaller parquet files?" (80,909)
+          "What is actually meant when referring to parquet row-group size?" (18,939)
+        HERE: step 8, 25 row groups against 123. Many files belong to the episode on storage and
+        compute, separated, where 60 files are counted against 1,818.
+      - Encoding against compression, and dictionary columns — 37,086 views over 2 questions.
+          "What are the compression types supported in parquet" (32,838)
+          "ClickHouse: Does it make sense to use LowCardinality fields on Uint8 used as Boolean?" (4,248)
+        HERE: step 7, Status four ways.
+      - Nested data in a column file — 33,217 views over 2 questions.
+          "Nested data in Parquet with Python" (27,048)
+          "Dremel - repetition and definition level" (6,169)
+        HERE: step 9, on web_orders.parquet.
+      Left out: Parquet against other formats ("What are the pros and cons of the Apache Parquet
+      format compared to other formats?", 203,359; Parquet vs ORC, 70,449): one line in step 10.
+      Reading Parquet into pandas (603,383): Learn Python. Codec comparisons: the compression
+      episode.
+
+    YOUR TURN. Task 1 in PostgreSQL (CloudBeaver or psql); tasks 2 to 4 read the files with DuckDB,
+    the tool of this episode. Each gives the result to expect, so the learner checks themselves:
+      1. PostgreSQL, Company M: June 2024's lines, Orders joined to Order Details on OrderDate,
+         under EXPLAIN (ANALYZE, BUFFERS): 4,782 lines, 4,078 buffers, every page of both tables.
+      2. The footer of both M files: count the row groups whose OrderDate min/max overlaps June
+         2024 (the method manifest.json's 'pruning' uses): sorted 2 of 25, unsorted 25 of 25. No
+         stopwatch: row groups read are the evidence.
+      3. Predict first, then check: the sorted rows rewritten with row_group_size 2048 give 123
+         row groups, a June 2024 filter overlaps 4 of them, and the footer grows from 24,827 to
+         117,036 bytes.
+      4. web_orders.parquet (S): unnest the items, 6,898; read num_values of the leaf column
+         items.list.element.sku in parquet_metadata, 6,904; the six orders whose list is empty
+         explain the difference: WEB-1211, WEB-5001, WEB-6601, WEB-6683, WEB-7700, WEB-8202.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:scanned
       koan:predict
       koan file: tests/src/koans/groovy/datazeus/datawarehousing/series2/_02/InsideAParquetFileKoans.groovy
-
-    THE KOAN THAT TEACHES IT: the same rows written sorted and unsorted, the same query
-    over both, and `count:scanned` showing the difference. No stopwatch — the number of
-    row groups read is the evidence.
    ========================================================================== */}
 
 ## The situation this lesson prepares you for
@@ -105,7 +185,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with the result to expect. */}
 
 TODO
 

@@ -1,5 +1,5 @@
 ---
-title: "Deduplication With State — One Customer, One Row, Within Seven Days"
+title: "Deduplication With State — One Event, One Row, Within a Window"
 description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
 topic: "learn-etl-pipelines"
 tags: []
@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series4/_15/DeduplicationWithStateKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: section 3, sent twice, resent late, redelivered
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,29 +25,101 @@ published: false
     engines (Kafka, Flink, Beam) have courses of their own. If this episode starts
     teaching one of them, it has stopped being about pipeline correctness.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Streaming Pipelines (advanced) — "the same correctness, when the data never ends"
-      before:  Bad Records Without a Human — Quarantine Instead of Stopping the Pipeline
-      THIS:    Deduplication With State — One Customer, One Row, Within Seven Days
-      after:   The Fact That Arrived Before Its Dimension — Load Order You Do Not Control
-    CORE.
-
-    ── THE SERIES RULE: NAME YOUR COUNTERPART ──────────────────────────────
-    Every episode here is a Series 1 or 2 episode ASKED AGAIN for data that never ends,
-    and the contrast IS the lesson — "you know this for batch; here is what changes".
-    The counterpart is named in the coverage notes below. An episode that cannot name
-    one does not belong in this series.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
+    GOAL: drop the records a stream delivers more than once by keeping the ids already seen in keyed
+    state for a bounded time, choose that time from how late the source can re-send, and know what the
+    state costs and when it fails to protect you.
+    TEACHES, in this order: (1) batch dedup scans the whole table; a stream never has the whole table,
+    so "have I seen this?" needs a memory. (2) What "the same" means: the same EVENT (event_id), not
+    the same row and not the same order number. (3) KEYED STATE PLUS A RETENTION WINDOW: "one event,
+    one row" becomes "one event, one row, within N days", and N is a business decision. (4) The cost:
+    state that grows with the window, and the unbounded version that only grows. (5) Where the engine's
+    exactly-once ends: whether the seen-ids survive a restart, and the sink's own key.
+    CORE / Not core: Not core (the series is the 0% of the header's curve).
+    BUILDS ON: COUNTERPART, the deduplication & conformance episode (ROW_NUMBER over a table you can
+    see whole); the bad-records episode in this series, where 10330's second create belongs; the
+    event-time episode, because the window is once more a time bound chosen on purpose.
+    LEAVES OUT: matching near-duplicates by content, names and addresses (the deduplication &
+    conformance episode); an engine's state backends and TTL settings (Apache Flink, Keyed State;
+    Checkpoints and Savepoints); producer idempotence (Apache Kafka, Delivery Semantics); the write
+    that is safe to repeat (this series, the idempotent-sinks episode).
 
-    ── WHAT THIS LESSON SHOULD COVER (from curriculum.yaml) ────────────────
-     COUNTERPART: Series 2 · 15, Deduplication & Conformance.
-     COVER: batch dedup scans the table. A stream cannot, so dedup becomes KEYED STATE plus
-     A RETENTION WINDOW — "one customer, one row" becomes "one customer, one row, within
-     seven days", and that window is a business decision rather than a technical one.
-     Exactly-once inside the engine against an idempotent key at the sink. State size as the
-     cost, and the unbounded key space that fills a disk.
+    THE PLAN:
+      1. Open on the batch version: ROW_NUMBER() OVER (PARTITION BY ...) over yesterday's table, keep
+         row 1. Then ask where "the table" is in a stream that never ends. There is only what you
+         chose to remember.
+      2. Show the three ways D2 delivers an event again, all by event_id:
+         - 11 transactions sent twice with a NEW offset, 5 seconds to 1 minute 25 seconds apart, and on
+           2025-03-31 order 10649's create delivered twice 7 minutes apart;
+         - 15 records at the SAME offsets (4254-4268) delivered again at 00:30 on 2025-03-01 by a
+           consumer restart, 8 h 15 min to 12 h 12 min after the first time;
+         - three orders sent again 9 to 10 days later: 10281 (first 2025-02-07 09:43, again
+           2025-02-16 11:01), 10297 (2025-02-09 13:42, again 2025-02-19 14:31) and 10305
+           (2025-02-10 13:58, again 2025-02-19 14:40), each with its lines and status row.
+         Together: 73 extra deliveries of 6,111 event ids.
+      3. The key. event_id says "the same event". (table, key) says "the same row", and an order's
+         updates share its key with its create (YOUR TURN shows the damage). OrderID on a create says
+         "the same order number": the only two creates for one OrderID in the log are 10330's, GOLDE's
+         on 2025-02-13 and ALPI1's EDI copy the next morning with its own event_id. That is a data
+         error for the bad-records episode, not a second delivery, and an id-based dedup rightly lets
+         it through to the check that quarantines it.
+      4. Keyed state with a window, by arrival time: remember each event_id for N days. N = 7 catches
+         53 of the 73 and lets 20 through, every event of 10281, 10297 and 10305 (9 + 5 + 6 records,
+         12 of them order lines). N = 11 catches all 73, because the longest gap is 10 days 00:49
+         (10297). Put the question to the reader the way it is put at work: how late does this source
+         ever re-send? The answer comes from the source's owner, not from an engine's default.
+      5. The price. Ids held at the end of Saturday 2025-03-01: 479 with 7 days, 757 with 11, 4,272 with
+         no window; peaks over the quarter 606 and 945, and the unbounded set ends at 6,111 and only
+         grows, about 67 a day at this scale. At Company S nothing fills a disk; say plainly that
+         the bound is what makes it safe at any scale, not this data.
+      6. The restart at 00:30 on 2025-03-01. Kept with the checkpoint (or in a table), the seen-ids
+         meet the 15 copies and drop them; kept only in memory, all 15 pass. Exactly-once inside an
+         engine covers its own state; the duplicate the SOURCE sends is still yours to drop, and
+         whatever slips through needs a sink that can take a write twice (the idempotent-sinks episode).
+      7. One line on the tools: Flink's keyed state with a time-to-live and Spark's deduplication
+         bounded by a watermark became the usual way because they keep the seen-set beside the
+         checkpoint; both are this lesson's pattern, keyed state plus a time bound.
+
+    THE DATA — WHICH, AND HOW. D2, northwind_co_changes_s.event_log: event_id, offset and
+    arrival_time are all the lesson needs; the dedup key comes from the JSON line. The planted cases
+    are in _plants as sent-twice, resent-late, redelivery and duplicate-in-last-batch.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - 6,184 parseable records with an E event_id; 6,111 distinct ids; 73 extra deliveries: 58 with a
+        new offset over 15 transactions, 15 at the same offset over 5 transactions.
+      - Gaps, first to last delivery: 12 transactions 5 s to 7 min; the redelivery 08:14:58 to 12:11:35;
+        the three resends 9 days 00:42 (10305), 9 days 01:18 (10281), 10 days 00:49 (10297).
+      - Caught with a 7-day window: 53; through: 20. With 11 days: 73; through: 0.
+      - State, event_ids held: end of 2025-03-01 7 days 479, 11 days 757, unbounded 4,272; peak 606
+        (2025-01-08) and 945 (2025-01-12); end of 2025-03-31: 403, 655, 6,110.
+      - Two creates on one key with different event_ids: one case, OrderID 10330.
+      - Not measured: the state size in bytes inside an engine; no engine is installed, and it
+        depends on the engine's encoding. The counts above are what any engine would hold.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Dedup state grows until the job falls over — 19,540 views over 3 questions.
+          "Spark Structured Streaming Checkpoint Cleanup" (12,018)
+          "Memory issue with spark structured streaming" (6,020)
+          "Spark 2.3.1 Structured Streaming state store inner working" (1,502)
+        HERE: step 5, 606 against 6,111 and counting.
+      - Duplicates although the engine promises exactly-once — 3,203 views over 2 questions.
+          "Spark structured streaming exactly once - Not achieved - Duplicated events" (1,629)
+          "flink kafkaproducer send duplicate message in exactly once mode when checkpoint restore"
+          (1,574)
+        HERE: step 6, and the 20 records the 7-day window lets through.
+      Left out: the batch form, "Delete duplicate rows keeping the first row" (1,558,347): the
+      deduplication & conformance episode.
+
+    YOUR TURN, on PostgreSQL, each with the result to check against:
+      1. Run the event_id dedup over the log up to the end of 2025-03-01 and count the ids it is holding.
+         Expected: 479 with a 7-day window, 757 with 11 days, 4,272 with no window.
+      2. Run the 7-day dedup over the whole log and count the duplicate deliveries it lets through, then
+         find the smallest whole number of days that lets none through. Expected: 20, all from orders
+         10281, 10297 and 10305; 11 days.
+      3. Key the same 7-day dedup on (table, key) instead of event_id and count what it throws away
+         that was never a duplicate. Expected: 553 events. Orders 547 (544 updates, 1 delete, 10330's
+         second create, and 10471's create, keyed 2025-03-05 15:39 but arriving 2025-03-10 20:43, after
+         its own update of 2025-03-08), 4 line deletes, 1 status-row delete, 1 product change.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:rows-held
@@ -71,7 +143,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

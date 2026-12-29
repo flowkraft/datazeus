@@ -1,0 +1,270 @@
+---
+title: "Beyond Type 2 — Mini-Dimensions, Types 4 to 7, and Correcting a Fact Already Loaded"
+description: "TODO — one sentence, written from THE SITUATION beat below, not from the topic."
+topic: "learn-data-modeling"
+tags: []
+level: "advanced"
+module: "series3-dimensional-modeling"
+order: 37
+published: false
+---
+
+{/* ==========================================================================
+    BOILERPLATE — not written yet. Everything below is the brief for whoever
+    writes it. Delete these comments as each beat is filled in.
+
+    The track-level method (the modelling loop, the proofs, how an episode is
+    practised — working file, one checks file per series, Anki cards — and which
+    DataPallas tab does what) lives in courses/datamodeling/curriculum.yaml.
+    Read that header first — it is the argument this lesson is one instance of.
+
+    WHY THIS EPISODE, SPECIFICALLY
+    GOAL: build what comes after Type 2 and say what each design costs to build and to query; then
+    correct a fact that was loaded wrong without losing the report that was already sent.
+    MODELS: Kimball's Types 4 to 7 in his numbering (4 add a mini-dimension, 5 the mini-dimension
+    plus a Type 1 outrigger, 6 Type 1 attributes on a Type 2 dimension, 7 dual Type 1 and Type 2
+    dimensions); banded values in a mini-dimension; the durable key on the fact and a view of the
+    current rows; correcting a fact by overwriting it (the accumulating snapshot) or by a reversing
+    row and a corrected row (a transaction fact) stamped with the day they were loaded; a
+    correction applied once, however often its file arrives.
+    BUILDS ON: the SCD episode just before it (Types 1 to 3 per attribute, a surrogate key per
+    version, the durable key CustomerID, half-open dates: restate in two lines); the
+    fact-table-types episode (the accumulating snapshot, the Unknown row with its fixed key); the
+    date-dimension episode (the ship date as a role); the junk-dimension episode (a small table
+    keyed on the fact); the snowflake episode (the outrigger, named there, built here). Series 2's
+    episode on temporal data named valid time and transaction time; the corrected fact has both.
+
+    WHICH TYPE TO PICK STAYS THE SCD EPISODE'S QUESTION (curriculum). This one builds each type on
+    ONE attribute, Segment, and measures its cost. Segment moves more than anything else about a
+    customer: 69 changes on 61 customers (8 twice), against 42 City and 43 ContactName changes.
+    dim_customer as the SCD episode leaves it (City Type 2, ContactName Type 1) has 162 rows; with
+    Segment as Type 2 too, 231, and 69 of those exist only because a segment changed. One customer
+    first: AMBE2, Amber Grocers of Cologne, Wholesale until 2021-04-12, Retail until 2022-03-17,
+    Restaurant since: 124 orders, 26 / 16 / 82 under the three.
+
+    TYPE 4, THE MINI-DIMENSION. Segment leaves dim_customer for dim_segment (3 rows); the order-line
+    fact gets segment_key, the segment true on the order date, found once at load and never
+    updated. dim_customer is back to 162 rows, and revenue by segment at the time comes from the
+    fact alone. On a change day the new segment applies (half-open, as the SCD episode decided): 8
+    orders fall on one, AMBE2's 3821 on 2022-03-17 among them. THE NAME, once: in Kimball's
+    numbering Type 4 is the mini-dimension; the history table other writers call "Type 4" is what
+    Company S already has, CustomerChanges.
+    WHY KIMBALL BANDS IT. A mini-dimension holds several fast-moving attributes, banded so their
+    combinations stay few. The sales team's account tier is one: a band on last year's purchases
+    (None, Small under 10,000, Medium under 50,000, Large), set each 1 January. It changes 111
+    times on 69 customers over the New Years 2022 to 2024; segment x tier is 12 rows, all 12 used
+    by orders of 2021-2024. Type 2 on both adds a dim_customer row per change (69 + 111); the
+    mini-dimension stays at 12. A band, never the amount, or it grows as long as the facts.
+
+    WHAT TYPE 4 CANNOT SAY: "how many customers are Restaurant today?" Through the facts, the only
+    answer is the segment of each customer's last order: 33 / 46 / 40 (Restaurant, Retail,
+    Wholesale), 119 customers. The truth is 35 / 46 / 39, 120. Six changed segment after their last
+    order (BALT1 became Wholesale on 2022-05-28; its last order was 2021-12-26), and YARR5, Yarrow
+    Supermarket, has never ordered.
+    TYPE 5 answers it: today's segment key on the customer row (current_segment_key, an outrigger to
+    dim_segment, kept as Type 1). Customers by today's segment with no fact: 35 / 46 / 39. Cost:
+    each change rewrites every row of that customer, 78 rows over the 69 changes, so the dimension
+    is no longer written by INSERT alone.
+    TYPE 6 (1 + 2 + 3), the other road to today beside history: Segment back in dim_customer as
+    Type 2 (231 rows) plus current_segment on every version, overwritten on each change. ALPI2,
+    Alpine Provisions: Wholesale, Retail from 2021-12-24, Wholesale again from 2022-12-08: three
+    rows, current_segment Wholesale on all three. Type 3's one previous value would say Retail and
+    lose 2021. Cost: 86 rows rewritten over the 69 changes.
+    TYPE 7 rewrites nothing. The fact carries the version key (as it was) and the durable key (as
+    it is now), the second joined to a view of the current rows; each report names its path,
+    "segment at the time" or "segment today". What Stack Overflow calls "pure Type 6" keeps only the
+    durable key on the fact and finds the version by its dates at query time: Type 7 without the
+    version key, paying a date-range join on every report.
+
+    WHERE THE DESIGNS PART (checklist 7): on 2,419 of the 10,000 orders (6,133 lines, 3,631,186.07),
+    placed under another segment than today's. Restaurant is 3,716,726.11 by the segment at the
+    time and 4,183,369.46 by today's. The cross-tab only Types 6 and 7 give in one query (rows the
+    segment then, columns today's Restaurant / Retail / Wholesale): Restaurant 2,863,732.55 /
+    827,733.93 / 25,259.62; Retail 811,026.78 / 3,827,302.97 / 743,083.05; Wholesale 508,610.13 /
+    715,472.56 / 4,694,809.55.
+
+    CORRECTING A FACT ALREADY LOADED (curriculum). For Speedy Express orders placed 2024-03-04 to
+    2024-08-30 a fifth of the ship dates went unrecorded: 188 orders are marked Shipped with no ship
+    date (177 of that outage, 11 other lapses: 10 Speedy Express, 1 United Package; 460 lines,
+    275,698.44, none invoiced), and the star loaded them under the Unknown ship date. On 2024-12-16
+    the courier's file arrives: 172 orders delivered 2024-03-10 to 2024-09-07, 100 to 281 days
+    earlier. 164 are among the 188. The other 8 already had a ship date and the courier's is
+    exactly 2 days later on all 8: our own date wins (the several-systems episode's rule). On
+    2024-12-18 the courier re-sends 17 rows for 14 of the orders, same dates. 24 of the 188 are
+    never confirmed (13 of the outage, the 11 lapses; 33,315.39) and stay Unknown.
+    WHICH DATE, one line: the source's own fix writes the courier's delivered date as the ship date
+    (Learn SQL's episode on INSERT, UPDATE, DELETE and transactions updates the same 164 orders);
+    the warehouse's Sale movements are 1 to 3 days earlier on all 164. The star records what the
+    source says, and when it said it.
+    One order first: 8000, JUNIP's (the SCD episode's customer), placed 2024-03-05, 4 lines,
+    1,196.71, delivered 2024-03-11, confirmed on 2024-12-16 and again on 2024-12-18.
+
+    TWO WAYS, and the one not picked:
+      - OVERWRITE, the accumulating snapshot's way: 164 order rows go from Unknown to their date.
+        The re-send applied the same way changes no value, though PostgreSQL 16.2 still answers
+        UPDATE 14 (tried). Cost: the report sent before the file can never be produced again.
+        August 2024 was reported at 217,103.72 and is now 271,861.08.
+      - REVERSING ROW + CORRECTED ROW, the transaction fact's way: for each of the 401 lines, a row
+        with the same keys at Unknown and negated quantity and revenue, and a row at the corrected
+        date, both stamped loaded_on 2024-12-16. 25,233 rows become 26,035, the total stays
+        15,017,031.15, and the report as it stood on 2024-12-15 is WHERE loaded_on <= '2024-12-15':
+        the ship date is when it happened, loaded_on when we learned it (Series 2's two clocks).
+        Cost: more rows, and a line count becomes a signed sum, never COUNT(*).
+      - Not picked: delete the order's lines and load them again: the overwrite's loss, plus a
+        moment when the order is missing. Kimball and Caserta's ETL Toolkit discusses all three;
+        check its wording before quoting it.
+
+    APPLY A CORRECTION ONCE (the surprise, checklist 74). Turn every confirmation ROW into a
+    correction and the re-send reverses 14 orders' lines again (3 of them twice more): 26,123 rows,
+    and the total still reconciles to 15,017,031.15. Yet March to September 2024 shows 1,837,554.74
+    instead of 1,811,735.58 (25,819.16 counted twice), Unknown 7,496.23 instead of 33,315.39, and 36
+    order lines net to more than they are. The total cannot catch it; a check per line can. The fix
+    is in the model: a corrections table, PRIMARY KEY (order_id), filled with INSERT ... ON CONFLICT
+    DO NOTHING for the orders still Unknown (the first file inserts 164, the re-send 0; tried on
+    PostgreSQL 16.2), and the facts corrected from that table, never from the file.
+
+    Boundary: loading Type 2, Type 6 and corrections on a schedule is ETL & Data Pipelines' (its
+    episodes on late and out-of-order data, and on the quality gate that would have caught the
+    missing dates the first night); dbt snapshots load them (Transforming Data with dbt); which run
+    wrote each row is ETL's audit dimension, of which loaded_on is the smallest part; Data
+    Warehousing, Series 3 queries SCD history at scale. Fixing the source is Learn SQL's.
+
+    THE DATA — WHICH, AND HOW. The learner's star (schema star): dim_customer from the SCD episode,
+    the order-line fact and the accumulating snapshot from the fact-table-types episode, built from
+    their Series 1 views over northwind_co_s; Company S's CustomerChanges for the segment history
+    and CourierConfirmations for the courier's two files (ReceivedDate 2024-12-16 and 2024-12-18),
+    read in the order they arrived. northwind_co_s is read, never changed. Never northwind_co_dw_s.
+    Planning figures, measured 2026-12-29 on PostgreSQL 16.2, the version DataPallas ships, with
+    Northwind Company S installed by DataZeus's own academy-northwind-co-install.groovy at scale S,
+    the way DataPallas seeds it. A lesson quotes a figure only once its spec asserts it (checklist
+    36, 82). Beyond the figures above:
+      - Segment moves 2020-04-24 to 2024-11-13: Retail to Restaurant 23, Retail to Wholesale 16,
+        Restaurant to Retail 13, Wholesale to Retail 9, Wholesale to Restaurant 6, Restaurant to
+        Wholesale 2. No customer has more than two changes of any kind. dim_customer with all three
+        attributes as Type 2: 274 rows.
+      - Revenue by segment at the time: Restaurant 3,716,726.11, Retail 5,381,412.80, Wholesale
+        5,918,892.24; by today's: 4,183,369.46, 5,370,509.47, 5,463,152.23. Rounded per segment,
+        today's three add to 15,017,031.16, a cent over 15,017,031.15: compare totals rounded once
+        (the star-schema episode's rounding note).
+      - The 8 change-day orders: 3821 AMBE2, 7999 and 8004 VALLE, 488 WILL2, 1357 GOLDE, 3658
+        LAKES, 6737 QUAY4, 9582 ELMWH. ALPI2: 339 orders under Wholesale, 116 under Retail.
+      - Tier: 33 of the 111 changes are between two real bands, the rest to or from None.
+      - The 164 corrected: 401 lines, 242,383.04. Re-sent: 14 orders, 36 lines; 8753, 8862 and 9024
+        sent three times. The 8 already dated: 8012, 8273, 8355, 8500, 8527, 8620, 8855, 8887, four
+        of them moved across a week boundary by the courier's date, none across a month.
+      - Shipped revenue by ship month 2024, before the file -> after: March 241,775.15 -> 267,214.04
+        (20 orders move in), April 209,261.38 -> 243,186.25 (29), May 242,473.27 -> 277,223.86
+        (20), June 200,702.68 -> 249,887.46 (34), July 236,747.47 -> 277,662.89 (27), August
+        217,103.72 -> 271,861.08 (32), September 221,288.86 -> 224,699.99 (2); Unknown 188 orders,
+        275,698.44 -> 24 orders, 33,315.39.
+
+    THE MOST-ASKED STACK OVERFLOW QUESTIONS (checklist 6; surveyed 2026-12-29, views summed per
+    confusion; "Mini-dimension and DateTime" and "BigQuery - Fact table update logic" come from an
+    extra title search the same day). Answer each on this lesson's own data, a line where a line
+    does it, naturally, never as a quiz.
+      - Types 5, 6 and 7: what each adds, and how to build it — 19,487 views over 5 questions.
+          "Understanding slowly changing dimension (SCD) type 5 and 7 with examples" (12,643)
+          "Slowly changing dimension - What is Pure type 6 implementation" (5,055)
+          "Am I implementing SCD type 1 & 7 correctly" (1,224)
+        HERE, the core: AMBE2 and ALPI2 through each type, then the 2,419 orders where they part.
+        The SCD episode names these types in a line and points here.
+      - Type 4: a mini-dimension or a history table? — 2,412 views over 5 questions.
+          "Implementing Revisioning with SCD2/4" (843)
+          "Which is the best approach for a dimension (SCD-2 or a SCD-1 + a whole new dimension)"
+            (423)
+          "Mini-dimension and DateTime" (346)
+        HERE: Kimball's Type 4 is the mini-dimension; the history table is CustomerChanges.
+      - Correcting a fact after it was loaded — 11,602 views over 4 questions.
+          "How to create history fact table?" (6,095)
+          "Is it recommended to process a fact table as SCD type 2?" (2,154)
+          "BigQuery - Fact table update logic" (1,962)
+        HERE: the courier's file, both ways, and the re-send.
+      Left out: "Is there a concept of slowly changing FACT in data warehouse" (15,167) and "Slowly
+      Changing Fact Table?" (12,077): the SCD episode answers the concept in a line; this one
+      builds what they lead to. Loading these rows in a tool ("SSIS Population of Slowly Changing
+      Dimension with outrigger", 1,098): ETL & Data Pipelines. About 33,500 views in all: keep the
+      lesson on the data.
+
+    THE CHECKLIST POINTS THAT DECIDE THIS ONE (curriculum.yaml, WRITING AN EPISODE)
+      2: restate Type 2 with its durable key, and the accumulating snapshot, in a line each.
+      3: one customer first (AMBE2), then all 120; one order first (8000), then the 164.
+      7: the types part on 2,419 orders; the two corrections on the report of 2024-12-15; the
+        careful and the careless correction per line, never on the total.
+      10-11: "why does Type 4 count 119 customers?" and "why did August change in December?" must
+        survive. UPDATE 14 on an unchanged re-send and ON CONFLICT DO NOTHING inserting 0 were tried
+        on PostgreSQL 16.2.
+      72: each type appears because the one before cannot answer a question; the tier is the
+        mini-dimension's own reason, nothing more.
+      74: the surprise: the re-send applied twice, and the total still reconciles. Its own moment.
+      78: the requests in business words: marketing, "revenue by segment, the one they were in when
+        they bought and the one they are in now, side by side"; finance, "why did August change?"
+      K: the SCD episode picks the type, this one builds Types 4 to 7; the fact-table-types episode
+        owns the accumulating snapshot and the Unknown row; the source fix is Learn SQL's.
+
+    YOUR TURN: in star.sql, move Segment into a mini-dimension with today's key on dim_customer
+    (Types 4 and 5), give the order-line fact the durable key beside the version key (Type 7), and
+    keep Type 6 only if star.sql says why. Then load the courier's two files, in the order they
+    arrived, into a corrections table keyed on the order, and correct the facts from it: reversing
+    and corrected rows in the order-line fact, an overwrite in the accumulating snapshot. Make the
+    checks pass.
+    CARDS: Kimball's numbering, 0 to 7, and the other "Type 4"; what a mini-dimension holds and why
+    it is banded; Type 5's outrigger; Type 6 as 1 + 2 + 3; Type 7's two keys on the fact; overwrite
+    against reversing row, and which keeps the report already sent; a correction applied once.
+    Scenarios both ways: a tier that changes every year on two million customers; finance must
+    reproduce last quarter's report; the same file arrives twice.
+    CHECKS this episode adds to series3.sql, in words: revenue by segment at the time of the order
+    (3,716,726.11 Restaurant) and by today's segment from the same fact (4,183,369.46); every
+    customer has today's segment, ordered or not (120, YARR5 counted); every order line's segment
+    is the one true on its order date; each corrected order line nets to its source quantity and
+    revenue under exactly one ship date; shipped revenue by month as it stood on 2024-12-15 can
+    still be produced (August 217,103.72, Unknown 275,698.44) beside today's (271,861.08,
+    33,315.39); the 8 orders that already had a ship date keep it; the order lines still total
+    15,017,031.15.
+
+    HANDS-ON FOR THIS EPISODE (from curriculum.yaml — re-synced, never hand-edited)
+      check:answers
+      check:reconciles
+      build:star
+      cards
+      dataset: northwind:star
+      checks: courses/datamodeling/checks/series3.sql — this episode adds its checks there
+      cards: cards/cards.yaml — this lesson's Anki deck, written with the lesson
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work where this bites. Never a definition.
+    The hook in the episode title is the one-line version of this paragraph. */}
+
+TODO
+
+## TODO — the decision
+
+{/* BEAT 2 — the modeling choice itself, on the learner's own Northwind star.
+    NAME THE ALTERNATIVES YOU DID NOT PICK, and why. The alternatives are the lesson;
+    a single option presented as obvious teaches a rule instead of judgement. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The learner proves it: the YOUR TURN decision in their
+    working file, and the checks it adds to the series suite (or the tab, where none).
+    If this beat cannot be written, the episode is not ready to be written. */}
+
+TODO
+
+## Your turn
+
+{/* The ONE decision the learner makes in their working file — the YOUR TURN line above.
+    One paragraph and the command that runs the checks. Nothing to install. */}
+
+TODO
+
+## What it costs you
+
+{/* BEAT 4 — every modeling choice is a trade. What does this buy, and what will
+    it cost in eighteen months? An episode that presents a choice as free is the
+    academic reflex this track exists to avoid. */}
+
+TODO

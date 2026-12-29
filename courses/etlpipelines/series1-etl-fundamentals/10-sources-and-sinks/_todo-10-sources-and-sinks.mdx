@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series1/_10/SourcesAndSinksKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comment above it: a spreadsheet is an unreliable INTERFACE)
+      datasets/scripts/academy-files-export.groovy   order-summary.xlsx (both sheets) and api/web-orders
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +26,119 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · ETL Fundamentals (beginner) — "build a pipeline that loads data and is safe to run twice"
-      before:  ETL vs ELT — What Moves, What Transforms, and Where
-      THIS:    Sources & Sinks — Files, APIs and Databases as Connections
-      after:   Your First Pipeline — Load a CSV into a Table
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: read the same orders from four kinds of connection (a file, a spreadsheet, an API, a
+    database), say for each what can go wrong before a single value is read, and reconcile every one of
+    them to Orders.
+    TEACHES, in this order: a source is a connection with its own contract, and the contract is what
+    breaks, not the data; a file (the CSV they loaded and wrote: the contract is in the bytes); a
+    spreadsheet is an unreliable INTERFACE, not an awkward format (title rows above the header, columns
+    that move between months, dates stored as serial numbers); THE RULE: validate the header row before
+    trusting a single value, and fail loudly when it changed rather than load the wrong column; an API
+    hands over pages, and the extract is finished only when the last page says there is no next one; a
+    database is the friendliest source (typed, keyed, queryable) and the one that must not be hammered;
+    every one of them is also a SINK for somebody, which is why the export episode came first.
+    CORE: yes. Every later load starts from one of these four.
+    BUILDS ON: the first-pipeline episode (a CSV in) and the export episode (a CSV out, its contract).
+    LEAVES OUT: reading .xlsx properly in code (Learn Python and Java & Groovy for Data teach it; do not
+    re-teach it); profiling what a source holds (the profiling episode, next); copying between two
+    database engines (Series 2's cross-database episode); API authentication and rate limits (no
+    secrets in a lesson; one sentence); streams (Series 4).
+
+    THE PLAN:
+      1. The file, in one paragraph: the daily CSV from the first-pipeline episode. Its contract is in
+         its bytes (header, delimiter, quoting) and the export episode showed how one choice breaks it.
+      2. The spreadsheet, order-summary.xlsx, one sheet per month. Open it as a human first: three
+         title rows ("Northwind Company — orders by month", "November 2024", a note saying Amount is
+         after discount, before freight), the header on row 4: OrderID, OrderDate, CustomerID, Status,
+         Lines, Amount, Freight. A reader that trusts row 1 as the header gets one column named after
+         the title and six with no name. Told the header is row 4, it reads 277 orders for 2024-11.
+         PostgreSQL reads no .xlsx: a short script reads the cells (the language courses teach how)
+         and the rows land as text in PostgreSQL, where every check below runs.
+      3. The column that moved. In sheet 2024-12 Freight comes before Amount (columns F and G are
+         swapped). Read by position, as the November sheet taught, December's "Amount" totals 17,462.06,
+         which is the freight; read by name it is 395,971.01. Nothing errors. THE RULE: compare the
+         header row with the expected list before reading a value, and stop the load when it differs.
+         The 09:00 locked file and the monthly file that arrives on the 3rd or the 9th are told, not
+         shown (not measured: D4 has no lock and no arrival dates).
+      4. A spreadsheet stores numbers, not what you see. Cell B5 of 2024-12 holds 45627.0 with the
+         format dd/mm/yyyy: a reader that applies the format gives 2024-12-01, one that reads the
+         stored value gives a serial number. OrderID arrives as 9470.0 on all 531 rows, and
+         '9470.0'::int fails in PostgreSQL ("invalid input syntax for type integer"); cast through
+         numeric. Name both, do not teach the reader.
+      5. Reconcile the workbook to Orders: November 277 orders, freight 21,088.52, amount 430,005.42;
+         December 254, 17,462.06, 395,971.01; equal to Orders and Order Details when each order's
+         amount is rounded to cents first (unrounded sums: 430,005.38 and 395,970.91). The workbook is
+         a report somebody made: its rounding is part of its contract.
+      6. The API. api/web-orders.json is page 1 of the web shop's orders: {"data": [...], "page": {...}}
+         with size 100, a next_cursor (base64 of "after:<last id>") and next, the path of the following
+         page. Walk it until next is null: 28 pages, 27 of 100 and a last one of 65, 2,765 records, the
+         same as WebOrders. Records 547 and 2180 carry "order" as a JSON string instead of an object
+         (the two payloads cut off in transit). The walk is a loop: fetch, read next, stop on null.
+         On this copy the pages are files, so land each as text in a table and the loop is a
+         recursive CTE that joins a page to the one its next names; against a live API the same loop
+         is a script. Globbing the folder works on this copy and never on a real API.
+      7. The database. Orders on PostgreSQL: 10,000 rows, typed and keyed, read with a query; ask for
+         only the window you need (the incremental loads episode makes that a rule). Copying it to
+         another database is named, and left to Series 2's cross-database episode.
+      8. Sinks, one paragraph: every target above is somebody's source. The table they loaded, the
+         file they wrote, the workbook finance reads. Whatever you write, you write a contract.
+
+    THE DATA — WHICH, AND HOW. D4 at S (northwind_co_files_s: order-summary.xlsx, api/web-orders),
+    written by academy-files-export from D1-S (the lesson's setup step); D1-S (northwind_co_s): Orders,
+    Order Details, WebOrders, installed by DataPallas. Planted for this lesson: the title rows above the
+    header, the swapped Amount and Freight in sheet 2024-12, the two string records in the API.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S). The workbook's cells were read
+    by a short Python script (openpyxl) and its 531 rows landed as text in PostgreSQL; the API pages
+    were landed one per row and walked with a recursive CTE:
+      - Workbook rows 1 to 3: title, month, note; row 4 the header; row 1 holds the title in A and
+        nothing in B to G. Sheet 2024-11 columns F Amount, G Freight; sheet 2024-12 F Freight, G Amount.
+      - By position (F, G): 2024-11 430,005.42 and 21,088.52; 2024-12 17,462.06 and 395,971.01.
+        By name, from each sheet's header row: 2024-12 Amount 395,971.01, Freight 17,462.06, dates
+        2024-12-01 to 2024-12-31. Cell B5 stored as 45627.0, format dd/mm/yyyy. OrderID 9470.0 on
+        531 of 531 rows.
+      - Orders: 2024-11 277 orders, freight 21,088.52; 2024-12 254, 17,462.06. Amount from Order
+        Details, rounded per order: 430,005.42 and 395,971.01; unrounded 430,005.38 and 395,970.91.
+        Workbook against Orders by OrderID: 277 of 277 and 254 of 254 found, freight and rounded
+        amount equal on every order.
+      - API: 28 pages (web-orders.json plus 27 under web-orders/), 100 records a page, the last 65;
+        2,765 records, ids 1 to 2,765, equal to WebOrders; page keys data and page (size, count,
+        next_cursor, next); records 547 and 2180 have "order" as a string.
+      - Orders: 10,000 rows, OrderID unique.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - A spreadsheet as a source: columns, types and dates it does not state — 734,362 views over 4
+        questions.
+          "Import Excel spreadsheet columns into SQL Server database" (424,234)
+          "SSIS Excel Import Forcing Incorrect Column Type" (120,866)
+          "convert Excel Date Serial Number to Regular Date" (120,781)
+          "Dynamically assign filename to excel connection string" (68,481)
+        HERE: steps 2 to 4. The header is on row 4, the columns move in December, a date read as text
+        is 45627; the header check is the answer, not a better reader.
+      - Getting a table from one database into another — 545,917 views over 3.
+          "Copy a table from one database to another in Postgres" (485,534)
+          "PostgreSQL copy/transfer data from one database to another" (46,568)
+          "Transferring data from one database to another (Postgres)" (13,815)
+        HERE: step 7, one paragraph: a query on one side, a load on the other, a reconcile of both;
+        Series 2's cross-database episode builds it.
+      - JSON from a source into a table: "Inserting valid json with copy into postgres table" (22,088).
+        HERE: step 6, the two records that are strings, not objects; the staging episode lands them.
+      Left out: paging through an API has no question in the survey worth quoting; the loop is shown
+      on the data instead.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), each with the result to expect:
+      1. Land the API pages one per row and walk them with a recursive CTE that follows page.next until
+         it is null: 28 pages, 2,765 records, 65 on the last page; "order" is a JSON string, not an
+         object, on 2 records (547 and 2180).
+      2. With the workbook's rows landed as text by the lesson's script, check the header row of both
+         sheets against the expected list (OrderID, OrderDate, CustomerID, Status, Lines, Amount,
+         Freight): 2024-11 passes; 2024-12 differs in columns F and G (Freight, Amount).
+      3. Reconcile 2024-12, read by name, to Orders: 254 of 254 orders found, freight 17,462.06, amount
+         395,971.01 when each order is rounded to cents. Read by position, the same "Amount" totals
+         17,462.06.
+      4. Cast the workbook's OrderID: '9470.0'::int fails ("invalid input syntax for type integer");
+         through numeric it gives 9470 on all 531 rows.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:complete
@@ -58,7 +160,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

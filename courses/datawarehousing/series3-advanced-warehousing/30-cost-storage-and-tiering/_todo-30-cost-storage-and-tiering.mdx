@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series3/_30/CostStorageAndTieringKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-dw-install.groovy   D5-S's fact and the indexes S gets
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +25,111 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Advanced Warehousing (advanced) — "billions of rows, streaming loads, and controlling the cost"
-      before:  Streaming Ingestion — Minutes Behind Instead of a Day
-      THIS:    Cost & Storage — Compression, TTL and Tiering
-      after:   Benchmark — The Same Star Schema on DuckDB vs ClickHouse
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: put numbers on what the warehouse's data costs to keep — bytes per table, per index,
+    per year — and on what a retention or tiering rule saves; then retire old data by
+    detaching and dropping partitions, and check the everyday queries still read what they
+    read before and still give the right totals.
+    TEACHES, in this order:
+      - Bytes are the bill: storage is paid per byte kept, and on many cloud warehouses
+        scanning per byte read. Measure both on your own tables; never trust a brochure ratio.
+      - Where the bytes are: the table, its indexes, and how both grow year by year.
+      - Hot and cold: queries read recent data; old data is kept for the rare question. Split by
+        age, keep the hot part fast, put the cold part where bytes are cheaper.
+      - Deleting rows does not give the space back: DELETE leaves the pages, VACUUM makes them
+        reusable, only a rewrite (VACUUM FULL, with an exclusive lock) shrinks the table.
+      - The partition is the unit you retire: DETACH turns a year into an ordinary table you can
+        archive, move or drop; DROP frees its pages at once, with no rewrite.
+      - The trap: once cold years are detached, a query over all years silently returns only
+        the hot ones.
+      - TTL and tiers as vendor features, named: the same rule declared on the table.
+    NOT CORE (no core flag in the curriculum).
+    BUILDS ON: this course's episodes on PostgreSQL as a warehouse (declarative partitions),
+    compression and encoding (why the same data can be smaller elsewhere), pre-aggregation
+    (summary rows that outlive the detail), and this series' episode on billions of rows (the
+    partitioned copy, 1 partition of 5 for 90 days).
+    LEAVES OUT: storage classes and lifecycle rules as configuration: Storage for Data
+    ("Lifecycle Rules and Storage Classes — Tiering as Configuration, and Its Trap"). Disks,
+    backups of the archive and the money as operations: Data Ops ("Capacity, Storage &
+    Retention" and "Cost Control"). How ClickHouse's TTL rewrites parts: ClickHouse's course.
+    Prices: none quoted; they differ by vendor and change. The lesson computes ratios.
+
+    THE PLAN:
+      1. The bill for D5-S's fact (25,190 lines): heap 2,744,320 bytes (335 pages), its four
+         indexes 1,064,960 more (39% of the heap), 3,842,048 in all. At M the heap alone is
+         27,238,400 bytes, ten times S.
+      2. Per year, as yearly partitions (the reader's own partitioned copy): 2020 57 pages
+         (466,944 bytes), 2021 62 (507,904), 2022 66 (540,672), 2023 73 (598,016), 2024 79
+         (647,168). Each year is bigger than the one before, so the cold part grows every year.
+      3. Hot and cold: the 90-day dashboard (order date from 2024-10-02) reads 1 partition of 5,
+         79 pages, 1,820 rows. Hot = 2024 (647,168 bytes); cold = 2020–2023 (2,113,536 bytes,
+         77% of the table).
+      4. Retention by DELETE, on an unpartitioned copy: DELETE the 4,228 lines of 2020; the file
+         keeps its size. After VACUUM the table is still 335 pages and a full scan still reads
+         335 pages for 20,962 rows. VACUUM FULL rewrites it under an exclusive lock: 278 pages
+         (2,277,376 bytes) — the 57 pages of 2020, back only after a rewrite.
+      5. Retention by partition: DETACH PARTITION 2020. The table now answers 20,962 lines,
+         12,518,056.40; the detached table still holds 4,228 lines, 2,474,140.39, 466,944 bytes,
+         as an ordinary table. DROP it and the 57 pages are gone at once, nothing rewritten.
+      6. Tiering on PostgreSQL is detach and move: to a tablespace on cheaper disks (ALTER TABLE
+         ... SET TABLESPACE; not measured, there is no second tablespace here), or export and
+         drop. 2020 as CSV is 383,988 bytes, gzipped 75,615 — 16% of its 466,944 bytes in the
+         table. The whole fact as CSV: 2,266,116 bytes, gzipped 447,067.
+      7. The trap, counted: detach 2020–2023 and "net sales by year" returns one row, 2024:
+         5,972 lines, 3,603,733.62. Four years vanish without an error. Keep yearly summary rows
+         before detaching (the pre-aggregation episode), or a view over the archive, and say on
+         the report how far back it reaches.
+      8. Retention as rows lost, before choosing the cutoff: before 2022-01-01 removes 8,792
+         lines; before 2023-01-01, 13,702.
+      9. Named only, as vendor features: pg_partman (creates and retires PostgreSQL partitions on
+         a schedule); ClickHouse's TTL (expiry, or moving parts to another disk, declared on the
+         table); BigQuery's partition expiration and long-term storage (partitions untouched for
+         90 days billed lower, without a move); object storage lifecycle rules.
+
+    THE DATA — WHICH, AND HOW. D5-S (northwind_co_dw_s: fact_order_line, dim_date) on PostgreSQL,
+    installed by DataPallas. The reader builds the yearly partitioned copy and the unpartitioned
+    copy in their own schema, never touching the installed table. Nothing is planted.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S; M for the one size), in a
+    scratch schema, then dropped:
+      - Fact heap 2,744,320 (335 pages), indexes 1,064,960, total 3,842,048; M heap 27,238,400.
+      - Yearly partitions: 57 / 62 / 66 / 73 / 79 pages; lines 4,228 / 4,564 / 4,910 / 5,516 /
+        5,972; nets 2,474,140.39 / 2,728,700.04 / 2,903,361.73 / 3,282,261.01 / 3,603,733.62.
+      - Last 90 days: Seq Scan on the 2024 partition only, 79 buffers, 1,820 rows (4,152 removed).
+      - DELETE 2020 + VACUUM: 335 pages, a full scan reads 335 for 20,962 rows; VACUUM FULL:
+        278 pages, 2,277,376 bytes.
+      - DETACH 2020: 20,962 lines, 12,518,056.40 left; detached 4,228 lines, 466,944 bytes.
+        All four cold years detached: 5,972 lines, 3,603,733.62.
+      - CSV of 2020: 383,988 bytes, gzip 75,615; whole fact 2,266,116, gzip 447,067.
+      - Not measured: moving a partition to another tablespace (none exists on the install);
+        any vendor TTL; any price.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Not knowing how big the data is, table and index — 131,605 views over 2 questions.
+          "Postgresql find total disk space used by a database" (121,554)
+          "How do I measure disk space occupied by a Postgres index?" (10,051)
+        HERE: steps 1–2: heap, indexes and years, measured before any rule is chosen.
+      - Expiring old data row by row instead of by partition — 87,521 views over 3 questions.
+          "Is it possible to delete old records from clickhouse table?" (46,010)
+          "Google Bigquery: How to update partition expiration time for a partitioned table?" (23,909)
+          "BigQuery (BQ) - Drop Partition" (17,602)
+        HERE: step 5 against step 4: one DETACH and DROP against a DELETE and a rewrite.
+      - Deleted rows, disk space not back — 13,731 views over 3 questions.
+          "Deleted rows from PostgreSQL table but disk space not released" (6,758)
+          "Reclaim disk space without locking table - PostgreSQL 10" (4,755)
+          "Postgres autovacuum doesn't free disk space" (2,218)
+        HERE: step 4: 335 pages after DELETE and VACUUM, 278 only after VACUUM FULL.
+      Left out: file sizes in a lake ("Is it better to have one large parquet file or lots of
+      smaller parquet files?" (80,909)): the lakehouse episode.
+
+    YOUR TURN (PostgreSQL, in CloudBeaver or psql, on the installed D5-S, copies in your own schema):
+      1. Heap and index bytes of D5-S's fact. Expect 2,744,320 and 1,064,960.
+      2. Partition a copy by year. Expect 57 / 62 / 66 / 73 / 79 pages.
+      3. DELETE 2020 from an unpartitioned copy, VACUUM, then VACUUM FULL. Expect 335 pages
+         after VACUUM and 278 after VACUUM FULL.
+      4. Keep 2023 and 2024 hot: the share of the partitioned bytes that stays hot, then net by
+         year after detaching 2020–2022. Expect 45% (1,245,184 of 2,760,704 bytes) and two
+         rows: 2023 3,282,261.01, 2024 3,603,733.62.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:scanned
@@ -57,7 +151,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, or the reason there are none. */}
 
 TODO
 

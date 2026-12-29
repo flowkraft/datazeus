@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series1/_40/DateDimensionInPracticeKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                                (ADDED 2026-12-29: time zones and the time of day)
+      datasets/scripts/academy-northwind-co-dw-install.groovy   dim_date: ISO weeks, fiscal year from July,
+                                                                UK bank holidays, the 0 and -1 rows
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +27,127 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Warehousing Fundamentals (beginner) — "build a warehouse, load it, and prove it matches the source"
-      before:  Pre-Aggregation — Summary Tables and Materialized Views
-      THIS:    Time-Based Analysis — The Date Dimension Doing Real Work
-      after:   Project — One Star Schema, Loaded and Queried
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: answer calendar questions (fiscal years, ISO weeks, working days, holidays, days to ship)
+    by joining to a date dimension instead of computing dates in the query; read an order, required
+    and ship date from one dimension playing three roles, unshipped orders included; and decide,
+    before any key is derived, which time zone a timestamp is in and which zone the business's day
+    is counted in.
+    TEACHES, in this order: the date dimension's attributes in full, for a reader who has not taken
+    Data Modeling (one row per day, every calendar fact pre-computed); fiscal years; ISO weeks and the
+    trap of pairing them with the calendar year; holidays and working days, and what the data says
+    about them; one dimension in three roles, and the 0 'Not applicable' and -1 'Unknown' rows that
+    keep unshipped orders in every join; then the half the date dimension leaves out: which day an
+    instant falls on depends on the zone; store the instant, report the day; days with 23 and 25
+    hours; time of day as its own small dimension, never a row per second.
+    CORE: yes. Almost every report has a date on its axis.
+    BUILDS ON: the star schema episode (the query shape); the slice and dice episode (the date
+    hierarchy); the loading episode (CreatedAt and the 02:00 cutoff).
+    LEAVES OUT: designing and generating a date dimension (Data Modeling's dimensional series; the
+    installed one is read here); period-over-period and running totals with window functions
+    (Learn SQL); converting zones in a pipeline (ETL & Data Pipelines); event time against arrival
+    time in streams (ETL & Data Pipelines, Series 4).
+
+    THE PLAN:
+      1. The situation: Finance asks for revenue by fiscal year, Operations for week 1 of 2024 and for
+         average days to ship in working days, and the US sales lead asks why their "yesterday" does
+         not match the report. All four are calendar questions; none should be solved with date
+         arithmetic in the query.
+      2. The dimension: dim_date, one row per day from 2020-01-01 to 2025-12-31 (2,192 days) plus two
+         special rows. Walk one row (2024-12-30): its year, quarter, month name, day name, ISO year and
+         week, fiscal year, holiday flag, working-day flag. Every column a question someone asks.
+      3. Fiscal year, starting in July: join and group, no CASE on months. Revenue: FY2020 (January to
+         June 2020 only) 1,181,240.46; FY2021 2,576,255.51; FY2022 2,798,383.58; FY2023 3,150,311.16;
+         FY2024 3,378,515.48; FY2025 (July to December 2024 so far) 1,907,490.60. The label names the
+         year the fiscal year ends in; say so, because companies differ.
+      4. ISO weeks, and the trap: year = 2024 AND iso_week = 1 returns 73,944.31 over 8 days with
+         sales, because 2024-12-30 (9,676.11) is in ISO week 1 of 2025. ISO week 1 of 2024 is
+         iso_year = 2024 AND iso_week = 1: 64,268.20 over 7 days. 2021-01-01 to 01-03 belong to ISO
+         week 53 of 2020. ISO week goes with ISO year, always.
+      5. Holidays and working days: 51 UK bank holidays in the dimension (43 in 2020-2024), 1,515
+         working days, 626 weekend days. Days to ship: 4.83 calendar days, 3.33 working days, one
+         join each. Then what the data says: 3,024 of 9,532 shipments left on a weekend or a holiday,
+         and revenue per day is 7,841.89 on holidays (43), 8,228.47 on weekends, 8,274.44 on working
+         days. Company S's orders and shipments ignore the calendar; say it plainly, the attribute
+         works and this company does not show the effect (see the curriculum's partial fit).
+      6. One dimension, three roles: fact_order carries order_date_key, required_date_key and
+         shipped_date_key, each joined to dim_date under its own alias. Ship dates: 9,532 real, 188
+         'Unknown' (-1, shipped during the courier outage with no date recorded), 268 'Not applicable'
+         (0, the 93 open and 175 cancelled orders). An inner join on the ship role keeps all 9,988
+         orders, because those two rows exist; with a NULL key instead, 456 orders would fall out of
+         every ship-date report. 193 orders shipped after their required date.
+      7. Which day is it? (ADDED 2026-12-29, owner.) "Orders"."CreatedAt" and "WebOrders"."ReceivedAt"
+         are timestamp without time zone: they carry no zone, and that is the lesson. Decide what they
+         mean (Company S ships from the UK: London wall time) before deriving a key. Shown on literal
+         values, because Company S's own rows do not cross midnight: an order placed at 23:30 in New
+         York on 2024-11-28 is 04:30 on 2024-11-29 in London. A date key is a day in one zone; name it.
+      8. Store the instant, report the day. Keep the instant as timestamptz (UTC inside), derive the
+         date key once, on load, in the business's zone. Days are not all 24 hours: in Europe/London
+         2024-03-31 has 23 hours and 2024-10-27 has 25, so hourly figures for those days do not add
+         to 24 rows. Naming a wall time that does not exist (01:30 on 2024-03-31) or exists twice
+         (01:30 on 2024-10-27) does not fail in PostgreSQL; both are silently read as +00. Convert
+         once, on load, where it can be checked.
+      9. Time of day: Company S keys orders between 08:00 and 17:59, 952 to 1,051 orders in each of
+         those 10 hours. "Orders by hour" needs a 24-row hour dimension (or 1,440 minutes) joined on
+         its own key, never a row per second in dim_date. One query to show it, then move on.
+
+    THE DATA — WHICH, AND HOW. D5-S, northwind_co_dw_s, and D1-S's timestamps, installed by
+    DataPallas. Nothing planted for this episode; the 0 and -1 rows and the outage's 188 unknown ship
+    dates are the install's (academy-northwind-co-dw-install).
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S; server TimeZone Etc/UTC):
+      - dim_date 2,194 rows: 2,192 days, 2 special rows (year empty). Holidays 51 (43 in 2020-2024),
+        working 1,515, weekend 626. Fiscal labels: FY2020 = 2020-01-01 to 06-30, FY2026 = 2025-07-01
+        to 12-31.
+      - ISO: as in step 4. Orders by weekday: Monday 1,415 to Sunday 1,449, every day of the week.
+      - fact_order: shipped_date_key 0 on 268 (Open 93, Cancelled 175), -1 on 188 (all Shipped), real
+        on 9,532. Ship years 2020 1,586, 2021 1,754, 2022 1,940, 2023 2,149, 2024 2,103, empty year
+        456. Late against required: 193.
+      - Time: CreatedAt hours 08-17 only; 0 of 10,000 orders change calendar day whether CreatedAt
+        is read as London, UTC or the customer's own zone. D2's change log, by contrast, has
+        arrivals at every hour, 83 of them on 2025-03-30 (London's 23-hour day), none in the missing
+        hour.
+      - D5-S verified on PostgreSQL 16.2, 2026-12-29: all 12 tables match their _dataset_info row
+        counts and SHA-256 checksums (academy-verify's canonical form, recomputed in SQL).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Date and time in a warehouse, and time zones — 90,932 views over 5 questions.
+          "Time and date dimension in data warehouse" (53,466)
+          "Datawarehouse Design: Combined Date Time dimension vs. Separate Day and Time dimensions
+          and timezones" (14,994)
+          "Handling time zones in data mart/warehouse" (9,999)
+          "Time dimension or timestamp in fact table?" (6,438)
+          "date/time dimension" (6,035)
+        HERE: steps 7-9: a day dimension, a separate time-of-day one, the instant kept beside both.
+      - What key a date dimension gets — 42,952 views over 3 questions.
+          "Using a DATE field as primary key of a date dimension with MySQL" (30,960)
+          "Surrogate key for date dimension?" (6,632)
+          "Why is datekey in fact tables always INT?" (5,360)
+        HERE, one line in step 2: yyyymmdd readable as a date, plus 0 and -1 for the rows no date
+        can name (step 6).
+      - Several dates on one fact, and missing ones — 48,423 views over 4 questions.
+          "In star schemas, what should I do when a dimension has a date attribute?" (13,520)
+          "How many date dimensions for one fact" (13,433)
+          "SQL SERVER SSAS: How do I handle a NULL date value in my fact table..." (11,188)
+          "Multiple Joins from one Dimension Table to single Fact table" (10,282)
+        HERE: step 6, three roles and the 456 orders the special rows keep.
+      - ISO weeks — 12,235 views over 1 question.
+          "How to calculate iso_week_start_date and iso_week_end_date for date dimension?" (12,235)
+        HERE: step 4, the 2024-12-30 trap.
+      Left out: generating a calendar table (5 questions, 82,574 views): Data Modeling builds the
+      dimension; this episode reads the installed one.
+
+    YOUR TURN, on PostgreSQL in CloudBeaver, each task with the result to expect:
+      1. "ISO week 1 of 2024" written as year = 2024 AND iso_week = 1: 8 days with sales, 73,944.31;
+         the extra day is 2024-12-30, 9,676.11. Written as iso_year = 2024: 7 days, 64,268.20.
+      2. Inner-join fact_order to dim_date on shipped_date_key: 9,988 rows, every order; 268 of them
+         on the 0 'Not applicable' row, 188 on -1 'Unknown'.
+      3. Average days to ship for 2024's orders, by shipper, in working and in calendar days: Federal
+         Shipping 3.26 / 4.83 (203 shipments), Northern Freight Lines 3.39 / 4.93 (121), Speedy
+         Express 3.38 / 4.79 (1,480), United Package 3.20 / 4.68 (271).
+      4. Read the literal 2024-10-27 01:30 as Europe/London: PostgreSQL takes it, without a warning,
+         as 01:30 UTC (the second, GMT occurrence), which is 2024-10-26 21:30 in New York. That
+         London day lasted 25 hours.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:complete
@@ -58,7 +169,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

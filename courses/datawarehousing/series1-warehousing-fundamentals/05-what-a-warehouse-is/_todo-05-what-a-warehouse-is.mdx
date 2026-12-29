@@ -15,8 +15,11 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series1/_05/WhatAWarehouseIsKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                                (the comment block above it: Kimball vs Inmon, the two added words)
+      datasets/scripts/academy-northwind-co-install.groovy       "WebOrders"."Payload" and its planted defects
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6, the landed all-text copy (bronze)
+      datasets/scripts/academy-northwind-co-dw-install.groovy    D5, the star (gold), its facts and shared dimensions
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +28,126 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Warehousing Fundamentals (beginner) — "build a warehouse, load it, and prove it matches the source"
-      before:  OLTP vs OLAP — Two Workloads That Need Different Table Designs
-      THIS:    Warehouse, Lake & Lakehouse — What Each One Actually Is
-      after:   The Star Schema from the Query Side — Why Analysts Like It
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: given a question and a place the data lives, say whether it is a warehouse (modelled,
+    typed tables), a lake (data as it arrived, read with a schema decided at query time) or a
+    lakehouse (lake files with a table layer on top), and name the layers and marts of whatever
+    warehouse they inherit, without taking sides in the Kimball and Inmon argument.
+    TEACHES, in this order: schema on write (a warehouse refuses a row that does not fit) and schema
+    on read (a lake keeps everything and every reader decides what it means), each on Northwind
+    rows; the same question answered from both, and why the answers differ; a lakehouse as lake
+    files plus a table layer (types enforced, snapshots); where the three words came from and that
+    one of them has an author; Kimball and Inmon, named, no side taken; a data mart, and why the
+    word has two meanings; bronze, silver and gold as the staging, integration and mart layers under
+    new names; the honest line: whichever one they inherit, the job is the same.
+    CORE: yes. The words recur in every series of this course and in every job advert.
+    BUILDS ON: the OLTP vs OLAP episode (the second, differently-shaped copy); Learn SQL's JSON
+    episode for reading "Payload" (used, not taught).
+    LEAVES OUT: the lakehouse architecture itself, its file and table formats (Series 3's lakehouse
+    episode, which reads the real file exports); how a raw layer is landed, typed and
+    deduplicated (ETL & Data Pipelines' staging episode); the full medallion mapping as models
+    (Transforming Data with dbt); designing conformed dimensions and the bus matrix (Data Modeling's
+    dimensional series); OLAP cubes (Series 2).
+
+    THE PLAN:
+      1. Two requests on the same morning: Finance wants web-channel revenue; a data scientist wants
+         every web order exactly as the shop sent it. Hold both until the end.
+      2. The warehouse side: the star's fact_order_line, channel 'Web': 2,760 orders, 6,901 lines,
+         4,112,453.49 (as of the 02:00 load). Every column typed before the row was stored: a price
+         written "19,96" could never have got in. That is schema on write.
+      3. The lake side: "WebOrders"."Payload", 2,765 JSON texts kept as they came. Read them with a
+         schema decided now: pg_input_is_valid("Payload", 'jsonb') is false for 2 (WebOrderID 547,
+         order 3652, and 2180, order 8535: cut off in transit). Of the 2,763 that parse, 111 have no
+         ship_to key, 34 send ship_to as null, 6 send an empty items list; of 6,898 items, 293 send
+         unit_price as text (WebOrderID 1, order 17, sends P0057 at "19,96", a decimal comma) and 253 send qty
+         as text. A plain cast stops: invalid input syntax for type numeric: "19,96".
+      4. Same question, the lake's answer: commas mended, the 2 unreadable and 6 empty payloads
+         dropped, 6,898 items come to 4,109,594.99. "Order Details" for the same web orders: 6,919
+         lines, 4,122,792.96. The lake did not lie; every choice the reader made moved the number,
+         and the lake does not say which choice is right. That is schema on read.
+      5. The lakehouse: lake files with a table layer on top that enforces a schema on the way in and
+         keeps snapshots. Its effect, shown in PostgreSQL: a typed table built from the payloads (one
+         row per order, qty an integer, unit_price a number once the commas are mended) holds 2,763
+         orders and 6,898 items; the 2 cut-off payloads are refused on the way in, as a table layer
+         refuses them. Name what the layer adds (snapshots, schema changes, deletes) and hand the files
+         and formats to Series 3's lakehouse episode.
+      6. Where the words came from, one line each: "data warehouse" is Inmon's and Kimball's era;
+         "data lake" was James Dixon's, around 2010; "lakehouse" is Databricks', from 2020, argued
+         in a CIDR 2021 paper. The words are not the same age, and one of them has an author.
+      7. Kimball and Inmon, in a paragraph, no side taken. Inmon: top-down, one normalised enterprise
+         warehouse first, dimensional marts cut from it; slower to first value, stronger on
+         enterprise consistency. Kimball: bottom-up, a dimensional mart per business process, kept
+         joinable by shared (conformed) dimensions; faster to first value, and the bus matrix stops it
+         fragmenting. Today most teams run something closer to Kimball on a lakehouse, and dbt's
+         staging/marts split is the same shape.
+      8. Data mart, on D5-S (ADDED 2026-12-29, owner). A subject-sized piece for one group of users:
+         the sales mart (fact_order_line 25,190 lines, fact_order 9,988 orders, with dim_customer,
+         dim_product, dim_employee, dim_shipper, dim_date) and the stock mart
+         (fact_inventory_monthly, 4,800 product month-ends, with dim_product and dim_date). They share
+         dim_product and dim_date: all 330 product keys the stock fact uses are dim_product rows, so
+         stock and sales meet on the same product. That sharing is Kimball's meaning of a mart; an
+         Inmon mart is cut from the central warehouse. Same word: say which one is meant.
+      9. Bronze, silver, gold, on the academy's own schemas (ADDED 2026-12-29, owner). Bronze, raw as
+         landed: northwind_co_raw_s (D6). Its "Orders" has 11,347 rows for 10,649 order ids (10,000
+         from the 2024-12-31 snapshot, 660 creates, 686 updates and 1 delete from the change log),
+         22 of its 24 columns text: order 9720's "Freight" is the string '75.8600'. Silver, cleaned
+         and conformed: one typed row per order, here the role Company S's own tables play (10,000
+         orders, typed and keyed). Gold, shaped for reporting: the star, northwind_co_dw_s. Then say
+         the point: these are the staging, integration and mart layers under new names. ETL & Data
+         Pipelines calls its landing layer bronze; Transforming Data with dbt owns the full mapping.
+     10. Back to the two requests: Finance gets the warehouse figure; the data scientist gets the
+         lake, cut-off payloads included. The honest line to end on: whichever one they inherited, the
+         reader's job is identical: find the grain, find the conformed dimensions, check the numbers
+         reconcile (the star schema episode, the grain episode and the loading-and-proving episode).
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s: "WebOrders", "Orders", "Order Details"),
+    D5-S (northwind_co_dw_s) and D6 (northwind_co_raw_s), all installed by DataPallas. The file
+    exports (D4) are Series 3's and are not read here. Planted in D1 for this episode and Learn SQL's JSON one: the payload defects.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - "WebOrders": 2,765 rows; 2 invalid JSON (547 and 2180); ship_to key missing 111, ship_to null
+        34, empty items 6; items 6,898, unit_price as text 293, qty as text 253.
+      - Payload revenue, mended: 4,109,594.99 (6,898 items). "Order Details" of web orders: 6,919
+        lines, 4,122,792.96; of the 2,763 parseable ones: 6,915 lines, 4,121,040.01.
+      - Star, channel 'Web': 2,760 orders, 6,901 lines, 4,112,453.49 (5 web orders keyed after the
+        load). Channels: Sales rep 3,746 orders, Web 2,760, Phone 2,482, EDI 1,000.
+      - D6 "Orders": 11,347 rows, 10,649 ids; columns 22 varchar, 1 bigint (_offset), 1 timestamp
+        (_loaded_at). D6 "WebOrders": 3,017 rows.
+      - D5-S: dim_product 336 rows (SCD2 versions); fact_inventory_monthly uses 330 product keys,
+        all found in dim_product.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - What a warehouse is, beside an ordinary database — 207,140 views over 1 question.
+          "What is the difference between a database and a data warehouse?" (207,140)
+        HERE: steps 2 and 8: the modelled, typed copy built for questions, as marts.
+      - Lake, big data, warehouse: the same thing? — 120,865 views over 4 questions.
+          "What is the actual difference between Data Warehouse & Big Data?" (49,749)
+          "NoSql and Data-Warehouse" (39,118)
+          "Hadoop Vs Data Lake" (24,959)
+          "Is Data Lake and Big Data the same?" (7,039)
+        HERE: steps 3-4. A lake is a way of keeping data (as it came), not a size or a product.
+      - What a table format adds to plain files — 72,463 views over 1 question.
+          "Parquet vs Delta format in Azure Data Lake Gen 2 store" (72,463)
+        HERE: step 5, one paragraph; the details are Series 3's.
+      - What a data mart is — 60,712 views over 1 question.
+          "Datamart vs. reporting Cube, what are the differences?" (60,712)
+        HERE: step 8; cubes are Series 2's.
+      Left out: staging tables and databases ("What is a staging table?", 87,223; "Benefits of using
+      Staging Database while designing Data Warehouse", 46,323): ETL & Data Pipelines' staging
+      episode; step 9 says only that bronze is that layer. Cloud lake product questions (Azure Data
+      Lake Gen 1 vs Gen 2 and the like): product documentation, nowhere in this course.
+
+    YOUR TURN, on PostgreSQL in CloudBeaver, each task with the result to expect:
+      1. Finance wants the web channel's revenue. From the star, net_amount of fact_order_line where
+         channel = 'Web': 4,112,453.49. From the payloads with a plain cast of unit_price to numeric:
+         it stops on invalid input syntax for type numeric: "19,96" (WebOrderID 1, order 17); mended,
+         the payloads give 4,109,594.99. Write down which one Finance gets, and why.
+      2. Every web order exactly as the shop sent it: "WebOrders" has 2,765 rows, and
+         pg_input_is_valid("Payload", 'jsonb') accepts 2,763. The two a typed table would lose are
+         WebOrderID 547 (order 3652) and 2180 (order 8535): the raw table is the one to keep.
+      3. Order 9720 in three layers: northwind_co_raw_s."Orders" (bronze) 1 row, "Freight" text
+         '75.8600'; northwind_co_s."Orders" (playing silver) 1 row, numeric 75.8600;
+         northwind_co_dw_s.fact_order (gold) 1 row, freight 75.86, with 3 lines in fact_order_line.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:choose
@@ -58,7 +169,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

@@ -15,8 +15,11 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series2/_35/MaterializedViewsKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, and the boundary comment ABOVE this
+                                                episode (Series 1 rebuilt in full; here, incremental and drift)
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: what the 90 days plant (late, twice,
+                                                deletes, cancellations, one poison line)
+      datasets/scripts/academy-northwind-co-dw-install.groovy   D5-S, the star the summary is built on
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +28,138 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Columnar Engines & Cubes (intermediate) — "make queries fast with columnar engines and cubes"
-      before:  MDX & Pivot Analysis — Querying a Cube Instead of a Table
-      THIS:    Materialized Views & Incremental Aggregation — Compute Once, Read Often
-      after:   Star vs One Big Table on Columnar Engines — Measured on the Same Data
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: keep a summary table current as new days arrive by reading only what changed, make the
+    refresh safe to run twice, and catch, with a comparison against a full rebuild, the months
+    where an incremental refresh has drifted.
+    TEACHES, in this order: a full refresh reads everything every time, and the cost grows with
+    the table, not with the day's news; an incremental refresh reads only the day's changes; the
+    naive incremental (append the day's new lines) drifts, because days also bring duplicates,
+    deletes, cancellations of old orders and lines that arrive late for an earlier month; the
+    robust pattern: find the keys (months) the day touched and recompute those from the fact; a
+    refresh must give the same result when rerun; the drift check, incremental against full, as
+    a habit.
+    CORE: yes. Series 1's pre-aggregation episode built summary tables and materialized views and
+    rebuilt them in full (boundary 2026-12-14); keeping them current is the new step.
+    BUILDS ON: Series 1's pre-aggregation episode (the summary table and REFRESH MATERIALIZED
+    VIEW), Series 1's loading episode (the reconciliation you keep), Series 1's PostgreSQL as a
+    warehouse episode.
+    LEAVES OUT: reading a change feed and deduplicating it as a pipeline (ETL & Data Pipelines);
+    dbt's incremental models (Transforming Data with dbt); ClickHouse computing totals at insert
+    time (Series 3, aggregating materialized views); streaming tables (Series 3, streaming
+    ingestion).
+
+    THE PLAN
+      1. The summary: net sales by order month, not cancelled, on D5-S (25,190 lines today), as
+         Series 1 built it. REFRESH MATERIALIZED VIEW reads all 25,190 lines to produce it.
+      2. The days arrive: D2, the next 90 days of Company S as a change log, 6,205 events over 91
+         arrival days (2025-01-01 08:12 to 2025-04-01 02:00). Day one: 46 events, 8 new orders,
+         22 new lines worth 13,491.92. A full refresh after day one reads 25,212 lines to add 22;
+         after day 90 it reads 26,828 (25,190 + 1,638 live new lines) to add the last day's 11.
+      3. The naive incremental: read the day's new lines, add them to their month. Over the 90
+         days, for the new orders' months: 2025-01 362,631.91, 2025-02 312,358.54, 2025-03
+         320,129.83 (995,120.28).
+      4. The full rebuild, for comparison (dedupe by event_id; last event per key by event_time,
+         then by sequence; minus deleted lines and orders; minus cancelled orders): 355,923.85,
+         294,683.49, 307,783.84 (958,391.18). Drift: 6,708.06, 17,675.05, 12,345.99, together
+         36,729.10. Then take the drift apart, cause by cause:
+           duplicates: 28 extra copies of new lines in 11 orders (deduped by event_id alone the
+             months read 359,014.99, 302,028.34, 318,244.56);
+           deletes: 4 lines (order 10145 product 18; order 10242 products 22, 55, 77) and one
+             whole order, 10242;
+           cancellations: 17 status updates to Cancelled; order 10185 goes Open (2025-01-25),
+             Cancelled (01-26), Open again (01-27), Shipped (01-31), 2 lines, 1,383.55: an append
+             can never subtract, and a filter applied once on the 26th would lose it for good;
+           old months: orders 9968 (2024-12-28, OLIV2, 3 lines, 1,939.02) and 9977 (2024-12-29,
+             FJOR4, 1 line, 810.50) are Open in the star and cancelled in the log, so December
+             2024 must fall by 2,749.52, a month the naive refresh never touches;
+           late lines: 21 lines arrive in a later month than their order's month; the two
+             planted on a month boundary are order 10231 (dated 2025-01-31, keyed 2025-02-01
+             09:05, arrival day 32) and order 10452 (dated 2025-02-28, keyed 2025-03-03, day 62),
+             so a refresh that touches only the arrival month files them under the wrong month;
+           the day-45 bad load: order 10334 carries a line with a negative Quantity and is
+             cancelled the next morning (an append keeps the negative line for ever), and a second
+             Orders row for 10330 repeats an existing OrderID (a refresh that joins lines to every
+             Orders create counts 10330's lines twice; keyed by OrderID, last event wins, it does
+             not). Not separated out in the figures above.
+      5. The robust incremental: from the day's events, collect the months touched (new lines'
+         order months, the months of updated, cancelled or deleted orders), delete those months
+         from the summary and recompute them from the fact. Reads a few months, not all 60; and
+         rerunning the same day gives the same table.
+      6. Rerun. The naive refresh run twice for 2025-01-01 adds day one's 13,491.92 twice; the
+         month-recompute run twice leaves the table unchanged. Scheduled jobs rerun, and feeds
+         redeliver: on day 60 a consumer restart delivers offsets 4254 to 4268 again.
+      7. The drift check: once a week, the incremental summary against a full rebuild, month by
+         month; any difference names the month to look at. The figures in step 4 are what it
+         catches.
+      8. Mainstream, a line each: PostgreSQL's REFRESH ... CONCURRENTLY (still a full recompute,
+         without locking readers out); warehouses with automatic incremental materialized views
+         (Snowflake, BigQuery), which handle some of this and document the rest; dbt incremental
+         models; ClickHouse's insert-time aggregation (Series 3).
+
+    THE DATA — WHICH, AND HOW. Runs on PostgreSQL. D5-S (fact_order_line, dim_date) in the
+    PostgreSQL install, and D2,
+    northwind_co_changes_s.event_log (one JSON line per event; also exported as
+    /out/changes_s/.../events-YYYY-MM-DD.jsonl). D2 plants the drift on purpose: late events,
+    events sent twice, deletes, cancellations, and one line that is not valid JSON (skipped and
+    counted). The learner applies the days to their own copy of the summary, never to D5-S.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S; D5-S and D2):
+      - event_log: 6,205 lines, 6,204 valid JSON, 1 poison; 6,131 distinct event_ids among the
+        valid; 91 arrival days. D2's own figures file (changes_s-figures.yaml): late_by_days 64,
+        out_of_order_by_minutes 103, sent_twice 11, resent_late 3, redelivered 15, rejects 20.
+      - Order Details creates 1,670 (1,642 distinct event ids), deletes 4; Orders creates 670 (660
+        ids, 655 new orders 10001 to 10669), updates 686 (Shipped 667, Cancelled 17, Open 1,
+        'shipped' 1, lower case), delete 1 (10242); 5 creates misrouted to a table named "Ordrs".
+      - The three summaries and the drift as in steps 3 and 4; 1,642 deduped new lines, 1,602
+        live after deletes and cancellations; 1,638 live new lines in all (36 on cancelled orders).
+      - 62 orders from before 2025 are updated in the log; 2 of them cancelled (9968, 9977).
+      - Months touched per arrival day (new lines' order months, months of updated, cancelled or
+        deleted orders): never more than two; 26 of the 90 days with order events touch two.
+        Days 2 to 7 touch 2024-12 (62 updates of 62 December orders) and 2025-01; day 32
+        (2025-02-01) touches 2025-01 (orders 10216, 10231, 10237 arriving late, 9 status updates)
+        and 2025-02; day 62 touches 2025-02 (10452, 6 updates) and 2025-03.
+      - The plants the lesson leans on, from northwind_co_changes_s._plants: 10145 (line deleted,
+        day 21), 10185 (reinstated, day 26), 10231 and 10452 (month boundary, days 32 and 62),
+        10242 (keyed in error, day 33), 10330, 10334 and 10338 (the day-45 bad load), the day-52
+        poison line (offset 3721), the day-60 redelivery (offsets 4254 to 4268).
+      - Not measured: the robust refresh's own read counts (they depend on the learner's SQL);
+        elapsed time.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Keeping a materialized view current, and refreshing only what changed — 340,110 views
+        over 5 questions.
+          "How can I ensure that a materialized view is always up to date?" (154,466)
+          "Refresh a materialized view automatically using a rule or notify" (133,210)
+          "What is the difference between complete refresh and fast refresh in materialized view?" (25,513)
+          "Is it possible to partially refresh a materialized view in PostgreSQL?" (20,805)
+        HERE: steps 2 and 5. PostgreSQL's own view refreshes in full; the partial refresh is the
+        summary table and the month recompute, by hand.
+      - Refresh cost and CONCURRENTLY — 76,561 views over 3 questions.
+          "Refresh materialized views with concurrency" (42,885)
+          "materialized view creation is fast but refresh takes hours" (18,185)
+          "Refreshing materialized view CONCURRENTLY causes table bloat" (15,491)
+        HERE: step 2 (a full refresh reads 26,828 lines to add 11) and step 8.
+      - A view against a table — 131,561 views over 1 question.
+          "Materialized View vs. Tables: What are the advantages?" (131,561)
+        HERE: step 5 uses a plain table on purpose, because it can be updated by month.
+      Left out: what a materialized view is (805,701 on Oracle's views against materialized
+      views): Series 1's pre-aggregation episode. Oracle's refresh syntax (546,624): not taught.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), on the learner's own copy of the summary;
+    each task gives the result to expect, so the learner checks themselves:
+      1. Rerun. Apply day one (2025-01-01) with the naive append, twice: January 2025 grows by
+         13,491.92 each time, so the second run is wrong. Apply it with the month recompute,
+         twice: the second run changes nothing.
+      2. Rows read after day one, under EXPLAIN (ANALYZE): a full refresh reads 25,212 lines of
+         the fact; the incremental refresh reads the day's 46 events (22 new lines).
+      3. The months a day touches: no day touches more than two. Day 32 (2025-02-01) touches
+         2025-01, through orders 10216, 10231 and 10237 arriving after the month ended and 9 status
+         updates, and 2025-02; the recompute rewrites those two months and no other.
+      4. After all the days, the drift check, naive summary against a full rebuild, month by
+         month: 2024-12 2,749.52 too high (9968 and 9977, cancelled in the log, a month the
+         naive refresh never touches), 2025-01 6,708.06, 2025-02 17,675.05, 2025-03 12,345.99,
+         36,729.10 over the three 2025 months. The month recompute: 0 in every month.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:rerun
@@ -59,7 +182,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with the result to expect. */}
 
 TODO
 

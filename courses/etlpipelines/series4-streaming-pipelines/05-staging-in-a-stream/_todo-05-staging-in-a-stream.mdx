@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series4/_05/StagingInAStreamKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: header (THE TABLES, PLANTED), section 3 (delivery)
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6, the batch raw layer this episode contrasts with
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,30 +26,113 @@ published: false
     engines (Kafka, Flink, Beam) have courses of their own. If this episode starts
     teaching one of them, it has stopped being about pipeline correctness.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Streaming Pipelines (advanced) — "the same correctness, when the data never ends"
-      before:  Series 3 · 45 — Project: Orchestrate the Full Northwind Pipeline
-      THIS:    Staging in a Stream — The Log Is Your Raw Layer, and It Expires
-      after:   Bad Records Without a Human — Quarantine Instead of Stopping the Pipeline
-    CORE.
-
-    ── THE SERIES RULE: NAME YOUR COUNTERPART ──────────────────────────────
-    Every episode here is a Series 1 or 2 episode ASKED AGAIN for data that never ends,
-    and the contrast IS the lesson — "you know this for batch; here is what changes".
-    The counterpart is named in the coverage notes below. An episode that cannot name
-    one does not belong in this series.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
+    GOAL: use the log itself as the raw layer, set how long it keeps records from how long a transform bug
+    takes to be noticed and fixed, and choose between keeping records for a time and keeping the newest
+    record per key, knowing what each one throws away.
+    TEACHES, in this order: (1) where raw lives when there is no landing table: THE LOG IS YOUR STAGING
+    AREA, every record addressable by its offset, so "re-read" replaces "re-land". (2) Unlike a staging
+    table it has a RETENTION WINDOW, so "land raw, transform later" has a deadline. (3) The number that
+    sets it: how long until a transform bug is noticed, plus the time to fix it. Almost nobody sets it on
+    purpose. (4) Compaction, the other way to keep a log: the newest record per key survives, the history
+    in between does not, and a delete survives only as a marker for a while. (5) What can still be
+    re-derived after a week from each, and what is simply gone.
+    CORE / Not core: Not core (the series is the 0% of the header's curve). Its retention number is what
+    the replay episode depends on.
+    BUILDS ON: COUNTERPART, the staging episode (land raw before you transform anything): same idea, but
+    the raw layer now expires. The change-data-capture episode, whose log is this kind of log read a batch
+    at a time. The event-time episode for the two clocks on each record.
+    LEAVES OUT: retention and compaction as settings of one product (Apache Kafka, retention and log
+    compaction); disk sizing and TTL as an operations job (Data Ops, capacity, storage and retention);
+    the bronze/silver/gold names (Transforming Data with dbt); re-reading from an offset to rebuild an
+    output (this series, the replay episode: here the question is only whether the records are still
+    there to re-read).
 
-    ── WHAT THIS LESSON SHOULD COVER (from curriculum.yaml) ────────────────
-     COUNTERPART: Series 1 · 15, Staging.
-     COVER: where "raw" lives when there is no landing table. THE LOG IS YOUR STAGING AREA —
-     and unlike a staging table it has a RETENTION WINDOW, so "land raw, transform later"
-     has a deadline. Retention against compaction as the two ways to keep it. What you can
-     still re-derive after a week, and what is simply gone.
-     THE DECISION: how long must raw survive for you to be able to fix a bug in the
-     transform? That number is a retention setting, and almost nobody sets it deliberately.
+    THE PLAN:
+      1. Open on the batch version the reader knows. The staging episode landed raw into a table that
+         stays until someone drops it. For this same feed that table is D6, northwind_co_raw_s: every
+         delivery of days 1 to 90 landed append-only with _op, _offset and _batch_id, 91 batches
+         (day 0 is the snapshot), Orders 11,347 rows = 10,000 from the snapshot + 1,347 from the log,
+         duplicates included. That copy never expires. Then break it: in a stream nobody lands it; the
+         log already holds it, and the log deletes.
+      2. The log as raw: 6,205 records, offsets 1 to 6,190, 68.9 a day on average (34 to 109), about
+         2.5 MB for the quarter (2,499,910 bytes of JSON lines). Say once that at Company S size the
+         window is a decision about time, not disk: 7 days is about 165 KB.
+      3. The deciding number, on a bug that is the lesson's own code (D2 does not plant it, on purpose).
+         Suggested bug: the transform forgets the Discount (UnitPrice x Quantity). It ships at the start
+         of arrival day 50 (2025-02-19) and is noticed ten days in, on the morning of day 60
+         (2025-03-01). In those ten days it wrote 198 order lines of 75 orders: 192 new ones and 6 that
+         orders 10297 and 10305 sent again on 02-19, overwriting rows that were right. 105 carry a
+         discount, so the output is 6,785.94 too high (6,363.30 on the new lines, 422.64 on the re-sent
+         ones). On 2025-03-01:
+             7-day retention   holds days 53-59 only; days 50-52 are gone: 226 records, 25 order creates,
+                               73 lines whose 2,760.25 of overstatement can no longer be recomputed
+             30-day retention  holds days 30-59: every record the bug touched is still there
+         The rule: retention must outlast detection plus repair, here at least eleven days.
+      4. Compaction, measured on the quarter: the 6,094 business records (control records, the 20
+         rejects and the poison line set aside) are 4,921 keys. Orders: 1,347 records, 711 keys. Order
+         10185's four (Open 2025-01-25 14:48, Cancelled 01-26 10:00, Open 01-27 11:00, Shipped 01-31
+         10:24) compact to one, Shipped. The day-45 duplicate of 10330 (customer ALPI1, 2025-02-14 11:20)
+         disappears under the original's shipping update of 2025-02-16 13:34 (GOLDE): compaction erases
+         the evidence a quality gate would need. Six keys end on a delete (order 10242, its three lines
+         and its status row; one line of 10145): they stay as markers for a while and then go, after
+         which a reader of the compacted log never learns 10242 existed.
+      5. Where history survives compaction anyway: OrderStatusHistory is 1,347 records and 1,330 keys,
+         because every status change is a row with its own key; only the 16 re-delivered copies and
+         the deleted status row of 10242 collapse. History kept
+         as rows survives; history kept as updates in place (Orders) does not. That is a design point
+         for whoever owns the source's events, said in one line.
+      6. The decision, written down: retention = the longest you expect a bug to go unnoticed + the time
+         to fix it, compaction only for topics whose consumers need current state, and both set on
+         purpose. One line on the tools: Kafka made a retained, re-readable log the usual raw layer
+         because any number of consumers can read it at their own pace; the managed logs of the cloud
+         vendors cap retention, which makes the number above a constraint rather than a choice.
+
+    THE DATA — WHICH, AND HOW. D2, northwind_co_changes_s.event_log (the log), and for the contrast in
+    step 1 D6, northwind_co_raw_s (Orders, _load_audit, _rejects), which the lesson installs with
+    academy-northwind-co-raw-install (THROUGH_DAY=90) so it starts from a copy it can check. Both come
+    from the academy install in DataPallas. Nothing is
+    planted for this lesson: the transform bug is the lesson's own code, as the curriculum says.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Arrival days: 90 full days, 68.9 records a day on average, fewest 34, most 109; the 91st day holds
+        only the 02:00 control record for 2025-03-31.
+      - Bytes (each line plus its newline): whole log 2,499,910; arrivals from 2025-03-25 (the last 7
+        days at the end of the quarter) 415 records, 164,683; from 2025-03-02 (30 days) 1,853, 741,307.
+      - First offsets: day 50 starts at 3542, day 53 at 3768, day 60 at 4254 (the redelivered stretch,
+        the idempotent-sinks episode's business).
+      - Keys after compaction, by table: Orders 711, Order Details 1,642, OrderStatusHistory 1,330,
+        Invoices 944, WebOrders 247, Customers 12, Products 12, PriceChanges 14, CustomerChanges 9.
+      - D6: _load_audit 91 batches, 6,204 records, 6,183 landed, 21 rejected; it does not hold day 91.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+    (The Kafka titles are from the 30 most-voted apache-kafka questions, fetched the same day.)
+      - Retention met as a way to empty a topic, not as the raw layer's lifetime — 733,656 views over 2.
+          "Is there a way to purge the topic in Kafka?" (383,360)
+          "Is there a way to delete all the data from a topic or delete the topic before every run?" (350,296)
+        HERE: steps 2 and 3. Retention decides what can still be re-read on 2025-03-01.
+      - The log expired before anyone read it — 42,691 views over 2.
+          "How the cdc retention value can be changed for the cleanup job?" (35,400)
+          "Resume Debezium MySQL connector after unexpected AWS RDS binlogs deletion" (7,291)
+        HERE: step 3, the 226 records of days 50-52.
+      - What the key is for — 288,365 views over 2.
+          "Is key required as part of sending messages to Kafka?" (200,072)
+          "What's the purpose of Kafka's key/value pair-based messaging?" (88,293)
+        HERE: step 4. Compaction keeps the newest record per key: 10185 keeps Shipped.
+      - Keeping the log forever as the system of record: "Using Kafka as a (CQRS) Eventstore. Good
+        idea?" (110,028, 1 question). HERE: one line in step 6, unbounded retention and no compaction.
+      Left out: deleting and re-creating topics (Apache Kafka); the CDC-specific retention of a database's
+      own change tables (the change-data-capture episode).
+
+    YOUR TURN, on PostgreSQL, each with the result to check against:
+      1. The discount bug of step 3 is noticed on 2025-03-01. With 7-day retention, count the records
+         of the bug's days that are already gone and find the earliest offset still held. Expected: 226
+         records (days 50-52) gone, earliest offset 3768. With 30-day retention: none gone.
+      2. Compact the quarter's Orders records to the newest per key. Expected: 711 of 1,347 remain, and
+         order 10185 keeps Shipped.
+      3. Compact OrderStatusHistory instead and explain the result. Expected: 1,330 of 1,347 remain,
+         because each status change has its own key; the 17 that go are 16 re-delivered copies and the
+         create under 10242's deleted status row.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:choose
@@ -72,7 +156,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

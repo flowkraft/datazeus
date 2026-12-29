@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_00/ScriptedPipelinesKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-install.groovy   how WebOrders.Payload and its defects are generated
+      datasets/README.md                     D1, and what each dataset plants
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +26,108 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  (first in the series)
-      THIS:    Scripting a Pipeline — When a Script Beats a Chain of SQL Files
-      after:   Parameterized & Reusable Jobs — One Script, Many Tables
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: write a load as one script that reads every WebOrders payload, parses its item lines with casts
+    that survive the planted defects, reports what it could not parse, and proves its output against
+    Order Details; and say when a chain of SQL files is still the better tool.
+    TEACHES, in this order:
+      - Where a chain of SQL files stops: each file is one statement over every row, all or nothing,
+        so the first bad payload stops the whole step and nothing says which row it was.
+      - What a script adds: control flow per row, a decision per defect, counters, a log line per
+        rejected row, and an exit code the scheduler can read.
+      - Defensive casting that keeps the meaning: a quantity sent as text becomes a number; a price
+        with a decimal comma becomes a decimal point; it is never stripped of what it does not like.
+      - Reconcile against an independent source before calling it done: lines, then money.
+      - The line between the two: set work stays in SQL (the insert, the reconciliation query); the
+        script owns the loop, the per-row decisions, the counts and the exit code.
+    Not core (the curriculum has no `core` on it): the reader on the shortest path meets scripts
+    again in the parameterised-jobs episode and in the project; this one is the argument for them.
+    BUILDS ON: ETL Fundamentals' staging episode (land first), the types and casting episode (the same
+    defects one by one), the idempotency episode (run twice, same result) and the row counts and
+    logging episode (counts written by the run itself).
+    LEAVES OUT: a dead-letter table for the rejected payloads (the errors, retries and dead letters
+    episode; here they are only logged); parameters (the next episode, one script for many tables);
+    testing the parse function (the testing episode); the language itself (Learn Python or Java &
+    Groovy for Data, as the track's excludes say).
+
+    THE PLAN:
+      1. The job: turn WebOrders.Payload (2,765 web orders, JSON) into one row per item line,
+         (WebOrderID, OrderID, ProductID, qty, unit_price, discount). Do it first as a chain of SQL
+         files. File 1 casts "Payload"::jsonb for all rows and stops: "invalid input syntax for type
+         json ... The input string ended unexpectedly". The culprits are WebOrderID 547 (order 3652,
+         NORD1, 226 characters, cut short) and 2180 (order 8535, DUNE1, 140 characters). 0 rows land.
+      2. Patch the chain, honestly: PostgreSQL can skip them with pg_input_is_valid(text,'jsonb'). The
+         next file stops on (item->'qty')::int, "cannot cast jsonb string to type integer" (WebOrderID
+         12 sends "qty": "60"); after that patch, (item->>'unit_price')::numeric stops on
+         "invalid input syntax for type numeric: "19,96"" (WebOrderID 1, order 17). Each defect costs
+         a new file, a new run and a new CASE; none of them says how many rows it touched.
+      3. The script: loop over payloads; parse each in a try; a payload that does not parse is
+         counted and logged with its WebOrderID and reason (2: 547 and 2180), and the loop goes on.
+         Per item: a qty sent as text becomes an integer (253 items in 239 payloads), a price with a
+         decimal comma becomes a decimal (293 items in 281 payloads). ship_to is missing in 111
+         payloads and null in 34; the item lines do not need it, so it is counted, not fatal.
+         6 payloads have an empty items array (WebOrderIDs 126, 917, 1446, 1475, 1824, 2052).
+         602 of 2,765 payloads carry at least one defect (600 that parse, 2 that do not).
+      4. The fix that loads and lies: strip everything that is not a digit or a point from the
+         price, so "19,96" becomes 1996. Every row loads, no error, 293 lines are wrong, and the
+         web total becomes 20,877,439.99 instead of 4,109,593.57.
+      5. Reconcile: the script's 6,898 lines over 2,757 orders match Order Details for the same
+         orders line for line, 0 unmatched and 0 differences in quantity, price or discount; both
+         total 4,109,593.57. Order Details has 6,919 lines (4,122,791.54) for all web orders; the 21
+         lines between them belong to the 8 orders whose payload gave nothing (2 not JSON, 6 empty).
+         The script prints that explanation; a mismatch it cannot explain exits non-zero.
+      6. Run it twice. Plain INSERTs leave 13,796 lines; the script that deletes what it is about
+         to load first leaves 6,898, 2,757 orders and 4,109,593.57 after both runs.
+      7. The line between script and SQL, said once: the final insert and the reconciliation are
+         single set-based statements the script sends; the per-payload loop, the defect decisions
+         and the exit code are what SQL files cannot carry.
+      8. Tools, named and not taught: Python with pandas became the usual glue because it reads
+         every source and runs everywhere; SSIS because it ships with SQL Server and draws the flow;
+         Pentaho Data Integration and Talend because they gave the visual designer away as open
+         source. Each still needs the same per-row decisions this episode makes by hand.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s), installed by DataPallas: WebOrders (Payload is
+    JSON text: customer, ship_to, items[{product_id, qty, unit_price, discount}]), Order Details as
+    the independent check. The defects are planted by the install script.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - WebOrders 2,765 rows; 2 payloads are not JSON: WebOrderID 547 (order 3652, NORD1) and 2180
+        (order 8535, DUNE1).
+      - Of the 2,763 that parse: ship_to key missing 111 (WebOrderID 13 / order 109, 71 / 619);
+        ship_to null 34 (12 / 99, 204 / 1933, 284 / 2387); items empty 6 (126 / 1211, 917 / 5001).
+      - Items: 6,898 over 2,757 orders. qty as text: 253 items in 239 payloads (WebOrderID 12 "60",
+        13 "12", 29 "102"). Price with a decimal comma: 293 items in 281 payloads (WebOrderID 1 /
+        order 17 "19,96", 41 / 383 "36,03", 76 / 636 "49,17").
+      - Defensive parse against Order Details: 6,898 lines, 0 unmatched, 0 differences; total
+        4,109,593.57 on both sides. All web orders in Order Details: 6,919 lines, 4,122,791.54.
+      - Comma stripped instead of converted: 293 lines differ, total 20,877,439.99.
+      - Loaded twice with INSERT: 13,796 lines. Delete-then-insert twice: 6,898.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Script, ETL tool or stored SQL: which one, and why — 120,998 views over 5 questions.
+          "Advantages of using SSIS packages over stored procedures?" (59,279)
+          "Java ETL: hard to find a suitable one" (27,566)
+          "Open Source ETL framework" (21,484)
+          "Straight Java/Groovy versus ETL tool (Talend/etc) - what libraries would you use?" (4,512)
+        HERE: steps 2, 3 and 7. The answer is not a product: it is where the per-row decisions live.
+      - One bad value stops the load, and the error does not say which row — 354,880 views over 2
+        questions.
+          "PG COPY error: invalid input syntax for integer" (326,360)
+          "Converting Json to SQL table" (28,520)
+        HERE: steps 1 and 2 reproduce both errors on WebOrderIDs 547, 12 and 1; step 3 names the row.
+      Left out: keeping the rejected rows in a table (the errors, retries and dead letters episode).
+
+    YOUR TURN (in PostgreSQL, CloudBeaver or psql, on the installed Company S; expected results
+    measured):
+      1. Find the payloads that are not JSON with pg_input_is_valid("Payload", 'jsonb'). Expect 2:
+         WebOrderIDs 547 (order 3652) and 2180 (order 8535).
+      2. Over the payloads that parse, count the items whose qty is a JSON string
+         (jsonb_typeof = 'string'). Expect 253 items in 239 payloads.
+      3. Turn every item into a line with the qty cast to an integer and the price's comma turned
+         into a point; sum quantity x price x (1 - discount). Expect 6,898 lines over 2,757 orders
+         and 4,109,593.57. Then strip the comma instead: expect 20,877,439.99.
+      4. Compare your lines with Order Details for the same orders (EXCEPT, both ways, on order,
+         product, quantity, price and discount). Expect 0 rows each way.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
@@ -58,7 +149,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

@@ -1,5 +1,5 @@
 ---
-title: "Benchmark — The Same Star Schema on DuckDB vs ClickHouse"
+title: "Benchmark — The Same Star Schema on PostgreSQL and on a Columnar Engine"
 description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
 topic: "learn-data-warehousing"
 tags: []
@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series3/_35/BenchmarkDuckdbVsClickhouseKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry ("a benchmark between engines that disagree measures nothing")
+      datasets/scripts/academy-northwind-co-dw-install.groovy   the long comment on why M and L carry no indexes on the fact (a fair race)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +25,97 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Advanced Warehousing (advanced) — "billions of rows, streaming loads, and controlling the cost"
-      before:  Cost & Storage — Compression, TTL and Tiering
-      THIS:    Benchmark — The Same Star Schema on DuckDB vs ClickHouse
-      after:   From Warehouse to BI — Feeding Dashboards, Cubes and Extracts
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: compare the PostgreSQL warehouse the reader has used all along with a columnar engine,
+    fairly: prove first that both hold the same rows and return the same answers, then compare
+    what each one read, and time last, with the conditions written down.
+    TEACHES, in this order:
+      - "A benchmark between engines that disagree measures nothing" (the curriculum's words):
+        the same rows, checked, then the same results, compared as sets.
+      - Where two engines quietly disagree: text sort order, exact decimals against doubles.
+      - Count before you time: pages read on PostgreSQL, columns and rows read on the columnar
+        side. Those are the same on every run; time is not.
+      - A fair race: the same query text, the same data, no index on one side only (the install
+        leaves M and L without fact indexes for exactly this), conditions written down.
+      - Each side wins somewhere: the columnar engine on scans of many rows and few columns;
+        PostgreSQL on a lookup of a few rows through an index.
+    NOT CORE (no core flag; fit MISSING in the curriculum).
+    BUILDS ON: the episode on reading the plan again (pages for rows), this course's episodes on
+    columnar storage, DuckDB, star vs one big table, and loading the warehouse and proving it
+    (reconciliation is the same skill between engines).
+    LEAVES OUT: the columnar engine's own tuning and system tables: its own course. Choosing
+    star or one big table: this course's episode on it. Load testing and capacity: Data Ops.
+    ENGINE NOTE: the title used to race DuckDB against ClickHouse; under the PostgreSQL-only
+    rule (2026-12-29) this brief races PostgreSQL against one columnar engine, the subject of
+    the episode. The columnar side is DuckDB, because it
+    needs no server and loads the same rows from PostgreSQL; ClickHouse would do as well.
+
+    THE PLAN:
+      1. The question: net sales by category for 2024, on D5-M (northwind_co_dw_m). On PostgreSQL: 59,724 lines, 35,701,671.97.
+      2. Same rows first: the reader copies the M fact and dim_product from PostgreSQL into the
+         columnar engine (an export, not a second install) and checks count and sum: 250,572
+         lines, 99,904 orders, 149,298,883.01 on both. (At S the per-table checksums D5 writes
+         into _dataset_info already agree between PostgreSQL and DuckDB for all 12 tables.)
+      3. Same answers, as sets: the eight category totals of one side EXCEPT the other's, both
+         ways, rounded to cents: 0 rows. Never compare printouts: ordering _dataset_info by
+         "TableName" puts _load_audit last on PostgreSQL and first on DuckDB (text collation),
+         and a diff of the two printouts reports a difference that is not in the data.
+      4. Decimals: the source's net summed per line rounded to cents is 15,017,036.97; exact,
+         15,017,031.1535; as doubles, 15,017,031.153499914. Fix the comparison's precision
+         (cents) before the race.
+      5. Count what PostgreSQL read: Parallel Seq Scan of all 3,325 pages, every column of every
+         row, Rows Removed by Filter 63,616 in each of 3 processes (190,848), 59,724 kept.
+         At S, with the index S is given, the same question reads 97 fact pages through an
+         Index Scan: say why the race runs at M, where neither side has an index.
+      6. Count what the columnar engine read: its scan lists 2 columns projected (product_key,
+         net_amount) plus the filter on order_date_key — 3 of 15 — and 59,724 rows out. All 3
+         of its row groups overlap 2024, so none is skipped: the saving is columns, not rows.
+      7. Why time last: two times that come out close say "tie" between two designs; pages and
+         columns read say which did more work. If you time: same query text, warm and cold reported apart,
+         five runs, the median, threads and memory written down.
+      8. Named only: ClickBench (one wide table, many engines, rerun in public — why it is quoted
+         everywhere); TPC-H and TPC-DS (the standard warehouse workloads, with audited rules).
+
+    THE DATA — WHICH, AND HOW. This episode compares PostgreSQL with a columnar engine, so it
+    needs one: DuckDB here, as the columnar side under test; PostgreSQL is the warehouse. D5-M on
+    PostgreSQL (fact_order_line, dim_product; fact_order, dim_customer and dim_date for YOUR TURN),
+    installed by DataPallas; the columnar copy is loaded from it by the reader. Nothing planted.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, S and M) and DuckDB 1.4.5 (a file
+    loaded from PostgreSQL's D5-M export):
+      - M: 250,572 lines, 99,904 orders, 149,298,883.01 on both. 2024: 59,724 lines,
+        35,701,671.97.
+      - PostgreSQL M: 3,325 pages read, 190,848 rows removed. PostgreSQL S: Index Scan, 97
+        fact pages, 5,972 rows.
+      - DuckDB M: 3 row groups (122,880 + 122,880 + 4,812), scan projects product_key and
+        net_amount with the order_date_key filter inside the scan, 59,724 rows out. Its
+        profiler's "rows scanned" counter reported 751,716 (three times the table) on 4
+        threads: do not grade on it.
+      - At S, PostgreSQL and the shipped DuckDB file give identical _dataset_info checksums for
+        all 12 tables of D5-S, and _load_audit sorts last on one and first on the other.
+      - Not measured: ClickHouse (not installed); D5-L (not installed on PostgreSQL here).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Proving two databases hold the same thing — 125,339 views over 2 questions.
+          "Compare two similar Postgres databases for differences" (95,210)
+          "Quick way to validate two tables against each other" (30,129)
+        HERE: steps 2–3: count and sum, checksums, then EXCEPT both ways.
+      - "Why is it slow here and fast there", answered with a stopwatch — 25,327 views over 2
+        questions.
+          "How make JOIN table in ClickHouse DB faster?" (16,984)
+          "Why are SQL aggregate functions so much slower than Python and Java (or Poor Man's OLAP)" (8,343)
+        HERE: steps 5–6: 3,325 pages of whole rows against 3 columns of 59,724 rows.
+      Left out: "OBT (One Big Table) vs Star Schema" (8,536) and "Redshift Performance of Flat
+      Tables Vs Dimension and Facts" (7,869): this course's episode on star vs one big table.
+
+    YOUR TURN (PostgreSQL in CloudBeaver or psql, then the columnar engine, on D5-M):
+      1. 2024 net by category on PostgreSQL with EXPLAIN (ANALYZE, BUFFERS). Expect 8 rows,
+         59,724 lines, 35,701,671.97, and a Parallel Seq Scan reading 3,325 pages.
+      2. Copy the fact and dim_product into the columnar engine; check count and sum. Expect
+         250,572 lines and 149,298,883.01.
+      3. Run the same query there and read its scan. Expect 59,724 rows out of it and 3 of the
+         15 columns read.
+      4. Both sides' eight totals, EXCEPT both ways, rounded to cents. Expect 0 rows.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:scanned
@@ -58,7 +138,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, or the reason there are none. */}
 
 TODO
 

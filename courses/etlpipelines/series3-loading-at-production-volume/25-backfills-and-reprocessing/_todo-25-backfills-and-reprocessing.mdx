@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series3/_25/BackfillsAndReprocessingKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry (and the comment above it)
+      datasets/scripts/academy-northwind-co-install.groovy   the Speedy Express outage and the courier confirmations (search "PLANTED")
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +25,126 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Production Data Flow (advanced) — "load a star schema, track changes, and re-run a whole month"
-      before:  Incremental Models & Snapshots — The Pattern dbt Later Formalized
-      THIS:    Backfills & Reprocessing — Rewrite History Without Breaking Downstream
-      after:   Idempotent MERGE at Scale — and the Vendor Differences That Break It
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: rewrite six months of already-loaded history from a late correction (the courier's
+    confirmations of the outage orders) by re-running the ordinary load once per date window, so that every
+    month outside the backfill is untouched, every report built on the rewritten months is rebuilt, and
+    running it again changes nothing.
+    TEACHES, in this order: why history gets rewritten (a source corrected late; a rule changed); a
+    backfill is many runs of ONE date window, the same job that loads one night; each window replaces only
+    its own rows, in one transaction, so readers never see half a month; the correction's rule is a
+    business decision, and the row says where its value came from; downstream is every table built from
+    the rewritten rows, and a change by ORDER month lands in other SHIP months; how the orchestrators
+    spell it (Airflow catchup and depends_on_past, Dagster partition backfills, Prefect parameterised
+    runs) and what goes wrong with each; prove it with counts per window and checksums elsewhere.
+    CORE: yes (curriculum `core: true`). Every warehouse is backfilled sooner or later, and a reader who
+    cannot do it safely will append a month twice.
+    BUILDS ON: the orchestration-and-DAGs episode, which taught that a backfill is many runs of one date
+    window; the parameterized-jobs episode (the window as a parameter); the data-quality-gates episode
+    (where these missing ship dates were first caught); the idempotency episode (replace, never append);
+    the star-load and snapshot-loads episodes (the facts being rewritten).
+    LEAVES OUT: replaying a stream from its log (the replay-and-reprocessing episode, Series 4); choosing
+    and running the orchestrator itself (Data Ops, Series 3); finding the outage in the
+    first place (Learn SQL, Series 2, where it is planted to be found).
+
+    THE PLAN:
+      1. The reason in the rows: Speedy Express orders marked Shipped with no ShippedDate, by order month:
+         February 2024 0, March 28, April 33, May 25, June 32, July 32, August 27, September 0 (shipper 1;
+         187 in all, 10 of them scattered outside those months; plus 1 for United Package). They loaded as
+         shipped_date_key -1 'Unknown'. No invoice exists for any of them (invoices follow recorded ship
+         dates), so revenue by invoice misses them too.
+      2. The late correction: CourierConfirmations, 189 rows for 172 orders, delivered 2024-03-10 to
+         2024-09-07, received 2024-12-16 to 2024-12-18 (100 to 282 days after delivery). 181 rows cover 164
+         of the 188 orders; 14 orders are confirmed more than once (3 of them three times), never with two
+         different dates. Rule, decided by the business and stated in the row: the earliest delivered date
+         fills the missing ship date, flagged "from courier confirmation" (the courier delivers 1 to 3 days
+         after shipping, so the flag matters).
+      3. A backfill is many runs of one window. The nightly job already takes a window (start, end). March
+         2024 is one run with start 2024-03-01, end 2024-04-01: DELETE the window's rows, INSERT them again
+         from source plus confirmations, one transaction. On PostgreSQL at S that replaced 472 lines in 9 to
+         11 ms; at M 4,930 lines in 75 to 79 ms. The window is the lesson, not the speed.
+      4. Per window afterwards, Speedy Express orders still without a ship date: March 28 -> 4, April 33 ->
+         2, May 25 -> 2, June 32 -> 4, July 32 -> 1, August 27 -> 0. Every other month: same row count, same
+         checksum as before. That comparison is the proof the backfill touched only its windows.
+      5. Downstream: everything built from these rows. The ship-month report is the trap: the backfill runs
+         by ORDER month, but the dates it fills fall in ship months, some in the next month (33 April orders
+         shipped in May). Rebuild every aggregate whose months the change reached, not only March to August.
+      6. What goes wrong without the window: someone re-runs March by appending. March's Speedy Express
+         orders marked Shipped: 143 before, 286 after, and nothing errors. The line fact has no key on
+         purpose (the star-load episode), so only a count per window catches it.
+      7. ADDED 2026-12-29 (owner): the orchestrators, one line each, with what goes wrong.
+         - Airflow, catchup: switch on a daily DAG whose start_date is 2020-01-01 during 2024-12-31 and,
+           with catchup on, it queues every missed window: 1,826 runs (2020-01-01 to 2024-12-30). The
+           commonest surprise, and the most-viewed question below. Turn catchup off and run the backfill
+           command for the two months you mean.
+         - Airflow, depends_on_past: each window waits for the previous one to succeed. Right for a running
+           total (the stock snapshot: April's balance needs March's); wrong for independent days, where a
+           failure on the 2024-03-15 window holds the 46 windows after it (2024-03-16 to 2024-04-30).
+         - Dagster: the fact is a partitioned asset; a backfill is "these partitions": 61 daily partitions
+           for March and April, or 2 monthly ones.
+         - Prefect: the flow takes start and end as parameters; the backfill is 61 runs (or 2) of the same
+           flow with different values.
+         Same idea, three spellings. And in all three: two runs over overlapping windows at once fight over
+         the same rows, so windows must not overlap, and order matters only where depends_on_past would.
+      8. The order of windows, by data: independent windows (the order facts) can run in any order or in
+         parallel; cumulative ones (fact_inventory_monthly, whose balance is a running total) must run
+         oldest first, and a change to March changes every later month end.
+      9. Close: counts per window before and after, checksums outside the windows, the downstream list,
+         and the second run identical to the first.
+
+    THE DATA — WHICH, AND HOW. D1-S northwind_co_s (Orders, Order Details, Invoices,
+    CourierConfirmations; DataPallas's academy install) for the facts and the correction; northwind_co_m
+    only for the second timing in step 3. Planted for this lesson (and Learn SQL's): the Speedy Express
+    outage, orders placed 2024-03-04 for 26 weeks to 2024-08-30, 20% of ship dates not recorded; the late
+    confirmations, about 95% of the outage orders, and a re-sent batch.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S; M where it says so):
+      - Speedy Express by order month 2024 (orders / not cancelled / no ship date, Open included): Jan
+        133/128/3; Feb 126/126/4; Mar 151/146/31; Apr 158/155/36; May 138/136/29; Jun 132/131/39; Jul
+        146/142/36; Aug 127/125/30; Sep 125/120/2. Of those, Status Shipped with no date: Feb 0, Mar 28,
+        Apr 33, May 25, Jun 32, Jul 32, Aug 27, Sep 0 (Feb's 4 are Open orders).
+      - Shipped with no date: 188 in all (shipper 1: 187, shipper 2: 1).
+      - CourierConfirmations: 189 rows, 172 orders; 181 rows / 164 orders without a ship date; 14 orders
+        with more than one row, 3 with more than two; no order with two different dates.
+      - Still without a date after the backfill, Mar to Aug: 4, 2, 2, 4, 1, 0 (Status Shipped rows:
+        143, 152, 132, 124, 138, 122; confirmed 24, 31, 23, 28, 31, 27).
+      - Window sizes: March 2024 at S 472 lines; March and April 399 orders, 953 lines; at M 3,852 orders,
+        9,582 lines. June 2024 at S: 177 orders, 452 lines.
+      - One-month window (DELETE + INSERT, one transaction, table without indexes), three runs each, on a
+        shared 48-core server: S 472 lines, 9 to 11 ms; M 4,930 lines, 75 to 79 ms.
+      - April orders by Speedy Express shipped in May: 33.
+      - Calendar arithmetic for step 7: 2020-01-01 to 2024-12-30 is 1,826 daily windows; 2024-03-01 to
+        2024-04-30 is 61; 2024-03-16 to 2024-04-30 is 46.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Runs nobody asked for, and what catchup and backfill each do — 134,756 views over 4 questions.
+          "How to prevent airflow from backfilling dag runs?" (66,719)
+          "Airflow backfill clarification" (49,400)
+          "AirFlow backfill and catchup - how is it useful?" (12,246)
+          "What is the difference between backfill and catchup in airflow" (6,391)
+        HERE: step 7, the 1,826 runs.
+      - One failure stopping everything after it — 83,363 views over 3 questions.
+          "Airflow depends_on_past explanation" (74,435)
+          "Airflow backfill stops if any task fails" (4,895)
+          "Force Airflow's backfill command to run sequentially" (4,033)
+        HERE: step 7 and 8: the 46 windows held, and when holding them is right.
+      - Which date a run is for — 190,599 views over 1 question.
+          "execution_date in airflow: need to access as a variable" (190,599)
+        HERE: step 3: the window is the run's parameter; the job never asks the clock.
+      Left out: "SQL Server - Need to backfill a column in a table with a billion records" (11,405) is a
+      one-off UPDATE in batches, the bulk-loading episode's; "How to instruct airflow to backfill from most
+      recent to oldest" (8,286) is answered in one line in step 8.
+
+    YOUR TURN, on PostgreSQL (psql or CloudBeaver), on a copy of the order lines:
+      1. Count Speedy Express orders marked Shipped with no ship date by order month of 2024. Expect March
+         to August 28, 33, 25, 32, 32, 27, and 0 in February and September.
+      2. Run the window job for March and for April with the courier confirmations. Expect 4 and 2 left
+         without a date, and every other month unchanged by count and checksum.
+      3. Run March again: nothing changes. Then append March instead of replacing it and count March's
+         Speedy Express shipped orders. Expect 286, each of the 143 orders twice.
+      4. Count the runs each orchestrator setting would start: catchup from 2020-01-01 switched on during
+         2024-12-31, 1,826; a daily backfill of March and April, 61; windows held by depends_on_past after
+         a failure on 2024-03-15, 46.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:rerun
@@ -59,7 +167,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

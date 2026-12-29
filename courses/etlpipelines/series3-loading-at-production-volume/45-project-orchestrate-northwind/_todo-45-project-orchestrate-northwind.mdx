@@ -15,8 +15,11 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series3/_45/ProjectOrchestrateNorthwindKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-dw-install.groovy    D5-S, the reference star, its gates and its _dataset_info
+      datasets/scripts/academy-northwind-co-changes.groovy       D2, the 90 days the pipeline applies
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6, what a correct landing of D2 looks like (audit, rejects, control)
+      datasets/scripts/academy-verify.groovy                     the checksum form the reconciliation reuses
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,20 +28,105 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Production Data Flow (advanced) — "load a star schema, track changes, and re-run a whole month"
-      before:  Bulk Loading & Parallelism — COPY, Partitions and Throughput
-      THIS:    Project — Orchestrate the Full Northwind Pipeline End to End
-      after:   (last in the series)
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-    THIS IS THE SERIES PROJECT — not a new subject. Everything in the series,
-    applied once, graded by a number the reader can check by hand.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: build one pipeline that runs "day N" end to end (land the day's changes, apply them, keep the
+    dimensions, load the facts and snapshots by window, check, reconcile), hand it to a scheduler, run it
+    for 90 days, re-run any day without changing anything, and backfill the outage months; every stage
+    proved by a number the reader can check by hand.
+    TEACHES: nothing new; it is the series' project. In order of the pipeline: landing with audit columns
+    and rejects; applying the change log by key and event time; the Type 2 dimensions; the star load by
+    window; the snapshot loads; contracts and control totals as gates; reconciliation against a reference
+    star; one parameter (the day) through every step; the scheduler running it, and a backfill as many runs.
+    CORE: yes (curriculum `core: true`); it is the series project. Someone reading only core episodes
+    meets every core idea of the series here once more, applied.
+    BUILDS ON: the whole series by subject: the ELT decision, the star load, SCD Type 2 loads, change data
+    capture, snapshot loads, backfills, idempotent MERGE, contracts and observability, bulk loading, and the
+    streaming decision (whose honest answer for Company S was batch); and Series 2's orchestration-and-DAGs
+    episode and its project.
+    LEAVES OUT: streaming (Series 4 begins after this); choosing and operating the scheduler (Data Ops,
+    Series 3); volume (S is enough: the project's point is correctness, not size).
+
+    THE PLAN:
+      1. The brief to the learner: Company S's star as of 2024-12-31 02:00 exists (they loaded it in the
+         star-load episode); D2 brings 90 days of changes (2025-01-01 to 2025-03-31). Build the job that
+         takes a day number and brings the warehouse up to the end of that day.
+      2. Starting point, proved: the learner's star equals D5-S table by table, counts and checksums, in
+         the canonical form academy-verify uses: dim_customer 232, dim_product 336, dim_date 2,194,
+         dim_category 8, dim_employee 29, dim_shipper 4, bridge_employee_territory 45, fact_order 9,988,
+         fact_order_line 25,190, fact_inventory_monthly 4,800, fact_sales_target 488.
+      3. The steps of day N, as a DAG: land (append the day's events with _batch_id, _source_file,
+         _loaded_at; reject what is not an event); check (contract rules, control totals); apply (by key,
+         latest by event time, deletes included); dimensions (Type 2 customers and products, Type 1
+         contact); facts (replace the window of orders keyed that day; MERGE the order pipeline); record
+         (the run's audit row). Each step takes the day as its only parameter.
+      4. Gates with numbers, over the 90 days: rejected at landing 21 (day 52: 1 not JSON; day 58: 20,
+         unknown op 5, unknown table 5, no row 5, no key 5); contract hits: status not allowed 1 (10279,
+         "shipped "), quantity not positive 1 (10334, product 32, -25), a second create for one order 9
+         orders (10178, 10281, 10297, 10305, 10330, 10341, 10404, 10646, 10649), a customer not known when
+         the order lands 5 orders (10315 RIVE2 and 10331 KEST5, whose customers arrive later the same day;
+         10338 ALPIX, which never exists; 10410 and 10479 UPLA8, which never arrives): load each day's
+         customers before its orders and 3 remain; control totals disagree on 9 days. For each the learner writes the decision (reject, quarantine, load and warn) and the job
+         applies it.
+      5. After day 90, the copies the pipeline keeps: Orders 10,648 (10242 deleted; the 5 empty creates of
+         day 58 rejected), Order Details 26,871, Customers 124 (ELMFI, RIVE2, KEST5, GOLD5 added);
+         dim_customer 243 (7 new versions, 4 new customers), dim_product 350 (14 price versions); the
+         order pipeline 10,648 rows, shipped 10,195, invoiced 10,195, paid 10,003.
+      6. Re-run a day and prove nothing moved: day 25 applied again, the order pipeline's checksum is the
+         same and its rows stay 10,186 (the snapshot-loads episode's figure, here as a gate).
+      7. Backfill inside the same job: the outage months (March to August 2024) re-run as six monthly
+         windows with the courier confirmations: Shipped orders with no ship date 188 -> 24; every other
+         month unchanged by checksum.
+      8. Hand it to the scheduler: a Rundeck job with one option (the day), its steps in order, the nightly
+         schedule, and a run log per day; then the 90 days run as a backfill (90 runs of one window, in
+         order, because the dimensions and the stock balance depend on the day before). Rundeck is the
+         course's scheduler; say in one line that an Airflow DAG with a daily schedule, or a Dagster job
+         over daily partitions, is the same shape.
+      9. Hand-over: the run record for 90 days (records 6,204, landed 6,183, rejected 21), the list of
+         decisions, and the reconciliation report.
+
+    THE DATA — WHICH, AND HOW. D1-S northwind_co_s (DataPallas's academy install) is the source at the
+    cutoff; D5-S northwind_co_dw_s (academy-northwind-co-dw-install.groovy, SCALE=S) is the reference star
+    and its _dataset_info the reconciliation target; D2 northwind_co_changes_s.event_log (academy-
+    northwind-co-changes.groovy, THROUGH_DAY=90) is the 90 days; D6 northwind_co_raw_s (academy-northwind-
+    co-raw-install.groovy) is a correct landing of D2 to compare the learner's against. Everything on
+    PostgreSQL. Planted and used: every plant of the series (outage, confirmations, day 45, day 52, day 58,
+    re-sent and redelivered batches, late customers, deleted order 10242).
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - D5-S _dataset_info: 12 rows: the eleven tables of step 2 with those counts, and _load_audit 1.
+      - D2 through day 90: Orders c 670, u 686, d 1, x 5; Order Details c 1,670, d 4; Customers c 4, u 9;
+        CustomerChanges c 9 (7 Type 2 customer-dates); PriceChanges c 14 (12 products); Invoices c 668,
+        u 756; 1 line not JSON (offset 3721); offsets 4254-4268 redelivered on day 60.
+      - D6: _load_audit 91 rows, 6,204 / 6,183 / 21; _rejects 21; _control 89 rows; control and landed
+        disagree on 9 days.
+      - Contract rules over days 1-90 on D6: status 1, quantity 1, second create 9 orders; customer unknown
+        when the order lands 5 orders, 3 once each day's customers are landed first (ALPIX 1, UPLA8 2).
+      - Applied by key and event time: Orders 10,648; Order Details 26,871; order pipeline after day 25
+        10,186, unchanged by re-applying day 25; after day 90 shipped 10,195, invoiced 10,195, paid 10,003.
+      - Outage backfill: 164 of the 188 get a date from CourierConfirmations.
+      - dim_customer 243 and dim_product 350 after day 90 follow from 232 + 7 + 4 and 336 + 14 (D2's
+        distinct customer-dates and product-dates, none on a day that already starts a version).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Ordering the steps, within one job and across jobs — 82,352 views over 2 questions.
+          "How to set dependencies between DAGs in Airflow?" (57,501)
+          "How >> operator defines task dependencies in Airflow?" (24,851)
+        HERE: step 3's DAG and step 8's ordered backfill.
+      - Passing the run's parameter to every step — 62,893 views over 1 question.
+          "Airflow pass parameters to dependent task" (62,893)
+        HERE: the day is the only parameter, and every step reads it, never the clock.
+      Left out: "Python script scheduling in airflow" (102,162) is the from-script-to-scheduled-job
+      episode's.
+
+    YOUR TURN, on PostgreSQL (psql or CloudBeaver), with Rundeck for the last task:
+      1. Reconcile your star to D5-S before day 1: counts per table equal _dataset_info (dim_customer 232,
+         fact_order_line 25,190, fact_inventory_monthly 4,800 ...), then checksums.
+      2. Run days 1 to 25 and check: order pipeline 10,186 rows; Order 10145 has 2 lines, 852.05, equal to
+         invoice 9676. Run day 25 again: same checksum.
+      3. Run days 26 to 90 and check: Orders 10,648, Order Details 26,871, dim_customer 243, dim_product
+         350, rejects 21, control totals disagreeing on 9 days.
+      4. Schedule the job in Rundeck with the day as its option, run the backfill of March to August 2024,
+         and check: Shipped orders without a ship date 24 (from 188).
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
@@ -62,7 +150,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

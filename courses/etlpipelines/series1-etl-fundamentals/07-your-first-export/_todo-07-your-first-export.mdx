@@ -15,9 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      the comment ABOVE THIS EPISODE in that file — why it exists and why here
-      tests/src/koans/groovy/datazeus/etlpipelines/series1/_07/YourFirstExportKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comment above it: THE OTHER END OF THE FILE, WHY HERE)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -26,75 +25,133 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · ETL Fundamentals (beginner) — "build a pipeline that loads data and is safe to run twice"
-      before:  Your First Pipeline — Load a CSV into a Table
-      THIS:    Your First Export — Write a Table Out as a File Someone Else Can Load
-      after:   Sources & Sinks — Files, APIs and Databases as Connections
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: write a day of a table out as a CSV that a stranger can load without asking a
-    question, then load it back and prove nothing was lost or changed.
-    DECISION: every file in this track arrives from somebody else's system, and no episode
-    in any course had the learner write one. 05 loads a file whose choices someone else
-    made; 2 · 07 breaks those choices. In between, the learner has to make them once, or
-    "the exporter changed the layout" is a sentence about other people. HERE, right after
-    05, while the file they loaded is fresh, and before 10 treats a file as one sink among
-    several.
+    GOAL: write one day of Orders out as a CSV a stranger can load without asking a question, then load
+    it back and prove nothing was lost or changed.
+    TEACHES, in this order: an export is a query plus a contract (the query picks the rows; header,
+    delimiter, quoting, how NULL is written, number and date formats are the contract, and the receiver
+    sees none of it unless you write it down); a field holding the delimiter must be quoted, and a
+    writer that joins values with commas breaks on the first note with a comma; NULL and '' are the
+    same empty field in a plain CSV; types do not travel in a CSV, the reader guesses them; whose disk a
+    COPY writes to; reconcile your own file before you send it: rows AND a money total.
+    CORE: yes. Every file this track loads comes from somebody else; here the learner makes those
+    choices once, so "the exporter changed the layout" stops being a sentence about other people.
+    WHY HERE (curriculum): right after the first-pipeline episode, while the file they loaded is
+    fresh, and before the sources episode treats a file as one sink among several.
+    BUILDS ON: the first-pipeline episode (a CSV's contract, COPY FROM, reconciling to Orders).
+    LEAVES OUT: running the academy's own file generator (a setup step, never an exercise); the layout
+    changing under a loader (Series 2's schema drift episode); the file formats themselves, Parquet and
+    friends (Data Warehousing Series 2); writing the same day twice (the idempotency episode); Excel
+    opening the file (named in one line, not taught).
 
-    ── COVER ───────────────────────────────────────────────────────────────
-      AN EXPORT IS A QUERY PLUS A CONTRACT. The query decides which rows; the contract
-                            decides how a receiver reads them. The contract is every choice
-                            below, and a receiver never sees any of them written down unless
-                            you write them down.
-      THE DAY               COPY (SELECT … WHERE "OrderDate" is 2024-12-23) TO a file, one
-                            file per day, named after the day: 12 orders, 591.26 of freight.
-                            Naming by the day is what makes the re-run in 1 · 30 overwrite the
-                            same file instead of adding a second one.
-      NULL                  2 of the 12 are unshipped. ShippedDate NULL is written as an
-                            empty field, and read back as NULL. S has no empty strings, so
-                            write one row yourself with '' next to a NULL: in a plain CSV they
-                            are the same empty field, and the receiver cannot tell "none" from
-                            "not recorded". That ambiguity is the CRM's problem in 1 · 20.
-      QUOTING               9922's note is "If late, tell Tessa Young before noon." — one
-                            comma, so the field is quoted, or the row has one column too many.
-                            Then a WebOrders.Payload: JSON, every one full of quotes and
-                            commas, and the writer doubles each inner quote. Show the bytes.
-                            A hand-rolled writer that joins values with commas breaks here.
-      TYPES DO NOT TRAVEL   Read the file back and the day is still 12 rows and 591.26, but
-                            OrderID is BIGINT and Freight DOUBLE: a CSV carries text, and the
-                            reader guessed. DECIMAL(19,4) went out as 43.8200 and came back as
-                            a float. The receiver's types are the receiver's guess unless the
-                            contract states them.
-      LEADING ZEROS         04669 (order 9927, to Berlin) is a postal code, not a
-                            number. DuckDB's reader keeps it as text; a spreadsheet opening
-                            the same file does not. 1,041 of S's 10,000 orders ship to a code
-                            that starts with 0.
-      WHOSE DISK            DuckDB's COPY … TO writes on YOUR machine. PostgreSQL's COPY … TO
-                            'file' writes on the DATABASE SERVER's disk, which from a client is
-                            nowhere you can reach; from a client it is \copy in psql, or COPY
-                            … TO STDOUT. The same statement, two different places.
-      PARQUET, ONE PARAGRAPH  COPY … TO (FORMAT parquet) carries the types and NULL with it,
-                            which removes three of the problems above. CSV stays the lowest
-                            common denominator, which is why most hand-overs still use it.
-                            Data Warehousing Series 2 owns the file format.
+    THE PLAN:
+      1. The query. Orders of 2024-12-23: 12 rows, 591.26 of freight, 2 unshipped (9926, 9931,
+         ShippedDate NULL), 4 web orders. Name the file after the day (orders_2024-12-23.csv), so a
+         re-run overwrites one file instead of adding a second.
+      2. The contract, written by COPY (SELECT ...) TO STDOUT WITH (FORMAT csv, HEADER true): 13 lines
+         (header + 12), 2,478 bytes. Point at what it chose: NULL is an empty field, Freight is
+         written 43.8200, dates as "2024-12-23 00:00:00", 9922's note "If late, tell Tessa Young
+         before noon." is quoted because it holds a comma. Then a WebOrders payload, the hardest field
+         a CSV carries: WebOrderID 151 (215 characters, 38 double quotes, 9 commas) is written with
+         every inner quote doubled. All 2,765 payloads go out and come back equal (EXCEPT: 0 rows).
+         Then the same export in CloudBeaver (result set, export to CSV): the same choices, in a
+         dialog.
+      3. WHOSE DISK. COPY ... TO '/path/file' writes on the DATABASE SERVER, and a normal role may not
+         do it at all: "permission denied to COPY to a file", with PostgreSQL's own HINT "Anyone can
+         COPY to stdout or from stdin. psql's \copy command also works for anyone." From a client it
+         is TO STDOUT, \copy, or the editor's export. The same statement, two different places.
+      4. Read it back, typed. COPY FROM with HEADER MATCH into a table made LIKE "Orders": 12 rows,
+         591.26, 9927's postal code 04669 intact, EXCEPT against the source: 0 rows. This is the
+         reconcile.
+      5. Types do not travel. A CSV carries text: 43.8200 and "2024-12-23 00:00:00" are spellings, and
+         the receiver's CREATE TABLE decides what they become. Read the same file into a table the
+         receiver typed by guessing (postal code integer, freight double precision): 9927's 04669
+         becomes 4669 (the day's only leading zero), and the freight total still says 591.26, so
+         neither the count nor the total notices. 1,041 of S's 10,000 orders ship to a code that
+         starts with 0; a spreadsheet opening the file is the usual way they lose it. The contract
+         therefore states the types, in a line next to the file.
+      6. NULL against ''. S has no empty strings, so the learner makes one: export the day with 9921's
+         note set to '' next to the others' NULL. The writer quotes the empty string ("") and leaves
+         NULL bare; COPY FROM csv reads it back as 10 NULL, 1 empty, 1 text. A writer that does not
+         quote empties loses the difference, and the receiver cannot tell "none" from "not recorded"
+         (the CRM export, in the types episode, has both).
+      7. Break it on purpose. A hand-rolled writer that joins values with commas (no quoting): the
+         file has 13 lines, 12 with 19 fields and 9922's with 20. PostgreSQL's COPY refuses the file
+         ("extra data after last expected column", line 3, 9922), 0 rows, and PostgreSQL 16 has no
+         option to skip the line. Many loaders do. Write the two usual ones in SQL over the file's
+         lines landed as text (one column each): SKIP keeps the lines that split into 19 fields: 11
+         rows, 518.13 of freight, short by 9922's 73.13, and it reports success. PAD keeps the first 19
+         fields of every line: 12 rows and 591.26, and 9922's note is cut to "If late": rows and total
+         both pass, the note is wrong. That is why the reconcile is rows AND a total AND a look at the
+         widest text field.
+      8. One sentence on formats that carry their types and NULL with them (Parquet and the like):
+         they remove three of the problems above; CSV stays the lowest common denominator, which is
+         why most hand-overs still use it. Named, not shown: PostgreSQL writes no Parquet.
 
-    ── THE CONSEQUENCE THAT MAKES IT ACTIONABLE ────────────────────────────
-    RECONCILE BEFORE YOU SEND. Read your own file back and compare it with the query it came
-    from: rows, and the sum of a money column. A count alone passes a file whose comma note
-    split a row in two or whose freight lost a decimal. Rows AND a total, the same check 1 · 40
-    makes on loads, made here on the file before anyone else trusts it.
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s), installed by DataPallas: Orders (one day) and
+    WebOrders.Payload. Nothing is planted for this episode; the day was chosen because it carries every
+    decision. The learner writes the files themselves. The curriculum's reason was checked on DuckDB
+    (2026-09-26); this course is PostgreSQL only, so every figure is re-measured there. What changes in
+    the lesson: the reader's guessed types (BIGINT, DOUBLE) become the receiver's own CREATE TABLE
+    (step 5); the skip-and-pad loaders are written in SQL over landed lines, because COPY has no skip
+    mode (step 7); Parquet is named, not shown (step 8).
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - 2024-12-23: 12 orders (9921 to 9932), SUM(Freight) 591.26, unshipped 9926 and 9931, 4 Channel
+        'Web'; 9922 freight 73.13, note with one comma; 9927 Berlin, postal code 04669.
+      - Across S: 526 DeliveryNotes, 255 with a comma, 0 with a quote or a newline; 1,041 postal codes
+        starting with 0; 0 empty strings in Orders.
+      - COPY TO STDOUT CSV HEADER: 13 lines, 2,478 bytes. Read back (HEADER MATCH, LIKE "Orders"): 12
+        rows, 591.26, 04669, EXCEPT 0. Integer postal code: 9927 becomes 4669. Double freight: 591.26.
+      - '' next to NULL: written as "" and as an empty field; read back 10 NULL, 1 empty, 1 text.
+      - All 2,765 payloads exported and read back: 2,765 rows, EXCEPT 0.
+      - COPY TO a server file as a plain role: ERROR permission denied, HINT as quoted in step 3.
+      - Unquoted writer (psql unaligned output, comma separator, NULL as empty): 13 lines, 2,476
+        bytes; 12 data lines of 19 fields, 9922's of 20. COPY into LIKE "Orders": ERROR on line 3, 0
+        rows. Landed as 12 text lines: SKIP 11 rows, 518.13, skipped 9922 (73.13); PAD 12 rows,
+        591.26, 9922's note "If late".
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - How to get a query out of PostgreSQL into a file at all — 1,462,726 views over 4 questions.
+          "Save PL/pgSQL output from PostgreSQL to a CSV file" (1,033,215)
+          "Export Postgresql table data using pgAdmin" (353,809)
+          "Export Postgres Database into CSV file" (61,157)
+        HERE: steps 2 and 3. COPY (a query) TO STDOUT, \copy or the editor's export; TO 'file' is the
+        server's disk, and the error message itself says so.
+      - Commas and quotes inside a field — 346,432 views over 4.
+          "Bulk Insert Partially Quoted CSV File in SQL Server" (144,064)
+          "The correct COPY command to load postgreSQL data from csv file that has single-quoted
+           data?" (95,689)
+          "sql server Bulk insert csv with data having comma" (57,599)
+          "How to fix the embedded text qualifier issue while exporting data to CSV flat file?"
+           (49,080)
+        HERE: steps 2 and 7: 9922's note quoted, payload 151's quotes doubled, and the unquoted file
+        that loses 73.13 without an error.
+      - Empty string against NULL — 175,262 views over 3.
+          "How to convert blank into null in ssis" (114,285)
+          "SQL won't insert null values with BULK INSERT" (47,697)
+          "Postgres COPY TO NULL integers" (13,280)
+        HERE: step 6, on 9921's note.
+      Left out: loading the file (the first-pipeline episode); Excel and its own import (the sources
+      episode).
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), each with the result to expect:
+      1. Export 2024-12-23 with COPY (SELECT ...) TO STDOUT, \copy or the editor's export: 13 lines;
+         9922's note in quotes; 9927's postal code written 04669; the two unshipped orders with an
+         empty ShippedDate.
+      2. Load your file back into a table made LIKE "Orders", with HEADER MATCH: 12 rows, 591.26, and
+         EXCEPT against the source returns 0 rows.
+      3. Write the same day unquoted (psql unaligned output with a comma separator), land its lines as
+         text and keep the ones that split into 19 fields: 11 rows, 518.13; the missing order is 9922
+         (73.13). Loading the same file with COPY instead stops on line 3.
+      4. Export 2024-12-24 (6 orders, 506.66) from a SELECT that sets 9933's note to: Ring "twice", then
+         wait. The writer produces "Ring ""twice"", then wait"; read back, 6 rows, 506.66, the note
+         intact and 5 NULL notes.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
       koan:reconcile
       koan file: tests/src/koans/groovy/datazeus/etlpipelines/series1/_07/YourFirstExportKoans.groovy
-
-    THE KOAN THAT TEACHES IT: the learner writes the COPY for one day, the koan reads the file
-    back, and the reconcile compares rows and SUM("Freight") with the table. A second day
-    with a comma note written without quoting must fail the same reconcile.
    ========================================================================== */}
 
 ## The situation this lesson prepares you for
@@ -115,7 +172,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series1/_45/YourFirstWarehouseKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-dw-install.groovy   the answer key's own load (cutoff, status as of
+                                                                the cutoff, _load_audit)
+      datasets/scripts/academy-northwind-co-install.groovy      Invoices, OrderStatusHistory, order 9720
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,24 +27,100 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Warehousing Fundamentals (beginner) — "build a warehouse, load it, and prove it matches the source"
-      before:  Time-Based Analysis — The Date Dimension Doing Real Work
-      THIS:    Project — One Star Schema, Loaded and Queried
-      after:   (last in the series)
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-    THIS IS THE SERIES PROJECT — not a new subject. Everything in the series,
-    applied once, graded by a number the reader can check by hand.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: build a working star from Company S with no scaffolding (date, customer and product
+    dimensions, an order-line fact), load it as of one instant so that a second run changes nothing,
+    answer three business questions on it, and prove it agrees with both the source and Finance.
+    THIS IS THE SERIES PROJECT: no new subject. Everything in the series applied once, graded by
+    numbers the reader can check by hand.
+    TEACHES, in this order: nothing new; it asks for, in the order a real first warehouse is built:
+    the grain sentence; the dimensions and their surrogate keys; a generated date dimension; the
+    fact, as of the cutoff, at the line price; the safe re-run; the questions (a slice, a roll-up, a
+    drill-across against target); the reconciliation, to the source and to Finance.
+    CORE: yes. The point where the reader has built one, not only read one.
+    BUILDS ON (by subject): the star schema episode, the grain episode, the loading and proving
+    episode, the slice and dice episode, the several fact tables episode, the date dimension episode.
+    LEAVES OUT: history-keeping dimensions (the learner's dimensions keep one row per customer and
+    product; the answer key keeps history, so the comparison is made on natural keys); scheduling and
+    incremental loads (ETL & Data Pipelines); performance (the PostgreSQL as a warehouse episode; S
+    is too small to show any).
+
+    THE PLAN:
+      1. The assignment, as a manager would give it: "Build us a sales star from the order system,
+         as of last night's 02:00, and show me 2024 by category, Q4 by month, and 2024 against target.
+         And Finance must be able to tie it out." The cutoff is 2024-12-31 02:00, the installed
+         star's, so the answer key exists.
+      2. Write the grain sentence before any DDL: one row per product on one order, as it stood at
+         the cutoff.
+      3. Dimensions: customer (121 rows: 120 customers and an Unknown member, -1), product (80, with
+         its category), date (2,192 days, 2020-01-01 to 2025-12-31, generated, with year, quarter and
+         month). Surrogate keys numbered by the load; natural keys kept beside them.
+      4. The fact: lines of orders keyed by the cutoff, status as of the cutoff from
+         "OrderStatusHistory", price from "Order Details", net rounded per line. Expected: 25,190 rows,
+         9,988 orders, 14,992,196.79; Shipped 9,720 orders 14,603,081.12, Cancelled 175 262,396.65,
+         Open 93 126,719.02.
+      5. Run it twice. A naive second run gives 50,380 rows and 29,984,393.58; the learner's must
+         leave 25,190 and 14,992,196.79 (delete the window and insert, in one transaction, is enough).
+      6. The questions. 2024 by category: Meat/Poultry 747,252.10, Confections 615,911.95, Produce
+         531,319.26 lead. Q4 2024 by month: October 308,474.83, November 430,005.56, December
+         371,130.86. 2024 against target, drilled across at category and month against
+         northwind_co_dw_s.fact_sales_target: 3,603,733.62 against 3,637,500.00, 99.1%.
+      7. Prove it, three ways. To the source: per month, as of the cutoff, 0 rows differ; without the
+         cutoff, December 2024 differs by the 12 orders keyed after 02:00 (24,840.18). To Finance:
+         "Invoices" totals 14,327,382.57 over 9,532 invoices, and the learner's shipped lines that have
+         an invoice sum to exactly that; the 664,814.22 between it and the fact is cancelled, open
+         and shipped-without-a-date. To the answer key: grouped by customer id, month and product id
+         (natural keys, because the two stars number their keys differently), 21,209 cells, 0
+         differences either way.
+      8. Hand it over: the reconciliation query goes in beside the load, to run after every load.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s) as the source and D5-S (northwind_co_dw_s) as
+    the answer key, both installed by DataPallas. The learner builds in a PostgreSQL schema of their
+    own, in CloudBeaver. Planted and in play: order 9720's reinstated status (Shipped at this cutoff;
+    a 2024-11-30 cutoff would have caught it Cancelled), the 12 orders keyed after the cutoff,
+    Finance's invoice rule. Test orders: none, on purpose (academy-northwind-co-install).
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S), the project built in a
+    scratch schema exactly as the plan says:
+      - Dimensions 121 / 80 / 2,192. Fact 25,190 rows, 14,992,196.79, 9,988 orders; statuses as in
+        step 4. Second run naive 50,380 / 29,984,393.58; delete-and-insert 25,190 / 14,992,196.79.
+      - Against northwind_co_dw_s by (customer_id, month, product_id, lines, net): 21,209 cells, 0
+        only in the learner's, 0 only in the key.
+      - Invoices 9,532, 14,327,382.57; the learner's shipped lines with an invoice 14,327,382.57.
+      - 2024 categories as in step 6 on the learner's star; Q4 months and target on the installed
+        star, which the learner's equals cell for cell.
+      - D5-S verified on PostgreSQL 16.2, 2026-12-29: all 12 tables match their _dataset_info row
+        counts and SHA-256 checksums (academy-verify's canonical form, recomputed in SQL).
+      - The curriculum's `duckdb` surface predates the PostgreSQL-only rule; nothing here needs
+        DuckDB, so this brief uses CloudBeaver on PostgreSQL (hands_on change proposed, not made).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+    Nothing new: the project meets the loading and proving episode's confusions a second time.
+      - Filling a fact with the dimensions' keys — 46,530 views over 4 questions.
+          "How can I populate my Fact table?" (14,170)
+          "How to populate fact table with Surrogate keys from dimensions" (11,586)
+        HERE: steps 3-4, checked by YOUR TURN's comparison with the installed star.
+      - Proving two tables agree — 125,339 views over 2 questions.
+          "Compare two similar Postgres databases for differences" (95,210)
+          "Quick way to validate two tables against each other" (30,129)
+        HERE: step 7, three comparisons, each at a grain both sides share.
+      Left out: everything else in the survey; it belongs to the episodes this project draws on.
+
+    YOUR TURN, on PostgreSQL in CloudBeaver, in a schema of your own, each task with the result to
+    expect:
+      1. Build and load the star as of 2024-12-31 02:00, then run the load a second time: 121 / 80 /
+         2,192 dimension rows; 25,190 fact rows, 9,988 orders, 14,992,196.79 after both runs.
+      2. Compare with northwind_co_dw_s grouped by customer id, month and product id (lines and net):
+         21,209 cells, 0 only in yours, 0 only in the installed star.
+      3. Tie it out to Finance: your shipped lines that have an invoice sum to 14,327,382.57, the
+         total of "Invoices" (9,532 invoices).
+      4. Add the shipper as a fourth dimension and answer "2024 revenue by shipper": Speedy Express
+         2,654,177.80 over 1,760 orders, United Package 444,277.91, Federal Shipping 327,845.87,
+         Northern Freight Lines 177,432.04, as in northwind_co_dw_s.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
-      duckdb
+      cloudbeaver
       koan file: tests/src/koans/groovy/datazeus/datawarehousing/series1/_45/YourFirstWarehouseKoans.groovy
    ========================================================================== */}
 
@@ -61,7 +139,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

@@ -1,0 +1,186 @@
+---
+title: "Loading Snapshot Facts — Month-End Stock Appended, the Order Pipeline Updated in Place"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-etl-pipelines"
+tags: []
+level: "advanced"
+module: "series3-loading-at-production-volume"
+order: 20
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-dw-install.groovy   section 6: how D5 builds fact_inventory_monthly (the answer key)
+      datasets/scripts/academy-northwind-co-changes.groovy      D2: the order and invoice events that move the pipeline
+
+    ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
+    This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
+    Teach the principle first, then show it: "here is how you do that in <tool>".
+    Whatever the reader learns must still be true away from our tools — if this
+    episode is only true inside DataPallas, it is product documentation and
+    belongs in content/docs, not here.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: load the two kinds of fact that are not a transaction log: a month-end stock snapshot that is
+    appended once per month and can be re-run without counting a month twice, and an order pipeline with
+    one row per order that later runs update in place as ship, invoice and payment dates arrive.
+    TEACHES, in this order: three fact types load three ways (insert once; append per period; update in
+    place); the periodic snapshot's grain is dense (every product every month end, movement or not); its
+    measure is a balance, so it is semi-additive: sum it across products, never across months; a period is
+    re-run by replacing that period's rows; the accumulating snapshot is one row per order, MERGEd on the
+    order key; a milestone not reached yet is a date row that says so, never NULL; a milestone never moves
+    backwards, so apply events by when they happened, not when they arrived; re-running a day changes
+    nothing.
+    Not core (the curriculum does not mark it core): the star-load episode's transaction fact is the one
+    every star has; these two are the next facts a reader meets, often in the first month of the job.
+    BUILDS ON: the star-load episode (dim_date's 0 and -1 rows, the as-of product row, replacing a load's
+    window), the change-data-capture episode (applying D2's events by key), the idempotency episode.
+    LEAVES OUT: designing either snapshot, its grain and its milestones (Data Modeling, Series 3 designs
+    both); querying a semi-additive measure in a report (Data Warehousing); a stock movement back-dated
+    into a closed month, which changes that month and every later balance (the backfills episode); the
+    same event delivered twice inside one batch (the idempotent-MERGE episode).
+
+    THE PLAN:
+      1. Three fact types side by side on Company S: fact_order_line (one row per line, inserted once, the
+         star-load episode's), fact_inventory_monthly (one row per product per month end, APPENDED at each
+         close), and an order pipeline (one row per order, UPDATED as it moves). Same source rows, three
+         load patterns.
+      2. The periodic snapshot from the movement ledger. StockMovements has four types: Receipt 4,222 rows
+         (+933,103 units), Sale 24,536 (-928,726), Return 306 (+596), Adjustment 200 (+42); 2020-01-01 to
+         2024-12-31. Their signed sum is 5,015, which is exactly the sum of Products.UnitsInStock, and it
+         matches product by product (80 of 80). That equality is the load's first check.
+      3. Grain, dense: every product at every month end, 80 x 60 = 4,800 rows, including 164 product-
+         months with no movement at all (a balance still exists). units_on_hand = running total of the
+         signed movements up to that month end. The product row is the one valid AT the month end: 3,305
+         of the 4,800 rows point at a product row that is no longer current (prices changed later).
+      4. The semi-additive trap, on the answer key: the sum of units_on_hand over the twelve month ends of
+         2024 is 119,694; stock on hand at 2024-12-31 is 5,015. The first number is nothing. Stock across
+         months is the last value (5,015) or an average (9,975 a month in 2024); across products at one
+         month end it adds fine. Monthly 2024: Jan 10,907, Feb 10,409, Mar 11,792, Apr 10,570, May 12,589,
+         Jun 10,276, Jul 8,019, Aug 7,081, Sep 7,194, Oct 11,673, Nov 14,169, Dec 5,015.
+      5. Append once per month, re-run safely. Load December 2024: 80 rows, 5,015 units. Run the same
+         append again on a table without a key: 160 rows for December and 10,030 units, and every report
+         of December stock doubles. D5's DDL has PRIMARY KEY (product_key, month_end_date_key), so there the
+         second append fails loudly instead. Either way the load is "replace this month": DELETE the month,
+         INSERT it, one transaction (or MERGE on product and month end). D2 carries no stock movements, so
+         December is re-run rather than January appended: say so.
+      6. The accumulating snapshot: one row per order with its milestone dates. Order 12: ordered
+         2020-01-03, due 2020-01-17, shipped 2020-01-26 (9 days after it was due), invoiced 2020-01-26,
+         paid 2020-02-07. Initial load from Company S, all 10,000 orders: shipped with a date 9,532; marked
+         Shipped with no date (the courier outage) 188, the -1 'Unknown' row; not shipped 280 (105 Open,
+         175 Cancelled), the 0 'Not applicable' row until it ships; invoiced 9,532; paid 9,251; a courier
+         delivery date for 172 orders, 164 of them among the 188.
+      7. Update in place from D2, one day at a time: MERGE the day's latest Orders event per order (create
+         inserts, update moves the milestones, delete removes the row) and the day's latest Invoices event
+         (invoice and paid dates). After days 1 to 25: 10,186 rows. After day 90: 10,648 rows; shipped
+         10,195, invoiced 10,195, paid 10,003, Cancelled 191, Open 74; the outage's 188 still unknown (no
+         event fills them: that is the backfills episode's job). The 5 creates of day 58 that carry no row
+         at all are rejected, not loaded as empty orders.
+      8. A milestone never moves backwards. Pick each order's latest event by ARRIVAL (offset) and 4
+         orders end the 90 days invoiced yet "Open" with no ship date: 10281, 10297 and 10305 (their create
+         was sent again later) and 10471. Pick by event_time, and only apply an event newer than the one
+         the row already holds: 0 such orders.
+      9. Re-run a day: apply day 25 again (13 Orders events). With MERGE the table is identical, 10,186
+         rows, same checksum. With an INSERT-only load it gains the 13 rows (10,199) and orders appear
+         twice.
+     10. What the accumulating row gives that the transaction fact cannot: lags in one row. 2024 orders
+         took 4.9 days on average from order to shipment; 37 shipped after their required date. And a row
+         that never closes: 43 of Company S's open orders (ordered 2024-01-03 to 2024-09-25) receive no event
+         in 90 days. Say what to do: an "age" column or a status check, not silence.
+     11. Tools, named not taught: dbt incremental models (unique_key with the merge strategy for the
+         accumulating snapshot; delete+insert or insert_overwrite of one partition for the periodic one;
+         usual because the pattern is written once and reviewed), the warehouse's own MERGE (usual
+         everywhere else).
+
+    THE DATA — WHICH, AND HOW. D1-S northwind_co_s (StockMovements, Products, Orders, Invoices,
+    CourierConfirmations; DataPallas's academy install) is the source. D5-S northwind_co_dw_s.
+    fact_inventory_monthly and dim_date (academy-northwind-co-dw-install.groovy, SCALE=S, the lesson's setup
+    step) are the periodic snapshot's answer key; the order pipeline has no answer key in D5, so its
+    checks are the counts below. D2 northwind_co_changes_s.event_log (academy-northwind-co-changes.groovy,
+    THROUGH_DAY=90) drives the in-place updates. Planted and used here: the outage orders, the re-sent
+    creates, day 58's empty creates, day 45's 'shipped ' status.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - StockMovements: Receipt 4,222 / +933,103; Sale 24,536 / -928,726; Return 306 / +596; Adjustment
+        200 / +42; signed sum 5,015 = sum of Products.UnitsInStock; 80 of 80 products equal.
+      - fact_inventory_monthly: 4,800 rows, 60 month ends 2020-01-31 to 2024-12-31, 330 product keys;
+        164 rows without movement; 3,305 rows on a non-current product row. 2024: sum of month ends
+        119,694 (the curriculum's figure, confirmed); 2024-12-31 5,015; monthly figures as in step 4.
+      - December appended twice into a copy without a key: 160 rows, 10,030 units.
+      - Orders (S): ShippedDate filled 9,532; Status Shipped without a date 188; Open 105; Cancelled 175.
+        Invoices 9,532 (InvoiceDate = ShippedDate on every one), paid 9,251. CourierConfirmations: a
+        delivery date for 172 orders, 164 of them without a ship date.
+      - Pipeline simulation, one MERGE per arrival day, latest event per order by event_time: after day 25
+        10,186 rows; day 25 re-applied: 10,186 rows, checksum unchanged; after day 90 10,648 rows, shipped
+        10,195, unknown 188, Cancelled 191, Open 74, one 'shipped ' (order 10279, the day-45 plant, dated),
+        invoiced 10,195, paid 10,003. Day 25 holds 13 Orders events.
+      - The same simulation by offset instead: 10,653 rows (the 5 empty creates loaded) and 4 orders
+        invoiced with no ship date (10281, 10297, 10305, 10471).
+      - 2024 orders: 4.9 days order to ship on average; 37 shipped after RequiredDate. S open orders with
+        no D2 event in 90 days: 43.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Adding up a balance over time — 55,158 views over 1 question.
+          "What's the difference between additive, semi-additive, and non-additive measures" (55,158)
+        HERE: step 4, 119,694 against 5,015.
+      - A fact row that changes after it is loaded — 33,339 views over 3 questions.
+          "Is there a concept of slowly changing FACT in data warehouse" (15,167)
+          "Slowly Changing Fact Table?" (12,077)
+          "How to create history fact table?" (6,095)
+        HERE: steps 6 to 9; the accumulating snapshot is the fact designed to change, by MERGE on its key.
+      - Building a periodic snapshot from transactions, and periods missing from it — 19,388 views over 7
+        questions.
+          "Point-in-time snapshots in data warehouse" (4,816)
+          "Designing a data warehouse for inventory management" (2,985)
+          "Periodic snapshot fact table - Possibly missing some captures" (995)
+        HERE: steps 2 and 3, the running total and the 164 rows that have no movement but must exist.
+      Left out: ""Measure Type Dimensions" in "Accumulating Snapshot" fact table" (839) is design, Data
+      Modeling's.
+
+    YOUR TURN, on PostgreSQL (psql or CloudBeaver), into a schema of your own:
+      1. Build the periodic snapshot from StockMovements. Expect 4,800 rows, 164 without movement, 5,015 on
+         hand at 2024-12-31, and 0 rows differing from D5-S's fact_inventory_monthly.
+      2. Re-run December 2024 as "replace this month". Expect 80 rows and 5,015 units for December, not 160
+         and 10,030.
+      3. Load the order pipeline from Company S, then apply D2 days 1-25 one day at a time by MERGE. Expect
+         10,000 rows at the start (9,532 shipped, 188 unknown, 280 not shipped), 10,186 after day 25, and
+         the same checksum after applying day 25 again.
+      4. Apply days 26-90, each order's latest event by event_time. Expect 10,648 rows and 0 orders invoiced
+         without a ship date (picking by arrival gives 4: 10281, 10297, 10305, 10471).
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:author
+      koan:rerun
+      koan file: tests/src/koans/groovy/datazeus/etlpipelines/series3/_20/LoadingSnapshotFactsKoans.groovy
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the principle
+
+{/* BEAT 2 — the general idea, true anywhere. Then, and only then, how it is
+    done in the tool we demonstrate in. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

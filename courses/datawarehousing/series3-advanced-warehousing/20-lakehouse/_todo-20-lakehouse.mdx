@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series3/_20/LakehouseKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and the long comment above this episode (four boxes, where the word came from, the counter-argument)
+      datasets/scripts/academy-files-export.groovy   D4: the monthly Parquet folders and the Iceberg table, and how snapshot 2 is made from D2's first day
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +25,135 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Advanced Warehousing (advanced) — "billions of rows, streaming loads, and controlling the cost"
-      before:  Billions of Rows — Partitions, Sharding & Distribution
-      THIS:    Lakehouse — Parquet, Iceberg and DuckDB Straight on Files
-      after:   Streaming Ingestion — Minutes Behind Instead of a Day
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: say what turns a folder of Parquet files into a table, then read Northwind's order
+    lines both ways from DuckDB, open the table's metadata to see which files each snapshot is
+    made of, and read the table as it was before the last append.
+    TEACHES, in this order (the curriculum's comment is the authority):
+      - The architecture as four boxes: storage (object storage), table format (what makes a
+        folder a table: atomic commits, schema changes, snapshots), catalog (who holds the
+        pointer to the current version), engine (whatever runs the SQL). Each is swappable and
+        none owns the data: warehouse behaviour without copying into a warehouse.
+      - Where the word came from: Databricks coined it in 2020 and argued it in a CIDR 2021
+        paper. Older than the name: "data lake" (James Dixon, around 2010), Hive's SQL over HDFS
+        the same year, columnar files. The new part was the table format, from three directions:
+        Delta Lake (Databricks), Iceberg (Netflix), Hudi (Uber).
+      - A folder of files: the engine can skip whole files by folder name; it cannot know which
+        files belong together, or which are half-written.
+      - A table: metadata file → manifest list → manifests → data files. A snapshot is a list of
+        files; time travel is reading an older list.
+      - The counter-argument, fairly: for known questions on data already loaded, a warehouse or
+        ClickHouse wins on latency and simplicity, because it owns and lays out its storage. The
+        lakehouse wins when data is large, shared between engines, or must not be copied.
+      - The ancestor in one sentence: Hadoop's four boxes redrawn (HDFS → object storage,
+        MapReduce → Spark and Trino, Hive metastore → catalog).
+    NOT CORE (the curriculum gives it no core flag): the reader who skips it can still query a
+    warehouse; they will meet the word everywhere, though, so it is taught in full here.
+    BUILDS ON: this course's episodes on warehouse, lake and lakehouse (the first definitions),
+    inside a Parquet file, DuckDB, partitioning and data skipping, and storage and compute
+    separated (why the counter-argument holds).
+    LEAVES OUT: snapshots, manifests, time travel, rollback, branches, catalogs, compaction and
+    expiry in depth, and the engines one by one: Apache Iceberg & Table Formats ("A Folder Is
+    Not a Table", "Snapshots and Manifests", "Catalogs — Who Holds the Pointer", "Compaction
+    and Expiry"). Object storage itself: Data Ops (S3 Object Storage) and Storage for Data.
+    Querying another database in place: the next episode, on federation.
+
+    THE PLAN:
+      1. The same rows three ways, on Company S (D4, northwind_co_files_s): order_lines/ is 60
+         monthly Parquet folders, 25,233 lines, 371,680 bytes; iceberg/order_lines is the
+         Iceberg table of the same lines plus D2's first day.
+      2. The folder as a table: read order_lines/ with hive partitioning. Filter on the folder's
+         month = '2024-06': the plan scans 1 of 60 files, 452 lines. Filter on OrderDate inside
+         the files instead: all 60 files are opened. Same 452 lines.
+      3. What a folder cannot tell you: which files are a consistent set. Drop a half-written
+         file into a copy of the folder and every reader sees it; a table format would not list
+         it until the commit. (Shown, not measured.)
+      4. Open the Iceberg table's metadata with read_json, no extension needed: v2.metadata.json
+         names two snapshots. Snapshot 7795703099560599784 (sequence 1, append, as of
+         2024-12-31): 60 data files, 25,233 records. Snapshot 4873433266954849651 (sequence 2,
+         parent the first): added 1 file of 22 records, 2,263 bytes; total 61 files, 25,255
+         records. Partition spec: month(OrderDate). version-hint.text says 2.
+      5. The file that snapshot 2 added: data/OrderDate_month=2025-01/00002-2025-01.parquet (the
+         others are 00001-<month>.parquet), 22 lines of 8 orders, 13,491.92 — exactly D2's
+         control total for 2025-01-01 (8 orders, 22 lines, 13,491.92). The day's 30 events were
+         22 order lines and 8 orders.
+      6. Time travel by hand: snapshot 1 is the 60 files without the new one — 25,233 lines,
+         15,017,036.97, the same as order_lines/. Then the same read through DuckDB's iceberg
+         reader, by snapshot id (not measured here, see below).
+      7. The metadata is small: 7 files, 40,074 bytes for a table of 375,175 bytes of data
+         (manifests 23,739 and 3,138; manifest lists 1,560 and 1,733; metadata v1 4,287 and v2
+         5,616). The engine plans from these, not by listing a bucket.
+      8. Paths inside the metadata are absolute: location is
+         file:///k/out/files_s/northwind_co_files_s/iceberg/order_lines, the folder where the
+         export ran. Moved anywhere else, the table no longer finds its files until the location
+         is rewritten (the curriculum's ICEBERG_LOCATION repoints it at MinIO).
+      9. The counter-argument with this data: on the PostgreSQL warehouse (D5-S) the same June
+         2024 question is one Index Scan of 10 fact pages for 452 lines; here the engine first
+         reads metadata, then opens files. Neither is wrong; who else needs the data decides.
+
+    THE DATA — WHICH, AND HOW. This episode reads files in place, and DuckDB is the best tool for
+    that job (it reads Parquet and Iceberg with no server), so it runs on DuckDB; PostgreSQL is the
+    warehouse it is compared with in step 9. D4 (northwind_co_files_s), written by
+    academy-files-export into the learner's DataPallas data folder: order_lines/ (monthly
+    Parquet), order_lines_daily/, order_lines_csv/, and iceberg/order_lines (v2, partitioned by
+    month(OrderDate), snapshot 1 as of 2024-12-31, snapshot 2 after D2's day 1). manifest.json
+    records what was applied.
+    Measured 2026-12-29 on DuckDB 1.4.5 against the export on this server (step 9's PostgreSQL
+    figure on PostgreSQL 16.2, academy install, scale S):
+      - order_lines/: 60 files, 25,233 lines, 371,680 bytes; month filter scans 1 of 60 files
+        (452 lines); OrderDate filter reads 60 of 60.
+      - Iceberg data folder: 61 files, 25,255 lines. December 2024: 665 lines, 254 orders,
+        395,971.04. 00002-2025-01.parquet: 22 lines, 8 orders, 13,491.92. The 60 other files:
+        25,233 lines, 15,017,036.97, equal to order_lines/.
+      - Snapshots, partition spec, file sizes and location: steps 4, 7 and 8.
+      - manifest.json: D2 day 1 applied 30 events (22 Order Details, 8 Orders), 16 events for
+        other tables skipped.
+      - Not measured: DuckDB's iceberg reader (iceberg_scan, reading a snapshot by id) — the
+        iceberg extension is not installed in the measuring image and installing extensions was out
+        of scope; the Avro manifests themselves for the same reason; MinIO (not installed). The
+        curriculum's own run (DuckDB, 2026-09-20) reports 2 snapshots and 61 data files, which
+        matches the metadata above.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Reading a partitioned folder and expecting the engine to skip — 247,743 views over 4
+        questions.
+          "Reading DataFrame from partitioned parquet file" (144,123)
+          "PySpark : Optimize read/load from Delta using selected columns or partitions" (77,743)
+          "What is the best practice to load a delta table specific partition in databricks?" (13,051)
+          "Reading partitioned parquet files in DuckDB" (12,826)
+        HERE: step 2, 1 file against 60 for the same 452 lines.
+      - Parquet, Delta, lake and lakehouse as if they were the same kind of thing — 140,937
+        views over 4 questions.
+          "Parquet vs Delta format in Azure Data Lake Gen 2 store" (72,463)
+          "Databricks - is not empty but it's not a Delta table" (38,282)
+          "Hadoop Vs Data Lake" (24,959)
+          "What is the difference between a data lakehouse and a delta lake?" (5,233)
+        HERE: the four boxes; Parquet is a file, Delta and Iceberg are table formats, the
+        lakehouse is the architecture.
+      - Going back to a version — 53,039 views over 3 questions.
+          "How to roll back delta table to previous version" (40,507)
+          "Delta Lake rollback" (9,468)
+          "Is it possible to query the diff between two Apache Iceberg snapshots?" (3,064)
+        HERE: steps 5 and 6: the diff between the two snapshots is one file, 22 lines.
+      - Answers from metadata without reading the data — 51,397 views over 3 questions.
+          "How to get schema of Delta table without reading content?" (22,082)
+          "How can you find the size of a delta table quickly and accurately?" (18,215)
+          "Delta Lake Table metadata" (11,100)
+        HERE: step 4 and 7: the record count and the size come from 40,074 bytes of metadata.
+      Left out: catalog setup errors ("what the difference between sparksessioncatalog and
+      sparkcatalog in iceberg" (15,825), "Pyspark with Iceberg Catalog not found" (14,432)):
+      Apache Iceberg & Table Formats, its catalogs subject.
+
+    YOUR TURN (DuckDB, on the D4 files):
+      1. Read order_lines/ with hive partitioning and keep month = '2024-06'. Expect 452 lines,
+         and a plan scanning 1 of 60 files.
+      2. Read iceberg/order_lines/metadata/v2.metadata.json and list each snapshot's total
+         records. Expect 25,233 and 25,255.
+      3. Find the data file that is not part of snapshot 1. Expect
+         data/OrderDate_month=2025-01/00002-2025-01.parquet: 22 lines, 8 orders, 13,491.92 —
+         D2's control total for 2025-01-01.
+      4. Sum the other 60 files. Expect 25,233 lines and 15,017,036.97, as in order_lines/.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:complete
@@ -58,7 +176,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, or the reason there are none. */}
 
 TODO
 

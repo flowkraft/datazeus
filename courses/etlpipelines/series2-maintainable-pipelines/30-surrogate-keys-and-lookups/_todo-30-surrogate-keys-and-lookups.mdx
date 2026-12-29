@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_30/SurrogateKeysAndLookupsKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-dw-install.groovy   D5, the star this episode loads into (keys, versions, unknown member)
+      datasets/scripts/academy-northwind-co-changes.groovy      D2, where the lookup misses come from
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +26,109 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  Errors, Retries & Dead Letters — Fail Without Losing Rows
-      THIS:    Surrogate Keys & Dimension Lookups — Business Keys to Warehouse IDs
-      after:   Load Order — Dimensions First, Then Facts, and What Breaks Otherwise
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: load fact rows with warehouse keys instead of business keys: look each business key up in
+    its dimension as of the fact's date, catch the lookups that miss, and send each miss to the
+    right place (the unknown member, an inferred member, or the gate).
+    TEACHES, in this order:
+      - Why a warehouse key: one business key, several versions over time. ALPI1 is three rows in
+        the customer dimension; only a key of its own tells them apart.
+      - The lookup is a join on the business key AND the date: the version that was valid when
+        the order was placed, not the one valid today.
+      - Validity ranges are half-open: a version is valid from its valid_from up to, not
+        including, its valid_to. BETWEEN counts the boundary day twice.
+      - A miss is information. No key given: the unknown member (-1). A key given but not seen
+        yet: an inferred member (the late data episode). A key that cannot exist: the quality gate.
+        Never a NULL key in a fact.
+      - The proof: the facts the lookup produced agree with the star the warehouse already holds.
+    CORE: the load order episode depends on it, and anyone loading a warehouse does this daily.
+    BUILDS ON: the late data episode (the inferred member), the data quality gates episode (the
+    unknown customer held back), the deduplication episode (one customer, one business key).
+    LEAVES OUT: whether the keys should be sequences or hashes, and designing the dimensions (Data
+    Modeling's dimensional series); maintaining the Type 2 versions themselves (the SCD Type 2
+    episode in Loading at Production Volume); the order the tables load in (the load order
+    episode, next).
+    Kimball credit: THE SURROGATE KEY PIPELINE, his name for swapping business keys to warehouse
+    keys at load.
+
+    THE PLAN:
+      1. The ask: load Company S's order lines into the star's fact_order_line, whose columns are
+         customer_key, product_key, employee_key, shipper_key and date keys, not CustomerID or
+         ProductID. Business keys of two kinds: text (CustomerID 'ALPI1') and integer (ProductID,
+         EmployeeID, ShipperID).
+      2. Why: dim_customer has 232 rows for 120 customers plus the unknown member; 82 customers
+         have history, up to 3 versions. ALPI1 is key 1 (Dublin, Restaurant, until 2021-09-07),
+         key 2 (Cork, Restaurant, until 2024-08-29) and key 3 (Cork, Retail, current). dim_product
+         has 336 rows for 80 products; 80 have history, up to 6 versions.
+      3. The lookup that looks right: join on the business key and is_current. Every line gets a
+         key, 25,233 of 25,233. On 10,363 lines the customer key is wrong (today's version, not the
+         order's), on 17,356 the product key. The price test shows it: the as-of list price equals
+         the line's price on all 25,233 lines; the current list price on only 7,877.
+      4. The as-of lookup: business key AND valid_from <= OrderDate < valid_to. 25,233 rows.
+      5. The boundary trap: the same join written with BETWEEN valid_from AND valid_to returns
+         25,253 rows: 8 orders were placed on a day one version ends and the next begins, and their
+         lines join twice. With no date condition at all: 48,846.
+      6. Proof against the star: D5's own fact_order_line (cut at 2024-12-31 02:00, so 9,988
+         orders and 25,190 lines; 12 orders were keyed later) carries the same customer and
+         product keys as the as-of lookup on all 25,190 lines, and no line on -1.
+      7. Misses. Company S has none: every order's customer and product exist before the full
+         load. The change log (D2) supplies them. Of its 655 order creates, 11 orders by 6
+         customers miss the current customer dimension:
+           ELMFI 10181, 10245 · RIVE2 10315, 10379 · KEST5 10331, 10397 · GOLD5 10444, 10512
+             created in the log itself; loading the day's customers first resolves all 8
+           ALPIX 10338 (day 45): a customer that exists nowhere; the quality gate holds it back
+           UPLA8 10410, 10479 (from day 56): never arrives; inferred member, as in the late data
+             episode
+         and 6 more records carry no CustomerID at all (day 58's burst, rejected in the raw copy).
+      8. Unknown and inferred, side by side: the unknown member -1 is one row valid forever
+         (1900-01-01 to 9999-12-31, "Unknown customer"), for a fact that gave no key. An inferred
+         member is one row per real business key, flagged, completed later. Mixing them loses the
+         UPLA8 orders in "Unknown" forever.
+      9. How the lookup runs: in SQL, one join per dimension over the whole batch; in a script, a
+         map of business key to warehouse key held in memory per dimension (Kimball's pipeline,
+         one dimension after another). Same answer; the join is easier to prove.
+     10. Tools, named and not taught: SSIS's Lookup transformation (a cached map) is why "lookup"
+         is the word everyone uses; dbt projects often generate hashed keys instead of sequences,
+         which removes the lookup for the key but not the as-of question.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s: Orders, Order Details, Customers, Products,
+    Employees, Shippers) as the source; D5-S (northwind_co_dw_s: dim_customer, dim_product,
+    dim_employee, dim_shipper, dim_date, fact_order_line), the star DataPallas installs from it, as
+    the target shape and the answer key; D2 (northwind_co_changes_s) for the misses.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - dim_customer 232 rows, 121 business keys incl. UNKNOWN (-1); 82 with history, max 3.
+        dim_product 336 rows, 81 business keys; 80 with history, max 6.
+      - Current against as-of: customer key differs on 10,363 lines, product key on 17,356.
+        List price: as-of equals the line price on 25,233, current on 7,877.
+      - Joins: half-open 25,233; BETWEEN 25,253 (8 orders on a boundary day); no date 48,846.
+      - D5 fact_order_line 25,190, fact_order 9,988; equal to the as-of lookup on every line;
+        0 lines on -1.
+      - D2: 655 order creates (first delivery per OrderID); misses as in step 7 (11 orders, then
+        3 once the log's 4 new customers ELMFI, RIVE2, KEST5, GOLD5 are loaded first); 6 records
+        with no CustomerID.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Getting the dimension's key into the fact row — 111,502 views over 4 questions.
+          "What are the differences between Merge Join and Lookup transformations in SSIS?" (96,389)
+          "How to populate fact table with Surrogate keys from dimensions" (11,586)
+          "Does surrogate key assignment for a fact table require that the source data has natural keys?" (2,448)
+          "What is the best practice for mapping from natural keys to integer-based keys? (ETL)" (1,079)
+        HERE: steps 3 to 5 (which version) and step 9 (join or map).
+      Left out: "What is the difference between a primary key and a surrogate key?" (157,771), a
+      modelling question (Data Modeling's dimensional series).
+
+    YOUR TURN (in PostgreSQL, CloudBeaver or psql, on the installed datasets; expected results
+    measured):
+      1. List ALPI1's rows in dim_customer. Expect keys 1, 2 and 3, the first two closed on
+         2021-09-07 and 2024-08-29.
+      2. Join Order Details and Orders to dim_customer three ways: valid_from <= OrderDate <
+         valid_to, BETWEEN valid_from AND valid_to, and no date at all. Expect 25,233, 25,253 and
+         48,846 rows.
+      3. Count the lines whose as-of customer key differs from the current one. Expect 10,363.
+      4. In the change log, list the order creates whose CustomerID is not in the current
+         dim_customer. Expect 11 orders from ELMFI, RIVE2, KEST5, GOLD5, ALPIX and UPLA8, plus 6
+         with no CustomerID.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:complete
@@ -57,7 +150,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

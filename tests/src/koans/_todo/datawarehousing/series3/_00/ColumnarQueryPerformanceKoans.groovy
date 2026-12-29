@@ -8,7 +8,7 @@ import spock.lang.Stepwise
  * ║  KOANS — Data Warehousing · Series 3 · 00
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
- * Query Performance on Columnar Engines — Reading the Plan Again
+ * Query Performance at Warehouse Scale — Reading the Plan Again
  *
  * TODO — NOT A KOAN YET. Lives under src/koans/_todo/, which maven does not compile and zeus
  * does not see, so it cannot mislead anyone into thinking the exercise exists. MOVE IT into

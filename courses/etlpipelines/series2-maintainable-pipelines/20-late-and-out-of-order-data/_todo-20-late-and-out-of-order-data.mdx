@@ -15,8 +15,11 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_20/LateAndOutOfOrderDataKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comments above it: late fact against late dimension, the
+                                             Type 2 trap, and the scope kept in batch terms)
+      datasets/scripts/academy-northwind-co-install.groovy   Orders.CreatedAt lateness, Customers.CreatedAt
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: fact-before-dimension and the customer that never arrives
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +28,119 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  Deduplication & Conformance — One Customer, One Row
-      THIS:    Late & Out-of-Order Data — Rows That Arrive After You Reported
-      after:   Errors, Retries & Dead Letters — Fail Without Losing Rows
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: handle rows that turn up after the run that should have included them: reprocess the day
+    a late order belongs to, safely, and load an order whose customer does not exist yet by
+    inserting an inferred member that the real customer row later completes in place.
+    TEACHES, in this order:
+      - LATE, in batch terms: after the run that should have included it. Monday's load ran at
+        02:00 on Tuesday; the row turned up later carrying Monday's date. No other vocabulary.
+      - A LATE FACT: the fix is to reprocess the period it belongs to, which only works if the
+        load for a day can run again without doubling anything.
+      - A LATE DIMENSION: the fact arrives first and names a customer the warehouse has never
+        seen. Dropping the fact loses money; a NULL key loses the customer. The fix is an
+        INFERRED MEMBER: a placeholder row with only the business key, flagged as inferred.
+      - THE TRAP: when the real customer arrives, UPDATE the placeholder. A Type 2 process that
+        opens a second version leaves every fact loaded in between pointing at a version that
+        never really existed.
+      - Out of order: rows of one run arriving in a different order from the one they happened in;
+        a load that handles dimensions before facts within the run does not care.
+      - One line forward: deciding when an answer is final, when you do not control the order at
+        all, is the event time and watermarks episode in Streaming Pipelines.
+    CORE: every nightly load meets both, and both are silent.
+    BUILDS ON: ETL Fundamentals' incremental loads and watermarks episode (the CreatedAt trap is planted
+    there first) and its idempotency episode (rerunning a day); the data quality gates episode
+    (the unknown customer it held back); the deduplication episode (one customer, one row).
+    LEAVES OUT: event time, windows and watermarks (Streaming Pipelines, as the curriculum's comment
+    says); reprocessing a whole month or year (the backfills episode in Loading at Production
+    Volume); designing the SCD Type 2 customer dimension (Data Modeling's dimensional series).
+    Kimball credit: LATE-ARRIVING FACTS and LATE-ARRIVING DIMENSIONS, and the INFERRED MEMBER.
+
+    THE PLAN:
+      1. The run that missed a row. Company S keys an order at CreatedAt; the nightly run for a day
+         reads what was keyed that day. For 2024-12-10 it finds 8 orders, freight 547.31. Order
+         9816 (JUNIP, dated 2024-12-10, freight 88.03) is keyed on 2024-12-20 15:21. The daily
+         files show the same thing: 9816 sits in orders_2024-12-20.csv, not in 2024-12-10's.
+      2. How common: 154 of 10,000 orders (1.54%) are keyed 1 to 10 days after their OrderDate,
+         holding 231,498.67 of revenue. By days late: 1:16, 2:9, 3:15, 4:17, 5:17, 6:16, 7:18,
+         8:17, 9:10, 10:19. In December: 9816 in the 2024-12-20 file, 9823 (OLIV2, dated 12-11) and
+         9826 (JUNI1, dated 12-12) in the 2024-12-16 file, 9871 (ALPI2, dated 12-17) in the
+         2024-12-24 file, and 9987 (WILL2) and 9992 (GOLD4) in no December file at all (keyed 2025-01-06 and 2025-01-03). The December files hold 247
+         orders and 17,272.20 of freight; December by OrderDate is 249 orders and 17,338.81.
+      3. The fix for a late fact: when the run for 2024-12-20 sees an order dated 2024-12-10, it
+         queues 2024-12-10 for reprocessing. Reprocessing deletes the day's rows by OrderDate and
+         reloads them: 9 orders, 635.34. Run it again: 9 and 635.34. Reprocessing that is not
+         idempotent turns one late row into a doubled day.
+      4. The late dimension in Company S: 3 customers were keyed after their first order. DUNEK:
+         order 7094 keyed 2023-10-21 10:13, customer keyed 2023-10-22 10:13. BRAM3: order 7484
+         keyed 2023-12-14 12:49, customer 2023-12-15 09:49. QUAY6: order 7841 keyed 2024-02-10
+         13:19, customer 2024-02-12 11:19. The nightly run on each order's day cannot find the
+         customer.
+      5. The inferred member: the run inserts DUNEK into the customer dimension with only its key,
+         flagged inferred, and loads order 7094 against it. The next night the real row arrives
+         and the run UPDATEs the placeholder in place (attributes filled, flag cleared). Order 7094
+         keeps its key and now shows the customer's country and segment.
+      6. The trap, shown: the same arrival handled as an ordinary Type 2 change. The placeholder
+         gets an end date and a second version opens; order 7094 still points at the first
+         version, which has no name, no country and never existed. A report by country loses it.
+      7. The same in the change log (D2), where it is planted on purpose: on arrival day 43
+         (2025-02-12), RIVE2's first order 10315 arrived at 08:29 and the customer at 10:37; on day
+         45 (2025-02-14), KEST5's order 10331 at 08:09 and the customer at 08:40. A daily run that
+         loads the day's customers before its orders never notices; a run every hour needs the
+         inferred member. ELMFI and GOLD5 are the normal case: customer first.
+      8. The dimension that never arrives: UPLA8's orders 10410 (arrived 2025-02-25) and 10479
+         (2025-03-06) never get a customer row. The inferred member stays inferred; the run
+         reports inferred members older than a set number of days, because only a person can fix
+         this one.
+      9. Late against the source's own count: D2 sends a control total for each day at 02:00 the
+         next morning. For 2025-02-14 it says 10 orders, 19 lines, 9,783.85, and that includes
+         order 10332, keyed 2025-02-14 08:12 but delivered 2025-02-17 18:29 (day 48). The run for
+         2025-02-14 comes up one order short of the source's own number until day 48.
+     10. Out of order, in one paragraph: of the first deliveries of order creates in D2, 18 of 660
+         arrive a day or more late; within a day, rows also arrive out of order. A load that
+         sorts by nothing and loads dimensions first is unaffected.
+     11. One line forward, as the curriculum asks: when the stream never ends, deciding when a
+         day is final is the event time and watermarks episode in Streaming Pipelines.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s): Orders.OrderDate and CreatedAt,
+    Customers.CreatedAt (the dated customer entry the dataset contract asks for), installed by
+    DataPallas. D4-S daily order files (orders/orders_2024-12-DD.csv) for the late fact seen as a
+    file. D2 (northwind_co_changes_s.event_log; arrival day N is 2024-12-31 + N) for the planted
+    fact-before-dimension cases and the control totals.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S; the files loaded with COPY):
+      - 2024-12-10: 9 orders by OrderDate, 635.34 freight; 8 keyed that day, 547.31.
+      - 154 late orders, 231,498.67 revenue, by days late as in step 2.
+      - December late orders and their files as in step 2; files 247 / 17,272.20, OrderDate 249 /
+        17,338.81.
+      - Customers keyed after their first order: DUNEK, BRAM3, QUAY6 (3 orders, one each).
+      - D2: RIVE2 (day 43) and KEST5 (day 45) times as in step 7; UPLA8 never created; control
+        total for 2025-02-14: 10 / 19 / 9,783.85, sent 2025-02-15 02:00:05; 10332 delivered day 48.
+        First deliveries of order creates: 660, of which 18 a day or more late.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - The fact references a dimension row that is not there yet — 8,451 views over 1 question.
+          "How to handle late arriving dimension and NULL business key in Kimball Data Mart?" (8,451)
+        HERE: steps 4 to 6; DUNEK's order 7094, the placeholder, and the UPDATE that keeps its key.
+      - A row turns up after its period was already loaded — 1,778 views over 3 questions.
+          "How can I design my data warehouse to deal with a late arriving data source?" (1,036)
+          "Late arriving fact - best way to deal with it" (554)
+          "SCD or late arriving Fact?" (188)
+        HERE: steps 1 to 3; reprocess 2024-12-10, twice, same answer. The last title is step 6.
+      Left out: late events in a stream and watermarks (Streaming Pipelines); dbt snapshots and late
+      data (Transforming Data with dbt). The survey has little on this subject; the views are low
+      and the lesson says nothing about them.
+
+    YOUR TURN (in PostgreSQL, CloudBeaver or psql, on the installed datasets; expected results
+    measured):
+      1. Count orders keyed (CreatedAt) on a later day than their OrderDate, by days late. Expect
+         154 in all; 10 days late: 19.
+      2. For 2024-12-10, count orders and freight by keyed date and by OrderDate. Expect 8 and
+         547.31, then 9 and 635.34; the difference is order 9816.
+      3. List the customers whose first order was keyed before the customer was. Expect DUNEK,
+         BRAM3 and QUAY6.
+      4. In the change log, find the arrival times of KEST5's customer record and of its first
+         order on day 45. Expect the order at 08:09 and the customer at 08:40.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:rerun
@@ -59,7 +163,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series3/_30/IdempotentMergeAtScaleKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: the transactions it sends twice, and when
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +25,110 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Production Data Flow (advanced) — "load a star schema, track changes, and re-run a whole month"
-      before:  Backfills & Reprocessing — Rewrite History Without Breaking Downstream
-      THIS:    Idempotent MERGE at Scale — and the Vendor Differences That Break It
-      after:   Data Contracts, Lineage & Observability — Know What Broke, and Who Depends On It
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: merge a real delta batch into a large table so that a batch holding the same key twice neither
+    fails nor duplicates, a second run changes nothing, and the merge reads the pages its batch needs
+    instead of the whole table.
+    TEACHES, in this order: MERGE is idempotent only if the SOURCE has one row per key: deduplicate the
+    batch first (latest by event time, then offset); what each engine does when it does not (PostgreSQL
+    errors, SQL Server errors, others pick a row without saying so); MERGE against INSERT ... ON CONFLICT,
+    same rule; an older copy must not overwrite a newer row; the cost of a MERGE is the target's pages it
+    reads, and that depends on a key the planner can use and on statistics; volume changes the cost, not
+    the correctness.
+    Not core (the curriculum does not mark it core): the idempotency episode already taught MERGE; this
+    is the version that survives a real feed and a big table.
+    BUILDS ON: the idempotency episode (MERGE, TRUNCATE+INSERT), the change-data-capture episode (the
+    feed and its offsets; redelivery skipped by offset), the deduplication-and-conformance episode.
+    LEAVES OUT: exactly-once delivery and sinks in a stream (the idempotent-sinks episode, Series 4);
+    index design and plans in general (Learn SQL's and Data Warehousing's performance series); ClickHouse
+    and other engines' internals (named in one line each, not run).
+
+    THE PLAN:
+      1. The situation: D2's day 24 batch of Order Details holds 26 creates for 21 keys. Order 10178's
+         five lines arrive twice in the same batch: transaction 662 at offsets 1780-1784 and again at
+         1788-1792, the same event_ids. Not a redelivery (new offsets, so the offset check from the change-
+         data-capture episode lets both through): a sender that retried.
+      2. Run the obvious MERGE on PostgreSQL, keyed on (OrderID, ProductID), into a copy of Order Details
+         with its primary key: it fails, "duplicate key value violates unique constraint ... (10178, 71)":
+         both copies are "not matched", both insert. INSERT ... ON CONFLICT DO UPDATE fails too: "ON
+         CONFLICT DO UPDATE command cannot affect row a second time". Apply the same batch again after the
+         rows exist and MERGE says "MERGE command cannot affect row a second time".
+      3. Without a key on the target, the same INSERT succeeds: 25,259 rows, 5 keys twice, no message. The
+         error was the friend.
+      4. The fix is upstream of the MERGE: one row per key in the source, the latest by event_time, then
+         offset. 21 rows; MERGE: 25,254 rows. Run it again: 25,254, sum of quantities 955,941, the same
+         md5 of the table both times. That is idempotent.
+      5. Newer wins, not later: 3 transactions are sent again 9 or 10 days after the first copy (tx 977 on
+         days 38 and 47, tx 1032 on 40 and 50, tx 1058 on 41 and 50), after later changes to the same rows
+         may already have landed. Add "WHEN MATCHED AND source.event_time > target's" so an
+         old copy arriving late cannot overwrite a newer row (the snapshot-loads episode shows the 4 orders
+         that go backwards without it).
+      6. The vendor differences, one line each, as a table the reader keeps: PostgreSQL MERGE and ON
+         CONFLICT error on a key matched twice (measured above); SQL Server's MERGE errors with "attempted to
+         UPDATE or DELETE the same row more than once" (the most-viewed question below); DuckDB's MERGE
+         applies one of the two source rows, the first in input order, with no error (measured on DuckDB
+         1.4.5, one test, named as a vendor difference only); ClickHouse has no row MERGE: a
+         ReplacingMergeTree keeps both rows and settles to one only when its background merge runs (named,
+         not run). The rule that works on all of them is step 4.
+      7. Scale, counted in pages. On PostgreSQL at S the copy of Order Details is 192 pages. The 21-row
+         MERGE before ANALYZE: a hash join over the whole table, 192 pages read. After ANALYZE: index
+         lookups, 63 pages. Without a key the planner has no choice: 192. At M the table is 1,600 pages
+         (250,834 rows); a 27-row batch with the key reads 108 index-guided pages; without it, all 1,600.
+      8. Timing, once, to show volume changes cost and not the rule: a 5,000-row batch (4,000 updates,
+         1,000 inserts) merged in 32 to 33 ms at S and 38 to 41 ms at M, on PostgreSQL; at S the plan read
+         the whole target (a 5,000-row batch is a fifth of it, so a full read is the right plan). Large
+         batches against large tables read everything; small ones should not.
+      9. Tools, named not taught: dbt's incremental merge (unique_key; it fails or duplicates exactly as
+         above when the source is not deduplicated), Delta Lake and Iceberg MERGE (usual in lakehouses; same
+         "one source row per key" rule).
+
+    THE DATA — WHICH, AND HOW. D1-S northwind_co_s."Order Details" (DataPallas's academy install) copied
+    into the learner's schema as the target; D2 northwind_co_changes_s.event_log (academy-northwind-co-
+    changes.groovy, THROUGH_DAY=90) for the batch; northwind_co_m."Order Details" for the page counts at M.
+    Planted for this lesson: transactions sent twice under new offsets.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S; M where it says so):
+      - Transactions at two offsets: 15; 12 have both copies on the same arrival day, 3 (tx 977, 1032,
+        1058) 9 or 10 days apart; 58 event_ids under two offsets.
+      - Day 24, Order Details: 26 creates, 21 distinct keys; order 10178's 5 lines twice (tx 662, offsets
+        1780-1784 and 1788-1792).
+      - Errors, verbatim above, for MERGE on fresh rows, ON CONFLICT, and MERGE re-applied.
+      - No key: 25,259 rows, 5 duplicate keys. Deduplicated MERGE: 25,254 rows; again: 25,254, quantity sum
+        955,941, md5 9c46902c166cfdd82abe8735e99d8b41 both times.
+      - Pages: S table 192 pages, 25,254 rows; 21-row MERGE: 192 (before ANALYZE), 63 (after); no key 192.
+        M table 1,600 pages, 250,834 rows; 27-row MERGE with key 108 pages; no key 1,600.
+      - 5,000-row MERGE (4,000 matched, 1,000 not), three runs each, rolled back, shared 48-core server:
+        S 31.6 to 32.9 ms (hash join, whole target read); M 37.6 to 40.7 ms.
+      - DuckDB 1.4.5, one vendor test: two source rows for one target key, MERGE applied the first, no
+        error; ON CONFLICT likewise kept the first in input order.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - "MERGE attempted to UPDATE or DELETE the same row more than once" — 137,809 views over 4 questions.
+          "SQL Merge Error : The MERGE statement attempted to UPDATE or DELETE" (109,338)
+          "MERGE attempted to UPDATE or DELETE the same row more than once" (10,494)
+          "How to avoid inserting duplicate records from source table while merge?" (8,018)
+        HERE: steps 1 to 4, order 10178.
+      - How to upsert at all, asked once per engine — 2,613,685 views over 6 questions.
+          "Solutions for INSERT OR UPDATE on SQL Server" (991,477)
+          "How to UPSERT (MERGE, INSERT ... ON DUPLICATE UPDATE) in PostgreSQL?" (433,008)
+          "Insert or Update a delta table from a dataframe in Pyspark" (65,164)
+        HERE: step 6's table; the syntax differs, the one-row-per-key rule does not.
+      - Upserting many rows fast — 263,057 views over 3 questions.
+          "Bulk/batch update/upsert in PostgreSQL" (243,005)
+          "Merge vs Select than insert update Performance Compare" (13,509)
+        HERE: steps 7 and 8, in pages.
+      Left out: "Get count of records affected by INSERT or UPDATE in PostgreSQL" (155,294) is the
+      row-counts episode's.
+
+    YOUR TURN, on PostgreSQL (psql or CloudBeaver), on a copy of northwind_co_s."Order Details" with its
+    primary key:
+      1. Extract D2's day 24 Order Details creates. Expect 26 rows for 21 keys; order 10178's 5 lines twice.
+      2. MERGE them as they are, then deduplicated (latest by event_time, then offset). Expect the
+         duplicate-key error first; then 21 source rows and 25,254 target rows, and after a second run the
+         same 25,254 and the same md5 of the table.
+      3. EXPLAIN (ANALYZE, BUFFERS) the 21-row MERGE before and after ANALYZE. Expect 192 pages, then 63.
+      4. The same on a copy of northwind_co_m."Order Details" with a 27-row batch. Expect 108 pages with
+         the key, 1,600 without.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:rerun
@@ -58,7 +151,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

@@ -15,56 +15,113 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series3/_42/StreamingVsBatchKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry (and the long comment before it)
+      datasets/scripts/academy-northwind-co-install.groovy   Orders.CreatedAt: when an order is keyed, and the late-keyed ones
+      datasets/scripts/academy-northwind-co-changes.groovy   the _control row: the source saying a day is complete
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
-    Whatever the reader learns must still be true away from our tools.
-
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Production Data Flow (advanced)
-      before:  Change Data Capture — Stream the Deltas Instead of Reloading
-      THIS:    Streaming vs Batch — the DECISION
-      after:   Project — Orchestrate the Full Northwind Pipeline End to End
-    CORE.
+    Teach the principle first, then show it: "here is how you do that in <tool>".
+    Whatever the reader learns must still be true away from our tools — if this
+    episode is only true inside DataPallas, it is product documentation and
+    belongs in content/docs, not here.
 
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: decide whether a stated requirement actually needs a stream.
-    DECISION: it fills a slot that was already empty, and 15 directly above says "STREAM the
-    deltas" without ever saying what a stream is.
+    GOAL: given a requirement ("the dashboard must be real time"), decide from the data's own arrival
+    rhythm whether it needs a stream processor, a shorter batch window, or a batch that knows when it is
+    complete, and say why in counts.
+    TEACHES, in this order: bounded against unbounded (a batch has an end, a stream does not; everything
+    else follows, including why "run it more often" is not streaming); capture, cadence and machinery are
+    three decisions (the log the change-data-capture episode reads is unbounded, yet can be read hourly);
+    when is a batch complete: arrival signals, a sentinel file, wait-then-run, and a correction rule for
+    what still arrives late (one paragraph; the machinery is the orchestrator's sensors, the late-data half
+    is the late-data episode's); the decision itself, on Company S's numbers; the three tools, named for
+    what they are.
+    CORE: yes (curriculum `core: true`). Every reader will be asked "do we need streaming?", and the
+    project that follows builds the batch answer; Series 4 starts here for those whose answer is yes.
+    BUILDS ON: two dozen batch pipelines already built in Series 1 and 2 (batch is not re-explained), the
+    change-data-capture episode (the cheaper answer this episode's thesis cites), the late-and-out-of-order-
+    data episode, the orchestration-and-DAGs episode (sensors, schedules).
+    LEAVES OUT: event time, windows and watermarks: NAMED here, defined in Series 4's event-time episode
+    (start explaining them and this episode has become that one); partitions, consumer groups,
+    checkpoints and shuffle (the Kafka, Spark and Flink courses).
 
-    SPLIT FROM 22 ON 2026-09-02. This episode used to carry the mechanics too and was at risk
-    of becoming the Kafka and Flink courses. Adding a BATCH episode and a STREAMING episode in
-    front was considered and rejected: Series 1 and 2 are twenty-three episodes of batch, so a
-    reader here has BUILT two dozen batch pipelines and explaining batch now inverts the
-    course; and a streaming episode would be either this one's first half or Flink's course.
-    The split is by CONCEPT DEPTH — decision here, mechanics at 22.
+    THE THESIS, already the house line, not to be softened: STREAMING IS A MODELLING DECISION BEFORE IT IS
+    A TOOLING DECISION, and most "we need streaming" turns out to be "we need hourly instead of daily",
+    which change data capture already gives you, with none of the three tools below. (Transforming Data with
+    dbt says it outright: "it is not Spark. The warehouse does 100% of the work"; this track is SQL-first.)
 
-    ── SCOPE, AND THE LINE NOT TO CROSS ────────────────────────────────────
-      1. BOUNDED vs UNBOUNDED — a batch has an end, a stream does not. Everything follows,
-         including why "run it more often" is a different thing from streaming.
-      2. WHEN IS A BATCH COMPLETE — the one genuinely batch-shaped question this course never
-         asks. How do you know all of Monday's data arrived before Monday's load runs? Arrival
-         signals, a sentinel file, wait-then-run. ONE PARAGRAPH: the machinery is Airflow's
-         sensors and the late-data half is 2 · 20.
-      3. THE DECISION ITSELF — what the koan tests.
+    THE PLAN:
+      1. Bounded or unbounded: Company S's Orders is a finished set (10,000 rows, 2020-01-01 to 2024-12-31);
+         the change log behind it (D2) has no last row, only a latest one. The same orders, two shapes.
+      2. The arrival rhythm, from Orders.CreatedAt (when an order is keyed): 10,000 orders over 1,827 days,
+         5.47 a day; orders on 1,820 of those days; at most 18 in a day and 5 in any hour; keyed between
+         08:00 and 17:59. Web orders (WebOrders.ReceivedAt, identical to CreatedAt): 2.15 a day on days
+         with any, at most 8 in a day, 3 in an hour. Stock movements: 16.0 a day. This is the scale any
+         "real time" requirement is about.
+      3. Cadence is not machinery: "the dashboard by lunchtime with this morning's orders" is at most 5
+         orders an hour. An hourly batch (a watermark, or the change log read since the last offset) meets
+         it; nothing here holds state across events, so there is nothing for a stream processor to do.
+      4. When is a batch complete? OrderDate (when it happened) against CreatedAt (when it was keyed): 9,846
+         orders keyed the same day; 154 keyed 1 to 10 days later (16, 9, 15, 17, 17, 16, 18, 17, 10 and 19
+         for 1 to 10 days), e.g. order 1540, dated 2020-12-12, keyed 2020-12-22. In 2024, 342 orders were
+         placed on Mondays and 8 of them were keyed after Tuesday 02:00. So "Monday is final on Tuesday
+         morning" needs a rule for those 8: wait, or publish and correct, not a stream.
+      5. Arrival signals: the source can say "the day is complete". D2 sends a _control row for each day at
+         02:00 the next morning (orders, lines, amount); a sentinel file does the same for file drops;
+         wait-then-run is the orchestrator's sensor (Airflow's sensors are the usual example). One paragraph.
+      6. The requirement that genuinely is a stream: "hold a web order for review before it is confirmed".
+         The answer is needed per event, within seconds, before the next step; no batch window is short
+         enough by definition. At 3 web orders an hour the machinery can be small (a consumer reading the
+         log continuously, or a check in the shop itself); a stream does not need to be big to be a stream.
+      7. Name, do not define: event time (OrderDate), processing time (CreatedAt), windows, watermarks.
+         Series 4 defines them.
+      8. The three tools, one paragraph each, named for what they are: Kafka, a log, transport, not a queue
+         and not a processor; Spark, a distributed batch engine with streaming as micro-batches (run once a
+         day, a "stream" is a batch); Flink, an event-time stream processor, the model closest to Series 4.
 
-    EVENT TIME, WINDOWS AND WATERMARKS ARE NAMED HERE AND DEFINED AT 22. Name them and move
-    on. If this beat starts explaining them, the split has undone itself.
+    THE DATA — WHICH, AND HOW. D1-S northwind_co_s.Orders (CreatedAt, OrderDate) and WebOrders.ReceivedAt,
+    StockMovements, installed by DataPallas's academy install; D2 northwind_co_changes_s (academy-northwind-
+    co-changes.groovy) only for the _control rows of step 5. Planted for this lesson: about 1.5% of orders
+    keyed 1 to 10 days after their order date (the install script's CreatedAt rule).
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Orders: 10,000; 1,827 calendar days, 1,820 with orders; 5.47 a day; max 18 a day, 5 an hour;
+        CreatedAt hours 8 to 17.
+      - CreatedAt minus OrderDate: 0 days 9,846; 1 to 10 days 154 (16, 9, 15, 17, 17, 16, 18, 17, 10, 19).
+        Keyed by 02:00 the day after: 9,846; later: 154.
+      - 2024 Monday orders 342; keyed after Tuesday 02:00: 8.
+      - WebOrders: ReceivedAt = CreatedAt on every row; 2.15 a day on web days, max 8 a day, 3 an hour.
+      - StockMovements: 16.0 a day.
+      - D2 _control: 90 events, every one delivered at 02:00 and describing the day before.
 
-    THE THREE TOOLS, ONE PARAGRAPH EACH, named for what they ARE and not taught:
-      Kafka  a LOG — transport. Not a queue, and not a processor.
-      Spark  a distributed BATCH engine, with streaming added as micro-batches.
-      Flink  an event-time STREAM processor.
-    THE LINE: partitions, consumer groups, checkpoints and shuffle belong to those courses.
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - What "real time" and "batch" mean — 33,368 views over 1 question.
+          "What is the definition of realtime, near realtime and batch? Give examples of each?" (33,368)
+        HERE: steps 1 and 3: bounded against unbounded, and cadence against machinery.
+      - A near-real-time warehouse, asked as a tooling question — 28,140 views over 5 questions.
+          "PostgreSQL to Data-Warehouse: Best approach for near-real-time ETL / extraction of data" (11,686)
+          "How to do Real-time loading into Amazon Redshift?" (7,974)
+          "SSIS ETL or CDC - real time DWH reporting" (1,914)
+        HERE: step 3: 5 orders an hour; an hourly read of the change log.
+      - Streaming engines run as batches — 61,701 views over 4 questions.
+          "How to specify batch interval in Spark Structured Streaming?" (19,959)
+          "Using Spark Structured Streaming with Trigger.Once" (18,815)
+          "Why so much criticism around Spark Streaming micro-batch (when using kafka as source)?" (6,440)
+        HERE: step 8: a stream engine triggered once is a batch; the decision was cadence all along.
+      Left out: late data's handling is the late-and-out-of-order-data episode's; windows and watermarks
+      questions are Series 4's.
 
-    ── THE THESIS — ALREADY THE HOUSE LINE, DO NOT SOFTEN IT ───────────────
-    dbt says it outright ("it is not Spark. The warehouse does 100% of the work"); Data
-    Warehousing pushes compute into DuckDB and ClickHouse; this track is SQL-first. So:
-        STREAMING IS A MODELLING DECISION BEFORE IT IS A TOOLING DECISION, and most
-        "we need streaming" turns out to be "we need hourly instead of daily" — which CDC at
-        15 already gives you, with none of these three.
+    YOUR TURN, on PostgreSQL (psql or CloudBeaver), on northwind_co_s:
+      1. Count orders per hour of CreatedAt and find the busiest hour ever. Expect 5 orders.
+      2. Count orders keyed on a later day than their OrderDate. Expect 154; the longest wait is 10 days
+         (19 orders), e.g. order 1540.
+      3. For the Mondays of 2024, count orders and those keyed after 02:00 the next day. Expect 342 and 8.
+         Write the rule you would give the Tuesday report for the 8.
+      4. Take three requirements, "dashboard by lunchtime", "Monday final on Tuesday", "hold a web order
+         before it is confirmed", and answer each with one of: shorter batch, batch with a completeness rule,
+         per-event processing. Expected: shorter batch (5 an hour at most); batch with a rule (8 of 342);
+         per-event (the answer is needed before the next step, at 3 web orders an hour at most).
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:choose
@@ -90,11 +147,11 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koan above, or the reason there isn't one.
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result.
 
     choose: several requirements, and the reader picks batch, a smaller batch window, CDC, or
     a genuine stream. Most should resolve to something other than a stream — and one
-    genuinely should not, or the koan is rigged. */}
+    genuinely should not, or the exercise is rigged. */}
 
 TODO
 
@@ -105,6 +162,6 @@ TODO
     THE FAILURE HERE IS ORGANISATIONAL, and say so plainly rather than manufacturing a wrong
     total: a team adopts Kafka and Flink to satisfy a requirement a fifteen-minute batch would
     have met, and now maintains a streaming platform to produce a daily report. The wrong
-    NUMBERS live at 22. */}
+    NUMBERS live in Series 4's event-time episode. */}
 
 TODO

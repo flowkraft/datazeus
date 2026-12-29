@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series2/_00/ColumnarStorageKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      courses/sources.yaml                       stonebraker (C-Store), and what it is credited for
+      datasets/scripts/academy-northwind-co-install.groovy   Company S in PostgreSQL
+      datasets/scripts/academy-files-export.groovy   D4: order_lines_sorted.parquet, the column file read here
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +27,115 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Columnar Engines & Cubes (intermediate) — "make queries fast with columnar engines and cubes"
-      before:  (first in the series)
-      THIS:    Columnar Storage — Why Analytics Loves Columns
-      after:   DuckDB — An Embedded Analytical Warehouse, Hands-On
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: predict how much of a table a query must read, from the columns it names and from how
+    the table is stored, and show it with a counted number (pages, bytes of a column) rather than
+    a stopwatch.
+    TEACHES, in this order: a row store keeps whole rows together on a page, so it reads whole
+    rows even when the question needs one value of each; a column store keeps each column
+    together, so it reads only the columns the query names (projection); a column holds one type
+    and repeats itself, so it compresses well; what the row store keeps (one whole order, one
+    update, one insert touch one place); and what is left for the next episode (skipping whole
+    blocks by their min/max).
+    CORE: yes. Every later episode in the series is "did it read less?", and this is where "less"
+    is first counted.
+    BUILDS ON: the opening episode of the track, OLTP against OLAP (two workloads, two table
+    designs); Series 1's PostgreSQL as a warehouse episode ("a sum of one column reads them all",
+    stated there; counted and explained here). Learn SQL's EXPLAIN, read again with BUFFERS.
+    LEAVES OUT: what else is inside a Parquet file, row groups and min/max skipping (the next
+    episode, on Parquet); compression methods in depth (the episode on compression and encoding);
+    PostgreSQL's columnar extensions (named in Series 1's PostgreSQL as a warehouse episode).
+    CREDIT: stonebraker, for the C-Store argument that analytics reads a few columns of many rows,
+    so the bytes should be stored by column. DuckDB and ClickHouse both descend from it. The
+    credit is for the argument; the figures are Northwind Company's.
+
+    THE PLAN
+      1. The question from finance: "what have we paid in freight, all time?" One value of one
+         column, Orders.Freight, over 10,000 orders: 693,052.88. Orders has 19 columns.
+      2. Row store, counted. On PostgreSQL, EXPLAIN (ANALYZE, BUFFERS) SELECT sum("Freight") reads
+         226 pages: every page of Orders. SELECT * reads the same 226. Why: a page holds whole
+         rows (173.9 bytes on average), and Freight is 4.01% of the row bytes (69,816 of
+         1,739,316, from pg_column_size). Nobody can read 4% of a page.
+      3. It does not get better with size. On Company M's star, sum(net_amount), one of the 15
+         columns of fact_order_line, reads all 3,325 pages (27 MB) for 250,572 values.
+      4. What a column store would read instead: the same rows written column by column. The
+         academy's files export holds Company S's 25,233 order lines as a Parquet file, 11
+         columns, each stored as its own column chunk. Its footer lists every chunk's size: for
+         revenue (UnitPrice, Quantity, Discount) a reader needs 3 chunks, 51,668 bytes of
+         150,892; for "lines per status" it needs one, 1,119 bytes. The PostgreSQL rows it came
+         from fill 161 pages of Order Details plus 226 of Orders.
+      5. Why the columns are also small. Status has 3 values (Shipped, Cancelled, Open) and its
+         chunk holds 25,233 of them in 1,119 bytes; OrderID, a different number on nearly every
+         line, needs 17,442. The footer names the encoding of each chunk: OrderID PLAIN, the
+         other ten PLAIN_DICTIONARY. One sentence here; the compression episode owns the rest.
+      6. What the row store keeps. Fetching, updating or inserting order 10000 is one row in one
+         place on PostgreSQL; a column store touches 19 column chunks to do the same. That is the
+         OLTP/OLAP split from the opening episode, seen in the storage. Said, not counted: it is
+         the reason both designs exist.
+      7. Name the engines that store by column, a line each, not taught: DuckDB (in process, the
+         DuckDB episode), ClickHouse (a server, the ClickHouse episode), the cloud warehouses
+         (Snowflake, BigQuery, Redshift: columnar underneath, which is why SELECT * there costs
+         more than a SELECT of two columns), Parquet (the same idea as a file, the next episode).
+
+    THE DATA — WHICH, AND HOW. The lesson runs on PostgreSQL, the row-store side, counted in pages.
+    The column-store side needs a column file, not a second database: the academy's own Parquet
+    export of the same rows, whose footer is read with DuckDB's parquet_metadata(), the shortest
+    way to read a Parquet footer (no query is run twice on two engines).
+    D1, Company S: northwind_co_s."Orders" and "Order Details" in the PostgreSQL that DataPallas
+    installs; D5-M's fact_order_line for step 3; D4-S, order_lines_sorted.parquet, written from
+    Company S by academy-files-export.groovy. Nothing is planted for this lesson.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S, and D5-M); the Parquet footer
+    read with DuckDB 1.4.5:
+      - Orders: 10,000 rows, 19 columns, 226 pages (1,851,392 bytes of heap). sum("Freight") =
+        693,052.88; EXPLAIN (ANALYZE, BUFFERS): 226 buffers, the same as SELECT *.
+      - pg_column_size over all rows: 1,739,316 bytes; Freight 69,816 (4.01%); 173.9 bytes a row.
+        Order Details: 25,233 rows, 161 pages (1,318,912 bytes); UnitPrice, Quantity and
+        Discount take 327,468 bytes by pg_column_size, 24.8% of the heap. Revenue 15,017,031.15,
+        161 buffers. pg_column_size of a whole row changes with the plan (Order Details:
+        1,160,154 summed alone, 1,084,458 beside a count(DISTINCT)): sum a row alone, or columns.
+        Lines per channel (Sales rep 9,471, Web 6,919, Phone 6,304, EDI 2,539): 387 buffers.
+      - Values: Status 3 (Shipped 9,720, Cancelled 175, Open 105 orders); Channel 4 (Sales rep
+        3,749, Web 2,765, Phone 2,485, EDI 1,001); ShipVia 4; ShipCountry 21.
+      - D5-M fact_order_line: 250,572 lines, 15 columns, 3,325 pages; sum(net_amount) read all
+        3,325 (1,234 already in memory, 2,091 fetched).
+      - order_lines_sorted.parquet (S): 25,233 lines, 11 column chunks totalling 150,892 bytes:
+        OrderID 17,442, OrderDate 10,786, CustomerID 19,114, ProductID 21,865, CategoryID 9,712,
+        ShipCountry 12,666, Channel 6,520, Status 1,119, UnitPrice 22,032, Quantity 22,068,
+        Discount 7,568. zstd on all.
+      - Not measured: elapsed time (never quoted); a column store's cost for single-row writes
+        (said, not counted).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - What a column store is, and why it beats a row store on analytics — 107,140 views over 4
+        questions.
+          "What is a columnar database?" (77,944)
+          "Why Parquet over some RDBMS like Postgres" (17,850)
+          "How does columnar Databases do indexing?" (7,621)
+          "How does columnar database optimization differ from relational database optimization?" (3,725)
+        HERE: steps 2 to 4, 226 pages against one 1,119-byte chunk. On indexing, one line: a
+        column store mostly does without B-tree indexes and skips blocks by min/max instead,
+        which the next episode shows.
+      - Reading only the columns you need — 96,712 views over 2 questions.
+          "Efficient way to read specific columns from parquet file in spark" (68,556)
+          "What is the difference between "predicate pushdown" and "projection pushdown"?" (28,156)
+        HERE: step 4 is projection (which columns). Predicate pushdown (which blocks) is named
+        and handed to the next episode.
+      Left out: Parquet against ORC and codec comparisons (70,449 and 73,867 views on the top
+      two): the Parquet episode and the compression episode.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql) on Company S; each task gives the result to
+    expect, so the learner checks themselves:
+      1. EXPLAIN (ANALYZE, BUFFERS) SELECT sum("Freight") FROM northwind_co_s."Orders": the sum is
+         693,052.88 and the plan reads 226 buffers. Then the same for SELECT *: 226 again.
+      2. Revenue: sum("UnitPrice" * "Quantity" * (1 - "Discount")) over Order Details is
+         15,017,031.15 for 25,233 lines and reads 161 buffers, every page of the table. With
+         pg_column_size per column, the three columns it needs take 327,468 bytes, a quarter of
+         the table's 1,318,912 (pg_relation_size).
+      3. Lines per channel, Orders joined to Order Details: Sales rep 9,471, Web 6,919, Phone
+         6,304, EDI 2,539, and the plan reads 387 buffers (226 + 161). Then, from the footer
+         printed in step 4, the bytes a column reader needs for the same question: the Channel
+         chunk, 6,520.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:scanned
@@ -58,7 +157,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with the result to expect. */}
 
 TODO
 

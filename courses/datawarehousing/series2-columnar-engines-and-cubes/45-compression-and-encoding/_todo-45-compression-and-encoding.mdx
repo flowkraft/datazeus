@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series2/_45/CompressionAndEncodingKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-install.groovy   Company S in PostgreSQL
+      datasets/scripts/academy-northwind-co-dw-install.groovy   D5: fact_order_line, and the wide table at M
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +26,122 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Columnar Engines & Cubes (intermediate) — "make queries fast with columnar engines and cubes"
-      before:  Star vs One Big Table on Columnar Engines — Measured on the Same Data
-      THIS:    Compression & Encoding — Why the Same Table Is Ten Times Smaller Here
-      after:   Project — The Same Question, Reading a Tenth of the Data
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: predict, column by column, how far a table will shrink when it is stored by column, from
+    how many distinct values each column has and in what order they come, and check the prediction
+    in bytes.
+    TEACHES, in this order: what a row store spends besides the values (a header and a pointer for
+    every row, alignment, nothing compressed at this size); a column holds one type, and repeated
+    values encode into almost nothing (dictionary, run-length, bit-packing, delta); a general codec
+    (zstd, snappy, gzip, lz4) goes on top, CPU traded for bytes; the fewer distinct values and the
+    longer the runs, the smaller the column, so sort order matters here too; the type decides the
+    bytes before any of it; where "ten times" holds on this company's tables and why.
+    Not core: worth learning, blocks nobody.
+    BUILDS ON: the columnar storage episode (one chunk per column); the Parquet episode (encoding is
+    not compression: Status written four ways); the partitioning episode (rows sorted by date).
+    LEAVES OUT: storage cost, tiering and TTL (Series 3, cost and storage); ClickHouse's codecs as a
+    product (the ClickHouse course); PostgreSQL's columnar extensions (named in Series 1's
+    PostgreSQL as a warehouse episode).
+
+    THE PLAN
+      1. The same table three ways, Company S's order lines in the star (fact_order_line, 25,190
+         lines, 15 columns): in PostgreSQL 2,744,320 bytes of heap; exported as CSV 2,266,299; as a
+         Parquet file with zstd 362,211, 7.6 times smaller than the heap.
+      2. Where the row store's bytes go, on PostgreSQL's own numbers: the values add up to
+         1,904,216 bytes (pg_column_size, column by column); every row also carries a 24-byte
+         header and a 4-byte pointer on its page, 705,320 bytes; the rest is alignment and page
+         space. Nothing is compressed: PostgreSQL compresses a value only when a row passes about
+         2 kB (TOAST), and the widest rows here average 218.4 bytes.
+      3. Column by column, PostgreSQL bytes against the Parquet chunk: order_status 201,758 -> 839
+         (3 values); channel 170,114 -> 6,087 (4 values); order_date_key 100,760 -> 12,738 (1,817
+         dates); order_id 100,760 -> 17,654 (9,988 orders, a rising number); product_key 100,760
+         -> 29,294 (322 products); net_amount 174,960 -> 71,404 (12,866 distinct amounts). The
+         rule: the fewer distinct values and the longer the runs, the smaller the column.
+      4. Encoding first, codec second. The footer names the encoding of each chunk: dictionary on
+         the repeating columns, PLAIN on order_id and the amounts. The same file written four ways:
+         encodings only, no codec, 1,547,825 bytes; snappy 571,574; zstd 362,211; gzip 352,302.
+         From the Parquet episode, Status alone at M: 2,759,528 PLAIN, 16,056 PLAIN + zstd, 40,617
+         dictionary, 9,453 dictionary + zstd. Heavier codecs give fewer bytes for more CPU.
+      5. The type decides the bytes before the encoding does: the amounts are DECIMAL(19,2) in
+         PostgreSQL's schema, and a decimal of 19 digits is 16 bytes a value in the file (403,071
+         bytes for net_amount before zstd). Money stays an exact decimal; choose its precision.
+      6. Order matters. Company M's fact (250,572 lines, loaded half in date order): 3,491,676
+         bytes as written, 3,357,252 sorted by date, and the order_date_key chunk goes from 26,922
+         to 10,001. At S the fact is already near date order, so sorting gains little (360,175).
+      7. Where "ten times" holds. Order Details, 12.1 times (1,318,912 heap against 109,033): a
+         narrow table, 21 bytes of values a row and 28 bytes of row bookkeeping, so more than half
+         of the heap is not data at all. Company M's wide table, 13.3 times (57,671,680 against
+         4,337,244): the same names repeated on every line, dictionary-encoded. Not for Orders,
+         6.7 times (1,851,392 against 278,166): CreatedAt and UpdatedAt are nearly unique per row
+         and shrink least. Not for the facts: S 7.6, M 7.8. The title is true of the wide table
+         and of Order Details, for two different reasons.
+      8. Other engines, named, not measured: ClickHouse chooses codecs per column (LowCardinality
+         for the dictionary, Delta for timestamps); DuckDB picks a lightweight compression per
+         segment of its own files; PostgreSQL's columnar extensions do the same inside PostgreSQL.
+
+    THE DATA — WHICH, AND HOW. This episode needs a column file to show its point at all.
+    PostgreSQL is the row-store side, measured on its own tables (pg_relation_size, pg_column_size
+    per column). The columnar side is a Parquet file written from the same rows: PostgreSQL's
+    \copy to CSV, then DuckDB, the shortest way to turn a CSV into Parquet, given PostgreSQL's
+    column types (left to guess, it reads the amounts as DOUBLE and the file is a different
+    table). DuckDB is used as a file converter and footer reader only; no query runs on two
+    engines. ClickHouse is not installed and not needed. Tables: D5-S
+    fact_order_line, Company S Orders and Order Details (the curriculum's source); D5-M
+    fact_order_line and fact_order_line_wide for steps 6 and 7, because the wide table is built at
+    M and L only.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, S and D5-M); Parquet written with
+    DuckDB 1.4.5 from psql's \copy CSV, PostgreSQL's types, zstd unless stated:
+      - D5-S fact: 25,190 lines, 335 pages, 2,744,320 bytes; values 1,904,216; CSV 2,266,299;
+        Parquet 362,211 (1 row group), uncompressed 1,547,825, snappy 571,574, gzip 352,302,
+        sorted by date 360,175. Per column as in step 3; also unit_price 175,886 -> 40,782,
+        shipper_key 100,760 -> 4,258 (4 values), employee_key 100,760 -> 8,073 (9 values).
+        order_status lines: Shipped 24,536, Cancelled 440, Open 214.
+      - Order Details: 25,233 rows, 161 pages, 1,318,912 bytes; its five columns 529,332; CSV
+        643,403; Parquet 109,033 (UnitPrice 41,030, Quantity 21,318, ProductID 20,914, OrderID
+        17,528, Discount 7,135).
+      - Orders: 10,000 rows, 226 pages, 1,851,392 bytes; values 1,362,962; CSV 1,959,185; Parquet
+        278,166. UpdatedAt 80,000 -> 48,332 (9,949 distinct), CreatedAt 80,000 -> 42,791 (9,948),
+        Status 80,035 -> 578 (3).
+      - D5-M fact: 3,325 pages, 27,238,400 bytes; values 18,934,455; CSV 23,270,583; Parquet
+        3,491,676 (3 row groups), sorted 3,357,252. D5-M wide: 7,040 pages, 57,671,680 bytes;
+        values 46,237,712; CSV 50,142,905; Parquet 4,337,244.
+      - pg_column_size of a whole row changes with the query plan (Order Details: 1,160,154 when
+        summed alone, 1,084,458 beside a count(DISTINCT)); this brief sums single columns.
+      - default_toast_compression: pglz.
+      - Not measured: ClickHouse (not installed); the CPU each codec costs (no stopwatch); L.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Which codec, and what the codecs trade — 177,154 views over 3 questions.
+          "Spark SQL - difference between gzip vs snappy vs lzo compression formats" (73,867)
+          "Parquet vs ORC vs ORC with Snappy" (70,449)
+          "What are the compression types supported in parquet" (32,838)
+        HERE: step 4: stored by column with its encodings and no codec, the fact is 1,547,825
+        bytes; the codec then decides between 571,574 and 352,302.
+      - Column types and dictionary columns — 8,215 views over 2 questions.
+          "ClickHouse: Does it make sense to use LowCardinality fields on Uint8 used as Boolean?" (4,248)
+          "Why floating point representation are discouraged in ClickHouse tables?" (3,967)
+        HERE: step 3, order_status in 839 bytes; step 5, money as an exact decimal and the bytes
+        its precision costs.
+      Left out: what a column store is (the columnar storage episode); storage bills (Series 3,
+      cost and storage).
+
+    YOUR TURN. Tasks 1 and 2 in PostgreSQL (CloudBeaver or psql); tasks 3 and 4 on the file the
+    learner writes from the same rows. Each gives the result to expect, so the learner checks
+    themselves:
+      1. Order Details: pg_relation_size is 1,318,912 bytes (161 pages); the sum of
+         pg_column_size over its five columns is 529,332; 25,233 rows at 28 bytes of header and
+         pointer are 706,524. More than half the table is bookkeeping, not data.
+      2. On D5-S's fact_order_line, sum(pg_column_size(...)) and count(DISTINCT ...) per column:
+         order_status 201,758 bytes and 3 values; channel 170,114 and 4; order_date_key 100,760
+         and 1,817; order_id 100,760 and 9,988; product_key 100,760 and 322; net_amount 174,960
+         and 12,866. Rank the six by how far each will shrink, before task 3.
+      3. \copy the fact to CSV with a header (2,266,299 bytes), turn it into Parquet with DuckDB,
+         giving PostgreSQL's column types, zstd: 362,211 bytes. Read the chunks in the footer:
+         order_status 839, channel 6,087, order_date_key 12,738, order_id 17,654, product_key
+         29,294, net_amount 71,404. The learner who ranked net_amount last has the rule.
+      4. Write the same rows uncompressed, with snappy and with gzip: 1,547,825, 571,574 and
+         352,302 bytes, against zstd's 362,211.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:scanned
@@ -57,7 +163,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with the result to expect. */}
 
 TODO
 

@@ -8,6 +8,11 @@ relational datasets (why they exist, their numbers, which course uses which, the
 kept with the maintainers' planning notes: `.docs/plan-academy-datasets.md` in the project
 workspace. If you change a rule here, update that sheet too, and the other way round.
 
+**Engines (owner, 2026-12-29):** every course except Learn SQL runs on **PostgreSQL only**, so a figure a
+lesson quotes is a PostgreSQL figure. The DuckDB copy of scale S below serves Learn SQL, whose four series
+run on PostgreSQL and DuckDB side by side, the episodes that present DuckDB or use it as the best tool for
+the job (never as a second engine), and the specs not yet moved to PostgreSQL. CONTRIBUTING.md, "One engine: PostgreSQL".
+
 | tier | lives where | committed? |
 |---|---|---|
 | **1. Relational, shared across tracks** | `northwind/northwind.duckdb` (+ the PostgreSQL Northwind DataPallas ships); **Northwind Company**, installed by script, with scale S also as `northwind-co/northwind_co.duckdb` | Northwind: yes. Northwind Company: the scale-S DuckDB copy yes (koans and specs read it); every other scale **no — installed from a script** |
@@ -90,7 +95,7 @@ CourierConfirmations 173 · WebOrders 2,765. Identical on PostgreSQL and DuckDB 
 "Employees" went from 12 to 29 on 2026-09-26, before any lesson was published on it: operations and finance
 staff (six levels deep, for Learn SQL's recursive CTEs) and a planted reporting loop, added after the sales tree and on
 their own random streams, so employees 1 to 12 and every other table are unchanged. M and L
-are for timing, plans and volume: lessons quote figures from S only. **Until a lesson's spec asserts a figure on both PostgreSQL and DuckDB, do not
+are for timing, plans and volume: lessons quote figures from S only. **Until a lesson's spec asserts a figure on PostgreSQL (in Learn SQL: on PostgreSQL and DuckDB both), do not
 quote it.**
 
 **`northwind-co/northwind_co.duckdb`** is scale S exactly as the install script writes it on a DuckDB connection
@@ -211,7 +216,8 @@ be removed by dropping that schema.
 5. **Money is exact decimal** end to end (`BigDecimal`), never floating point, so totals match to
    the cent on every engine.
 6. **Checksums prove it.** Every install writes them; every course spec asserts them.
-7. **Every figure a lesson shows is asserted on both PostgreSQL and DuckDB** by that lesson's spec.
+7. **Every figure a lesson shows is asserted on PostgreSQL** by that lesson's spec, and in Learn SQL on
+   DuckDB too. Every other course runs on PostgreSQL only (owner, 2026-12-29).
 8. **A pattern a lesson teaches is planted on purpose**, with realistic noise around it, never left
    to chance or to a generation loop. The generator's comments name the lesson that needs it.
 

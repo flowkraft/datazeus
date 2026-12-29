@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series1/_35/PreAggregationKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                                (KEEP 'Materialized Views' IN THIS EPISODE, and why)
+      datasets/scripts/academy-northwind-co-dw-install.groovy   fact_order_line, fact_sales_target, dim_date
+      Learn SQL's views lesson                                  the published line that sends the reader here
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +27,109 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Warehousing Fundamentals (beginner) — "build a warehouse, load it, and prove it matches the source"
-      before:  ROLLUP, CUBE & GROUPING SETS — Subtotals the Standard Way
-      THIS:    Pre-Aggregation — Summary Tables and Materialized Views
-      after:   Time-Based Analysis — The Date Dimension Doing Real Work
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: build a summary of a fact at a coarser grain (an aggregate fact) with the shrunken
+    dimensions it needs, prove it answers its questions exactly as the detail does, measure what it
+    saves in pages or rows read, know which measures it can and cannot carry, and keep it current,
+    as a table you rebuild or as a materialized view you refresh.
+    TEACHES, in this order: the request that runs every morning over every line; the aggregate fact
+    (category x month) and its grain sentence; shrunken dimensions (a month dimension cut from
+    dim_date, the category dimension beside the product); proving equivalence before trusting it;
+    what it saves, counted; the measures that survive summarising (sums, counts of lines) and the
+    ones that do not (distinct counts, averages, order counts across categories), with the fix
+    (store the parts: sum and count, never the average); the summary is a copy, so it goes stale;
+    the materialized view: a summary the database rebuilds on REFRESH, and only then.
+    CORE: yes. This is where a beginner meets materialized views (the Learn SQL views lesson sends
+    them here).
+    BUILDS ON: the grain episode (additive and non-additive); the several fact tables episode (the
+    summary sits at the targets' grain); the loading episode (the 12 orders keyed after the
+    cutoff are tonight's load); Learn SQL's views lesson.
+    LEAVES OUT: incremental refresh, aggregating materialized views and projections (Series 2's
+    materialized views episode and Series 3's ClickHouse one); refresh on a schedule (ETL & Data
+    Pipelines); REFRESH CONCURRENTLY and its unique index (the PostgreSQL-as-a-warehouse episode);
+    automatic query rewrite to a summary (named in one line: some engines do it, PostgreSQL does not).
+
+    THE PLAN:
+      1. The situation: a morning report, revenue by category by month, run by a dozen people over all
+         25,190 lines, for a result of 480 rows that changes once a night.
+      2. The aggregate fact: one row per category per month, line_count, quantity, net_amount
+         summed from fact_order_line. 480 rows. Its grain sentence, said like any fact's. It sits at
+         fact_sales_target's grain, so actual against target becomes a join of two small tables.
+      3. Shrunken dimensions: the summary has no product or day, so it cannot join dim_product or
+         dim_date at their grain. dim_month (72 rows: year_month with year, quarter, month name,
+         fiscal year and quarter) is dim_date cut down to the month; dim_category (8 rows) is
+         dim_product's category. Same attribute values, so a report reads the same either way.
+      4. Prove it before using it: revenue by category by quarter from the detail and from the
+         summary, compared both ways with EXCEPT: 160 rows each, 0 differences.
+      5. What it saves, counted with EXPLAIN (ANALYZE, BUFFERS): revenue by category by quarter reads
+         fact_order_line's 335 pages and 25,190 rows over the detail (370 buffers with the two
+         dimensions), and the summary's 5 pages and 480 rows (22 buffers with dim_month and
+         dim_category).
+      6. What it cannot answer, each with a measured wrong number:
+         distinct customers in Q4 2024: 70 (71 customer keys: one customer changed version); the
+         monthly distinct counts add to 156;
+         orders in Q4 2024: 724; summing an order count kept per category gives 1,599, because an
+         order with lines in three categories is counted three times;
+         average line value 2024: the average of the monthly category averages is 598.36, the true
+         average 603.44. Store sum and count; divide at the end.
+         Rule: a summary carries what adds up. For the rest, keep the detail or store the parts.
+      7. It is a copy, so it is behind. Tonight's load adds the 12 orders keyed after the cutoff (43
+         lines). The detail's December 2024 becomes 395,971.04 over 665 lines; the summary still says
+         371,130.86 over 622.
+      8. The materialized view: the same summary written as a query the database stores and refreshes.
+         Created on PostgreSQL in CloudBeaver: 480 rows. After the 43 lines arrive it still says
+         371,130.86 / 622; after REFRESH MATERIALIZED VIEW it says 395,971.04 / 665. A view is
+         computed when read; a materialized view when refreshed. Someone has to run the refresh after
+         the load: that is the whole contract.
+      9. One line each, not taught: some engines rewrite queries to use a summary automatically;
+         semantic layers choose pre-aggregations for you (Series 2); incremental refresh is Series 2's.
+
+    THE DATA — WHICH, AND HOW. D5-S, northwind_co_dw_s, installed by DataPallas
+    (academy-northwind-co-dw-install); the 12 late orders from D1-S for step 7. The learner builds the
+    summary in a PostgreSQL schema of their own.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S), summaries built in a scratch
+    schema (the materialized view on a copy of the fact, so the late lines could be inserted):
+      - Summary 480 rows; dim_month 72; dim_category 8. Pages: fact_order_line 335 (the copy too),
+        summary 5, dim_month 1.
+      - Category x quarter: 160 rows each way, 0 differences. Read: detail 335 fact pages, 25,190
+        rows, 370 buffers in all; summary 5 pages, 480 rows, 22 buffers in all.
+      - Q4 2024: 70 customer ids, 71 customer keys, 156 summed monthly; 724 orders, 1,599 summed
+        over categories. 2024 average line: 598.36 average of averages, 603.44 true.
+      - Materialized view: 480 rows; December 2024 371,130.86 / 622 before REFRESH, 395,971.04 / 665
+        after, once the 43 late lines were inserted into the copy.
+      - D5-S verified on PostgreSQL 16.2, 2026-12-29: all 12 tables match their _dataset_info row
+        counts and SHA-256 checksums (academy-verify's canonical form, recomputed in SQL).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - A view, a materialized view and a table: what is the difference? — 937,262 views over 2
+        questions.
+          "What is the difference between Views and Materialized Views in Oracle?" (805,701)
+          "Materialized View vs. Tables: What are the advantages?" (131,561)
+        HERE: step 8: computed when read, against computed when refreshed; a summary table is the
+        same thing refreshed by your own INSERT.
+      - Keeping it up to date — 964,156 views over 5 questions.
+          "How to refresh materialized view in oracle" (546,624)
+          "How can I ensure that a materialized view is always up to date?" (154,466)
+          "Refresh a materialized view automatically using a rule or notify" (133,210)
+          "Create Materialized view which refresh records on daily" (75,620)
+          "Update materialized view when urderlying tables change" (54,236)
+        HERE: steps 7-8, the 43 lines the view did not see until REFRESH; scheduling it after the
+        load is ETL & Data Pipelines'.
+      Left out: "What is the difference between complete refresh and fast refresh in materialized
+      view?" (25,513) and "Is it possible to partially refresh a materialized view in PostgreSQL?"
+      (20,805): incremental refresh, Series 2's materialized views episode.
+
+    YOUR TURN, on PostgreSQL in CloudBeaver, in a schema of your own, each task with the result to
+    expect:
+      1. Build the category x month summary, as a table and again as a materialized view, and
+         dim_month: 480 rows and 72 rows. Revenue by category by quarter from it against the same
+         question over fact_order_line, compared with EXCEPT both ways: 160 rows each, 0 differences.
+      2. Run both under EXPLAIN (ANALYZE, BUFFERS): the detail scans fact_order_line's 335 pages and
+         25,190 rows (370 buffers in all), the summary its 5 pages and 480 rows (22 buffers in all).
+      3. Add order_count to the summary and sum it for Q4 2024: 1,599. Orders really placed in Q4
+         2024: 724. Explain the gap from the grain: an order with lines in three categories is
+         counted three times.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:equivalent
@@ -59,7 +152,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

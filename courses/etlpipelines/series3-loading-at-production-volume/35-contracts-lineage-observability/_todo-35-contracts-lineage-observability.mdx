@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series3/_35/ContractsLineageObservabilityKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6: the audit columns, _load_audit, _control, _rejects
+      datasets/scripts/academy-northwind-co-changes.groovy       D2: day 45's bad load, day 52's poison line, day 58's burst
+      datasets/scripts/academy-cubes.groovy                      the reports that read Company S (the lineage's far end)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +27,122 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Production Data Flow (advanced) — "load a star schema, track changes, and re-run a whole month"
-      before:  Idempotent MERGE at Scale — and the Vendor Differences That Break It
-      THIS:    Data Contracts, Lineage & Observability — Know What Broke, and Who Depends On It
-      after:   Bulk Loading & Parallelism — COPY, Partitions and Throughput
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: when a report is wrong, name the run and the file that produced the bad rows, every report
+    that read them, and the rule that should have stopped them; and keep, for every run, the record that
+    makes the next such question a query instead of an investigation.
+    TEACHES, in this order: audit columns on every landed row answer "which run produced this row?"
+    (Kimball's audit dimension is the same idea, kept as a dimension); a run's own record (records,
+    landed, rejected) and the signals read from it: volume, rejects, freshness, control totals; a batch can
+    pass every format check and still be wrong, which is what a contract is for; a contract is the
+    producer's promise, written as checks at the boundary, each with a decision (reject, quarantine,
+    warn); lineage is the list of readers per table and column, and it says who to warn and what to re-run.
+    Not core (the curriculum does not mark it core): a reader can run pipelines without it, and will
+    reach for it the first time a report is wrong and nobody can say why.
+    BUILDS ON: the row-counts-and-logging episode (the run record, first version), the staging episode
+    (landed raw, with metadata), the data-quality-gates episode (checks before landing), the errors-and-
+    dead-letters episode (where rejects go), the schema-drift episode, the change-data-capture episode
+    (offsets).
+    LEAVES OUT: monitoring systems, alerting and on-call (Data Ops); negotiating the contract with the team that owns the
+    source (named, not taught); re-running the bad day once found (the backfills episode).
+
+    THE PLAN:
+      1. The situation: February's sales report shows a status "shipped " next to Shipped, a customer ALPIX
+         that does not exist, a line with quantity -25, and order 10330 twice. Who loaded these, from what,
+         and who else has read them?
+      2. Audit columns, on every landed row of D6 (the landed copy of 90 days of D2): _op, _offset,
+         _batch_id, _source_file, _loaded_at. One query answers the trace: all four came in _batch_id
+         d2-day-045 from events-2025-02-14.jsonl; 10330 (customer ALPI1, a second create, offset 3240),
+         10338 (customer ALPIX, offset 3268), 10279 (status "shipped " with a trailing space, an update,
+         offset 3275), 10334 (product 32, quantity -25, beside two normal lines).
+      3. The run looked healthy. _load_audit for d2-day-045: 87 records, 87 landed, 0 rejected; daily
+         volume over the 90 days averages 69 (median 68, low 34, high 109). Every format check passed:
+         the rows are well-formed and wrong. That is the gap a contract fills.
+      4. The run record as observability. _load_audit holds 91 rows (the snapshot and 90 days): 6,204
+         records, 6,183 landed, 21 rejected. The two days that stand out: day 52, 77 / 76 / 1 (a line that is
+         not JSON), and day 58, 95 / 75 / 20 (_rejects: unknown op 5, unknown table 5, no row 5, no key 5).
+         Signals to compute from it: volume against the usual range, rejects above zero, freshness (did the
+         day arrive), and control totals.
+      5. Control totals: the source sends a _control row per day, at 02:00 the day after. 2025-02-14's
+         says 10 orders, 19 lines, 9,783.85 (it lands in d2-day-046, from events-2025-02-15.jsonl). Creates
+         landed for that day: 11 orders, 9,949.34. Control and landed disagree on 9 days in all (2025-01-24,
+         02-02, 02-07, 02-09, 02-10, 02-14, 02-15, 02-24, 02-28): every one is a re-sent or deleted order,
+         which is what control totals exist to show.
+      6. The contract: what the producer promises, written as checks where the data lands. On Orders
+         events: Status in (Open, Shipped, Cancelled) catches 10279; CustomerID exists, checked after the
+         day's customers have landed, catches 10338 (KEST5's order 10331 also lands before its customer,
+         in the same day's batch, and passes once the batch is checked as a whole);
+         Quantity > 0 catches 10334's line; one create per OrderID catches 10330. On WebOrders.Payload (the
+         JSON from the ELT episode): valid JSON (2 fail), qty a number (253 sent as text), unit_price a
+         number (293 sent as text with a decimal comma), ship_to present (111 missing, 34 null), at least
+         one item (6 empty). Each rule gets a decision and a reason: reject the line, quarantine the order,
+         or load and warn.
+      7. Lineage: the readers of each table and column, in Company S's own reports: Orders is read by the
+         customers and sales reports; Orders.Status is the sales report's "Order Status" grouping (so
+         "shipped " shows as its own status there); Order Details.Quantity is in the revenue of both (so the
+         -25 line lowers it); the warehouse report reads fact_order_line and the dimensions, so it sees day
+         45 only after the star load. Lineage says who to warn now and which loads to re-run after the
+         fix.
+      8. Tools, named not taught: dbt (model contracts and tests at the boundary, and the lineage graph it
+         draws from its own SQL; usual because the checks live next to the transforms), OpenLineage with
+         Marquez or DataHub (lineage collected from the runs themselves), Great Expectations and Soda
+         (checks as code), hosted observability services (usual when nobody wants to build step 4).
+
+    THE DATA — WHICH, AND HOW. D6 northwind_co_raw_s (academy-northwind-co-raw-install.groovy, SCALE=S,
+    THROUGH_DAY=90, the lesson's setup step): D2's 90 days landed with audit columns, plus _load_audit,
+    _control and _rejects. D1-S northwind_co_s.WebOrders (DataPallas's academy install) for the payload
+    contract. The report definitions are the academy's cubes (academy-cubes.groovy). Planted for this
+    lesson: day 45's bad load, day 52's poison line, day 58's reject burst, the re-sent orders.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S). D6 is built from D2, whose counts no
+    longer match the D2 figures file committed 2026-09-20; the day-45, day-52 and day-58 plants are the
+    ones to lean on:
+      - _load_audit: 91 rows, records 6,204, landed 6,183, rejected 21; days 1-90 records avg 69, median
+        68, min 34, max 109. d2-day-045 87/87/0; d2-day-052 77/76/1; d2-day-058 95/75/20.
+      - _rejects: 21; reasons on day 58: unknown op 5, unknown table 5, no row 5, no key 5; day 52: 1.
+      - Day 45 rows: Orders 10330 (ALPI1, c, offset 3240), 10338 (ALPIX, c, 3268), 10279 ("shipped ", u,
+        3275); Order Details 10334 products 60 (22), 32 (-25), 31 (27); all d2-day-045,
+        events-2025-02-14.jsonl.
+      - _control: 89 rows, 2025-01-01 to 2025-03-30; 2025-02-14: 10 orders, 19 lines, 9,783.85, landed in
+        d2-day-046; landed creates dated 2025-02-14: 11 orders, 9,949.34; 9 days disagree.
+      - WebOrders.Payload: 2,765 payloads; not JSON 2; qty as text 253; unit_price as text 293; ship_to
+        missing 111, null 34; empty items 6.
+      - Report definitions: customers reads Orders, Order Details, Customers; sales reads Order Details,
+        Products, Customers, Suppliers, Employees, Shippers, Categories, Orders (Status as "Order Status");
+        warehouse reads fact_order_line and dim_date, dim_customer, dim_product, dim_employee, dim_shipper,
+        dim_category; inventory and hr read neither Orders nor Order Details.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - What lineage is, and how to get it — 82,378 views over 4 questions.
+          "What are the differences between Data Lineage and Data Provenance?" (53,733)
+          "How to setup dbt UI for data lineage?" (19,957)
+          "Data Lineage in SQL Server" (6,333)
+          "In sql server, is there any way to check whether the schema change will impact on the stored
+           procs?" (2,355)
+        HERE: step 7: readers per table and column, then who to warn about day 45.
+      - Audit columns: what to keep, and whether to test them — 4,510 views over 3 questions.
+          "audit table vs. Type 2 Slowly Changing Dimension" (3,061)
+          "SQLAlchemy: Set audit columns prior to insert or update" (1,192)
+          "As a part of initial load testing or incremental load testing do we validate audit fields?" (257)
+        HERE: step 2, the four rows traced in one query.
+      - Reconciling a feed against what the source says it sent — 3,283 views over 2 questions.
+          "What data reconciliation techniques are available for validating Debezium CDC streams?" (2,926)
+          "Fact table reconciliation or verify" (357)
+        HERE: step 5, the 9 days.
+      Left out: data contracts are not asked about on Stack Overflow under that name (a title search for
+      "data contract", 2026-12-29, returns only WCF serialization questions); the episode teaches them from
+      the data, not from a confusion.
+
+    YOUR TURN, on PostgreSQL (psql or CloudBeaver), on northwind_co_raw_s:
+      1. Find the batch and file behind orders 10279, 10330, 10338 and line 10334/32. Expect d2-day-045 and
+         events-2025-02-14.jsonl for all four, and 0 rejects on that batch's _load_audit row.
+      2. From _load_audit, list the days with rejects. Expect day 52 (1) and day 58 (20); totals 6,204
+         records, 6,183 landed, 21 rejected.
+      3. Compare _control with the creates landed for each day. Expect 9 days that disagree; for
+         2025-02-14, 10 orders and 9,783.85 in _control against 11 and 9,949.34 landed.
+      4. Write the four Orders contract rules of step 6 and run them over day 45. Expect one failing row per
+         rule: 10279, 10338, 10334/32, 10330. Over all 90 days: 1, 3 (once each day's customers land
+         first), 1, 9 orders.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:diagnose
@@ -58,7 +165,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series4/_20/FactBeforeDimensionKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: section 3, new customers, fact-before-dimension, the customer that never arrives
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,30 +25,100 @@ published: false
     engines (Kafka, Flink, Beam) have courses of their own. If this episode starts
     teaching one of them, it has stopped being about pipeline correctness.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Streaming Pipelines (advanced) — "the same correctness, when the data never ends"
-      before:  Deduplication With State — One Customer, One Row, Within Seven Days
-      THIS:    The Fact That Arrived Before Its Dimension — Load Order You Do Not Control
-      after:   Dimension Lookups in Flight — Joining to a Table That Is Changing Under You
-    CORE.
-
-    ── THE SERIES RULE: NAME YOUR COUNTERPART ──────────────────────────────
-    Every episode here is a Series 1 or 2 episode ASKED AGAIN for data that never ends,
-    and the contrast IS the lesson — "you know this for batch; here is what changes".
-    The counterpart is named in the coverage notes below. An episode that cannot name
-    one does not belong in this series.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
+    GOAL: handle an order that names a customer the pipeline has not seen yet by choosing on purpose
+    between waiting for it, loading the order with a placeholder and correcting it later, or rejecting
+    it, and say in numbers what each choice costs on the same morning.
+    TEACHES, in this order: (1) in batch you load dimensions first and the question never comes up; in
+    a stream you do not control the order, and a fact before its dimension is normal, not an error.
+    (2) BUFFER WITH A TIMEOUT: hold the fact until the customer arrives, and the timeout decides who is
+    still waiting when it runs out. (3) PLACEHOLDER, THEN CORRECT: load the order now against a
+    stand-in customer and fill the stand-in in when the record comes. (4) REJECT: the simplest, and
+    the one that quietly loses revenue the source's own totals still count. (5) The customer that never
+    comes, which waiting cannot tell from a typo, and why the join type you pick in an engine has
+    already made this choice for you.
+    CORE / Not core: Not core (the series is the 0% of the header's curve).
+    BUILDS ON: COUNTERPART, the load-order episode (dimensions first, then facts); the late &
+    out-of-order episode, where the batch load met its first inferred member; the bad-records episode
+    in this series, which flagged order 10338 for ALPIX instead of rejecting it and handed it here.
+    LEAVES OUT: the unknown member as a design in the dimension, its key and its attributes (Data
+    Warehousing, late-arriving dimensions); an engine's join operators and their state (Apache Flink,
+    Streaming Joins); a fact whose dimension CHANGED rather than is missing (this series, the
+    dimension-lookups episode).
 
-    ── WHAT THIS LESSON SHOULD COVER (from curriculum.yaml) ────────────────
-     COUNTERPART: Series 2 · 35, Load Order — Dimensions First, Then Facts.
-     COVER: in batch you control the order and load dimensions first. In a stream YOU DO NOT
-     CONTROL THE ORDER, and a fact arriving before its dimension is normal rather than
-     exceptional. The three answers: buffer the fact and wait (bounded by a timeout), emit
-     with a placeholder and correct later, or reject. Each is a different wrong answer if
-     you pick it by accident.
-     THIS IS THE EPISODE A BATCH PERSON LEAST EXPECTS, and it is where the paradigm bites.
+    THE PLAN:
+      1. Open on the batch version: the nightly job loads Customers, then Orders, and every order
+         finds its customer. Then the stream, Wednesday 2025-02-12: order 10315 (Web, ship to Dublin,
+         3 lines, 1,764.79) arrives at 08:29:14 for customer RIVE2. Nobody has heard of RIVE2. At
+         10:37:19 the record arrives: Riverside Kitchen, Dublin, Retail. The order came first by
+         2 h 08 min 05 s. Nothing is wrong with either record; they simply reached the log in that
+         order.
+      2. The second one, Friday 2025-02-14: order 10331 (KEST5, 3 lines, 2,141.35) at 08:09:14,
+         Kestrel Traders' record at 08:40:05, 30 min 51 s later. Their next orders (10379 on 02-21,
+         10397 on 02-23) find the customer waiting; only the first order of a new customer races it.
+      3. Buffer with a timeout. A 30-minute buffer times out on both, KEST5 by 51 seconds. One hour
+         saves 10331 and still drops 10315. Three hours saves both, and 10315 sits unloaded for over
+         two hours. Show that the buffer turns a missing customer into a late order.
+      4. Placeholder, then correct. Load 10315 at once with customer RIVE2 and every attribute
+         unknown; at 10:37:19 fill the attributes in. The day's revenue is right from 08:29; a
+         revenue-by-segment report run in between puts 1,764.79 under "unknown". The correction
+         touches one order for each customer.
+      5. The customer that never arrives. UPLA8's orders do: 10410 (2025-02-25, 1,579.73) and 10479
+         (2025-03-06, 2,606.88), 4,186.61 in all, shipped to Antwerp, both shipped later. No
+         Customers event for UPLA8 ever reaches the log, and D6 lands its 4 Orders rows with no
+         customer. 10338 for ALPIX (one line, 43.34) looks exactly the same from inside the stream.
+         Waiting cannot tell a customer still to come from a typo; only a check against the
+         source's customer list can, and nothing installed holds UPLA8's record.
+      6. Reject, priced: the five orders that name an unknown customer at arrival are 10315, 10331,
+         10338, 10410 and 10479, 8,136.09 in all. The source's control records count every one of
+         them on its own day, so a reject strategy shows up the next morning as days that do not
+         reconcile (the reconciling episode).
+      7. One line on the tools: Flink, Spark and Kafka Streams all join a stream to a table, and the
+         usual stream-table join is either inner, which drops 10315 without a word, or left, which
+         emits it with nulls and never corrects it. Picking a join type is picking one of these three
+         answers; say which one you meant.
+
+    THE DATA — WHICH, AND HOW. D2, northwind_co_changes_s.event_log, Customers and Orders events with
+    their Order Details for the amounts; northwind_co_s.Customers (D1, 120 customers) is who exists
+    before the quarter. Planted by name in _plants: fact-before-dimension (RIVE2, KEST5),
+    dimension-never-arrives (UPLA8) and bad-unknown-customer (ALPIX).
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Customers creates in the log: 4. ELMFI 2025-01-19 15:42:03 (first order 10181 on 01-24),
+        RIVE2 2025-02-12 10:37:19, KEST5 2025-02-14 08:40:05, GOLD5 2025-02-21 10:29:07 (first order
+        10444 on 03-02). Only RIVE2 and KEST5 arrive after an order of theirs.
+      - Orders whose customer is in neither D1 nor an earlier Customers event when they arrive: 10315
+        RIVE2, 10331 KEST5, 10338 ALPIX, 10410 UPLA8, 10479 UPLA8.
+      - Their line value (first delivery of each Order Details create): 10315 1,764.79; 10331 2,141.35;
+        10338 43.34; 10410 1,579.73; 10479 2,606.88; total 8,136.09.
+      - Lost by buffer-then-reject: 30 min 8,136.09 (5 orders); 1 h 5,994.74 (4); 3 h 4,229.95 (3).
+      - D6 (northwind_co_raw_s): Orders rows for UPLA8 4, ALPIX 1, RIVE2 4, KEST5 4; Customers rows
+        for UPLA8 or ALPIX 0.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - A fact with no dimension row yet: null key, unknown member, or drop it? — 18,986 views over
+        4 questions.
+          "How to handle late arriving dimension and NULL business key in Kimball Data Mart?" (8,451)
+          "Fact table foreign keys null?" (8,280)
+          "Issue with inferred member using SSIS Dimension Merge SCD Component" (1,341)
+          "Null Foreign Keys in Fact Table" (914)
+        HERE: steps 3 to 6, the three answers priced on 10315 and UPLA8.
+      - The stream join that drops the fact without saying so — 318 views, 1 question.
+          "KStream-KTable Inner Join Lost Messages with Exactly Once Config" (318)
+        HERE: step 7.
+      Left out: "Late arriving fact - best way to deal with it" (554) is a late fact, not a missing
+      dimension: the event-time episode.
+
+    YOUR TURN, on PostgreSQL, each with the result to check against:
+      1. Run a 1-hour buffer over the log. Of the five orders with an unknown customer, how many get
+         their customer in time, and how long does 10315 wait for RIVE2? Expected: 1 (10331); 2 h 08 min
+         05 s.
+      2. Reject the orders of UPLA8, whose record never comes, and compare the quarter with the source's
+         control totals. Expected: 4,186.61 short (10410, 1,579.73 on 2025-02-25; 10479, 2,606.88 on
+         2025-03-06).
+      3. Run placeholder-then-correct over the whole log and count the corrections it makes and the
+         placeholders still open at the end. Expected: 2 corrections (10315 at 10:37:19 on 2025-02-12,
+         10331 at 08:40:05 on 2025-02-14); 2 customers still placeholders, UPLA8 and ALPIX, 3 orders.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:predict
@@ -72,7 +142,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

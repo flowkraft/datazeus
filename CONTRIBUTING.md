@@ -36,7 +36,7 @@ file cannot leak into anything:
   (`app/(marketing)/academy/…`), so a renamed file with no `published` line goes live on
   the next build. Add `published: false` to the front-matter while it is still a draft, and
   remove that line when the video is up.
-- **Koan:** write the koans, then move the file from `src/koans/_todo/<track>/…` into
+- **Koan (Learn SQL only):** write the koans, then move the file from `src/koans/_todo/<track>/…` into
   `src/koans/groovy/datazeus/<track>/…` at the same series/episode path. Check the `package`
   line matches its new folder.
 
@@ -48,11 +48,30 @@ classification pass got this wrong and promoted 31 briefs by mistake.
 
 ---
 
+## One engine: PostgreSQL
+
+Decided by the owner on 2026-12-29: every course except Learn SQL runs on **PostgreSQL only**. Write ANSI
+SQL where it comes naturally, because that is good practice, but never write, test or keep a DuckDB or
+ClickHouse twin of a lesson, and never quote a figure "on both engines". DuckDB or ClickHouse appears only in an
+episode that presents it, or where it is the best tool for the job (reading a Parquet file, say), and
+never as a second database engine beside PostgreSQL, the way Learn SQL uses it. Learn SQL is the one exception: its four series teach SQL itself on PostgreSQL
+and DuckDB side by side. Every `curriculum.yaml` repeats this in its header; an older line that says
+otherwise predates the rule, and the rule wins.
+
+## Koans and flashcards: Learn SQL only
+
+Decided by the owner on 2026-12-29: no koans and no Anki cards in any course except Learn SQL (Learn Python:
+none for now, still being decided). An episode's practice is its YOUR TURN: small tasks the learner runs, each
+with the expected result stated, so they check themselves without a test runner. Koan stubs and `koan:*` or
+`cards` values left in other courses predate the rule; write no koan or card for them.
+
+---
+
 ## The roadmap gate
 
 `zeus test` runs `mvn test` — **every `*Spec` under `src/verify`**, not just the roadmap one.
 That includes each published lesson's own spec, which re-runs its queries against a throwaway
-PostgreSQL and the bundled DuckDB, so a lesson whose numbers stopped being true fails here.
+PostgreSQL (a Learn SQL lesson's spec: and the bundled DuckDB too), so a lesson whose numbers stopped being true fails here.
 
 The roadmap one is `CurriculumSpec`, which checks every `courses/*/curriculum.yaml` against the
 rules its own header states: unique slugs, ascending `n`, every title has a hook, `short` fits

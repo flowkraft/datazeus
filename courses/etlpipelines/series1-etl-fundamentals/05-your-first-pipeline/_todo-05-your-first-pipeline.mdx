@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series1/_05/YourFirstPipelineKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-files-export.groovy   orders/: the daily files, their layouts, manifest.json
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +25,113 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · ETL Fundamentals (beginner) — "build a pipeline that loads data and is safe to run twice"
-      before:  Sources & Sinks — Files, APIs and Databases as Connections
-      THIS:    Your First Pipeline — Load a CSV into a Table
-      after:   Staging — Land Raw Before You Transform Anything
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: load ten days of the ERP's nightly order files into a table they created, and prove every row
+    arrived by reconciling it to Orders, the table the files were cut from.
+    TEACHES, in this order: a target table is a decision made before the load (names and types); a CSV
+    load has a contract (header, delimiter, quoting, how NULL is written) and the loader must be told
+    it; one value that does not fit its column stops the whole file; a load is finished only when it
+    is reconciled (rows, a money total, every key found in the source); loading the same file twice
+    is a question the load must have an answer to (this episode shows it; the idempotency episode
+    answers it).
+    CORE: yes. The first thing anyone does in this job, and every later load is this one with more.
+    BUILDS ON: the episode on what a pipeline is (extract, transform, load); Learn SQL Series 1
+    (CREATE TABLE, COUNT, SUM, a join).
+    LEAVES OUT: writing a file (the export episode, next); the days whose layout changes (Series 2's
+    schema drift episode); a second run that does not duplicate (the idempotency episode); casting
+    text that does not fit (the staging and types episodes); the import wizard's every option (it is
+    shown once, not taught); bulk-load speed (Series 3's bulk loading episode).
+
+    THE PLAN:
+      1. Open orders_2024-12-02.csv in a text editor: a header, 10 orders, comma-delimited, an empty
+         field where a value is missing (ShippedDate on every row: the export ran the night they were
+         keyed). Read the contract off the file before touching a tool: 13 columns, UTF-8, LF.
+      2. Create the target by hand, typed from what the file holds: OrderID integer primary key,
+         CustomerID varchar(5), the three dates as date, ShipVia integer, Freight numeric(19,4), the
+         rest text. Saying the key now is what step 6 leans on.
+      3. Load day 1 with COPY ... FROM ... (FORMAT csv, HEADER true): 10 rows. Then how it is done in
+         CloudBeaver, the SQL editor DataPallas ships: its import of a CSV into an existing table.
+         Same contract, typed into a dialog instead of a statement. Say once where the file must be:
+         COPY FROM 'file' reads the DATABASE SERVER's disk; from a client it is psql's \copy or the
+         editor's import.
+      4. Load days 2 to 10 (2024-12-03 to 2024-12-11): 71 rows in all, 4,764.40 of freight.
+      5. Reconcile, three ways, against Orders: rows (71 in the files, 71 in the table); every OrderID
+         found in Orders (71 of 71) with the same CustomerID, OrderDate and Freight (71 of 71); the
+         freight total (4,764.40 on both sides). Then the one difference that is NOT an error: all 71
+         say Status 'Open' with no ShippedDate in the files, and all 71 are 'Shipped' in Orders today.
+         A file is the source as it stood that night. Reconcile on what cannot change.
+      6. Load day 1 a second time. With the primary key: "duplicate key value violates unique
+         constraint", key (OrderID)=(9752), line 2, and nothing from that file is added (71 stays 71).
+         Without a key the same command adds 10 rows silently. One sentence: the idempotency episode
+         makes a second run correct instead of merely refused.
+      7. Peek at what is coming, one line: day 2024-12-25 into the same table fails with "extra data
+         after last expected column" on its first row (Channel was added and Freight now reads
+         "323,44"). The layout changed four times this month; Series 2's schema drift episode loads
+         those days.
+
+    THE DATA — WHICH, AND HOW. D4 at S (northwind_co_files_s/orders/): 30 daily files, 2024-12-02 to
+    2024-12-31, written by academy-files-export from D1-S Orders; the lesson's setup step writes them
+    (DataPallas install). Days 1 to 10 are layout v1, clean: this episode's files. D1-S Orders is the
+    reconciliation side. Nothing is planted in days 1 to 10; the four layout changes start on day 11.
+    The curriculum's reason says the files were exported and read back on DuckDB (2026-09-20); this
+    course is PostgreSQL only, so they are re-measured here, loaded with COPY into the typed table of
+    step 2. What changes in the lesson: nothing but the reader. The loader is COPY, \copy or
+    CloudBeaver's import, and the table's types are written by the learner before the load, not
+    guessed by a reader; the counts and totals are the same.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S), files read with COPY FROM STDIN:
+      - Rows per file, days 1 to 10: 10, 7, 5, 9, 6, 9, 3, 11, 8, 3 = 71. All 30 files: 247 (the
+        manifest says 247 too). Header of days 1 to 10: OrderID, CustomerID, EmployeeID, OrderDate,
+        RequiredDate, ShippedDate, ShipVia, Freight, ShipName, ShipCity, ShipCountry, Status,
+        DeliveryNotes.
+      - Loaded: 71 rows, SUM(Freight) 4,764.4000, 71 with no ShippedDate, 4 DeliveryNotes (9762, 9801,
+        9815, 9817), one with a comma: 9817 "Pallets only, no loose boxes.", quoted in the file.
+      - Against Orders: 71 of 71 OrderIDs found; CustomerID, OrderDate and Freight equal on 71; Status
+        equal on 0 (file 'Open', table 'Shipped'), ShippedDate equal on 0.
+      - Orders keyed (CreatedAt) on 2024-12-02 to 2024-12-11: 71, none of them keyed after its
+        OrderDate. Over all 30 days, 4 are (9816, 9823, 9826, 9871), each in the file of the day it was
+        keyed: the incremental loads episode uses them.
+      - Second load of day 1 with the key: ERROR duplicate key, Key ("OrderID")=(9752), COPY line 2;
+        the table stays at 71.
+      - Day 2024-12-25 into the v1 table: ERROR extra data after last expected column, line 2:
+        9939,OLIV2,7,2024-12-25,2025-01-08,,3,"323,44",Olive Foods,Madrid,Spain,Open,,Web.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - How to load a CSV into a PostgreSQL table at all: COPY, \copy, the header line — 1,765,945
+        views over 4 questions.
+          "How to import CSV file data into a PostgreSQL table" (1,278,063)
+          "How to copy from CSV file to PostgreSQL table with headers in CSV file?" (238,001)
+          "Postgres: \copy syntax" (125,680)
+          "In PostgreSQL, how to insert data with COPY command?" (124,201)
+        HERE: step 3. HEADER skips the first line; COPY FROM a path reads the server's disk, \copy and
+        the editor's import read yours.
+      - One value that does not fit stops the file; empty fields and NULL — 527,845 views over 4.
+          "PG COPY error: invalid input syntax for integer" (326,360)
+          "Invalid input syntax for type uuid: "" or "null" in PosgreSQL copy command" (97,569)
+          "Copy NULL values present in csv file to postgres" (69,530)
+          "Postgresql COPY empty string as NULL not work" (34,386)
+        HERE: steps 2 and 7. In CSV mode an unquoted empty field is NULL, so ShippedDate loads as NULL
+        on all 71; the day-25 row shows how one unexpected field stops the whole file.
+      - The file's columns are not the table's — 140,296 views over 2.
+          "Copy a few of the columns of a csv file into a table" (127,944)
+          "Postgres CSV COPY from/import is not respecting CSV headers" (12,352)
+        HERE: step 2. COPY matches by POSITION, not by header name; the table was built in the file's
+        order on purpose. Series 2's schema drift episode is where the order moves.
+      Left out: duplicate keys on a re-load ("To ignore duplicate keys during 'copy from' in
+      postgresql", the idempotency episode); MySQL and SQL Server imports (other engines, same idea);
+      Excel imports (the sources episode).
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), each with the result to expect:
+      1. Create the target and load the ten files of 2024-12-02 to 2024-12-11, with COPY or the
+         editor's import: 71 rows, SUM("Freight") 4,764.40, and 9817's note "Pallets only, no loose
+         boxes." in one field.
+      2. Reconcile to Orders: the anti-join on OrderID returns 0 rows; CustomerID, OrderDate and Freight
+         agree on 71 of 71; Status agrees on 0 (the files say Open, Orders says Shipped).
+      3. Load 2024-12-02 a second time into the keyed table: duplicate key (OrderID)=(9752), and the
+         table stays at 71. Load 2024-12-11 a second time into a copy WITHOUT a key: 74 rows, and GROUP
+         BY "OrderID" HAVING COUNT(*) > 1 returns that day's 3 orders.
+      4. Load 2024-12-25 into the same table: "extra data after last expected column" on its first row,
+         order 9939.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
@@ -59,7 +154,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

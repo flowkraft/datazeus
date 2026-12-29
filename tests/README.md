@@ -20,8 +20,8 @@ schema. With `PGHOST` set, it expects the dataset already installed in that Post
 Northwind via DataPallas ▸ Apps / Starter Packs ▸ Northwind DB (PostgreSQL) ▸ Start, Northwind
 Company is installed by DataPallas itself, into the database `northwind_co`, when that same
 Northwind PostgreSQL starts; each dataset finds its own database. A dataset that carries
-`_dataset_info` (Northwind Company) is re-checksummed on BOTH engines before a single figure is
-asserted, so a spec can never pass on data that is not the lessons' data.
+`_dataset_info` (Northwind Company) is re-checksummed on every engine the spec runs on (PostgreSQL; in Learn SQL,
+DuckDB too) before a single figure is asserted, so a spec can never pass on data that is not the lessons' data.
 
 ## Two source roots, two jobs
 - **`src/verify/` — `*Spec.groovy` — the publish GATE.** Real answers baked in; tests

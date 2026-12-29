@@ -1,5 +1,5 @@
 ---
-title: "The Semantic Layer — Dimensions, Measures and Hierarchies, Declared Once"
+title: "The Semantic Layer — Metrics Declared Once, and Where the Definition Should Live"
 description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
 topic: "learn-data-warehousing"
 tags: []
@@ -15,8 +15,14 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series2/_20/OlapCubesKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the header box "CUBES: THE CONCEPT IS GENERAL, THE DEMO IS
+                                                DATAPALLAS", and the comment ABOVE this episode (the merge,
+                                                the four places, the deciding question, MOLAP/ROLAP, no MDX)
+      content/docs/semantic-layer/index.mdx          what a cube is in DataPallas, and when NOT to use one
+      content/docs/semantic-layer/dsl-reference.mdx  the five parts, with the current syntax: table,
+                                                     label, dimension('Name') { }, ${table}, primaryKey
+      content/docs/semantic-layer/quickstart.mdx     a working cube in five minutes
+      (those three are the DataPallas site's docs, not the DataZeus tree)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,21 +31,128 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Columnar Engines & Cubes (intermediate) — "make queries fast with columnar engines and cubes"
-      before:  Partitioning, Sort Keys & Data Skipping — Read Less, Answer Sooner
-      THIS:    OLAP Cubes — Dimensions, Measures and Hierarchies, Declared Once
-      after:   The Northwind Cubes — Sales, Inventory, Customers, Warehouse
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: declare a company's metrics once (dimensions, measures, joins, segments, hierarchies) so
+    every consumer gets the same number, and decide where that declaration should live by asking
+    how many things need to agree.
+    TEACHES, in this order: the same word, "revenue", gives different correct numbers because the
+    definitions differ; a semantic layer names each metric once, in one reviewed place, and every
+    consumer asks for it by name; the five parts of a declaration, demonstrated in DataPallas's
+    Cube DSL (dimensions, named the way the business talks; measures; joins, so nobody retypes
+    the keys; segments, named filters; hierarchies, the drill path); a cube used to be a file
+    (MOLAP), and today it is a definition that generates SQL, stored nowhere, never rebuilt; the
+    four places a metric definition can live and the honest trade of each; the deciding
+    question, "how many things need to agree?".
+    CORE: yes. MERGED 2026-12-29 (owner) with the former episode on kinds of semantic layer: what a
+    semantic layer is and where its definition lives are one lesson. Reading cubes somebody else
+    built and querying one follow, and are not core.
+    BUILDS ON: Series 1's star from the query side (dimensions and facts), its four analytical
+    moves (slice, dice, roll-up, drill-down: a hierarchy is the drill path), its pre-aggregation
+    episode (the summary table the MOLAP paragraph points back to); Series 1's grain episode.
+    LEAVES OUT: writing a metric as code in a dbt project (Transforming Data with dbt); the business
+    agreeing what a metric means, and dashboards on it (BI & Data Visualization); reading a cube
+    somebody else wrote (the next episode); picking fields and reading the generated SQL, the
+    double count included (the episode on querying a cube); MDX, not taught anywhere: it is SSAS
+    and Mondrian's language and none of the four places speaks it.
+
+    THE PLAN
+      1. Monday morning, four numbers for "2024 revenue" from four colleagues, every one from
+         correct SQL on Company S: 3,628,572.55 as ordered, every status (2,398 orders, 6,015
+         lines); 3,565,756.10 net of cancelled orders (2,358); 3,414,196.96 shipped only (2,253);
+         3,190,372.69 invoiced, by invoice date (2,103 invoices). The star's net_amount for 2024
+         gives a fifth, 3,603,733.62 (2,386 orders, 5,972 lines). The disagreement is in the
+         definitions, not the arithmetic.
+      2. Why invoiced is lower, from the data: invoices exist only for orders with a recorded ship
+         date. 188 shipped orders have no ShippedDate (the courier outage planted in Company S)
+         and exactly those 188 have no invoice; 281 invoices are unpaid.
+      3. The idea, true anywhere: name each metric once, in one reviewed place; consumers ask for
+         "Revenue" or "Net Revenue" by name, and the layer writes the SQL.
+      4. The five parts, declared on Company S in DataPallas's Cube DSL (dsl-reference.mdx syntax):
+         table "northwind_co_s"."Orders"; joins to Customers (manyToOne), Order Details
+         (oneToMany), Products and Categories (manyToOne, via the table before them). Dimensions:
+         OrderID with primaryKey true, OrderDate (time), Status, Channel, Segment, Country, City,
+         Category, Product. Measures: Revenue, sum of UnitPrice x Quantity x (1 - Discount) over
+         Order Details; NetRevenue, the same with where Status <> 'Cancelled'; Orders, a count.
+         Segments: NotCancelled; Last30Days, relative to 2024-12-31 (OrderDate from 2024-12-02:
+         249 orders). Hierarchies: Geography, Country > City (21 countries, 58 country/city pairs
+         as stored); Products, Category > Product (8 categories x 10 products).
+      5. Check the cube against hand SQL: Revenue for 2024 = 3,628,572.55; NetRevenue =
+         3,565,756.10; the 62,816.45 between them is the 40 cancelled orders of 2024. A cube that
+         does not reproduce a hand-written number is not finished.
+      6. A cube used to be a file. MOLAP pre-computed the numbers into a proprietary structure
+         rebuilt overnight; ROLAP computed them from the tables on demand; HOLAP split the
+         difference. The cube just written is ROLAP and then some: a definition that generates
+         SQL, stored nowhere, never rebuilt. Where speed is needed, the materialized views
+         episode and Series 3's aggregating views do the pre-computing.
+      7. Where the definition lives, four places and the trade of each: in the BI tool (a Looker
+         model, a Power BI dataset, a Tableau data source: closest to the user, trapped in it);
+         standalone, headless (Cube.dev, DataPallas: one definition for every consumer, one more
+         component to run); in the transformation project (dbt's: reviewed in code beside the
+         models, needs a consumer that can call it); in the warehouse (a view: fewest moving parts,
+         least portable).
+      8. The disagreement made real: the learner writes "revenue" as a view in their own schema,
+         net of cancelled, while the BI-tool definition sums every status: 3,565,756.10 against
+         3,628,572.55, two places, two answers.
+      9. The deciding question, one line to take away: how many things need to agree? One BI tool
+         and nothing else: its own model is right and cheaper. A dashboard, a scheduled report, an
+         embedded widget and an AI question (DataPallas's own situation, and worth saying so): the
+         definition has to live outside all four.
+
+    THE DATA — WHICH, AND HOW. D1, Company S in the PostgreSQL install: Orders (Status, Channel,
+    OrderDate, ShippedDate), Order Details, Customers (Segment, Country, City), Products,
+    Categories, Invoices. S is enough: volume is not the point. Nothing planted for this lesson;
+    the courier outage (NULL ShippedDate) and the cancelled orders are Company S's own.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - 2024 candidates as in step 1; star (D5-S) net_amount not cancelled: 3,540,917.15.
+      - 2024 orders by status: Shipped 2,253, Cancelled 40, Open 105; 178 of 2024's shipped orders
+        have no ShippedDate.
+      - Invoices: 9,532 (2020-01-04 to 2024-12-29), 281 unpaid; invoices of 2024-dated orders
+        3,156,878.38 (2,075). 188 shipped orders without ShippedDate = the 188 without invoice.
+      - Customers: 120; Segment Retail 46, Wholesale 39, Restaurant 35; 21 countries; 58
+        (country, city) pairs as stored. Products 80 in 8 categories.
+      - Last 30 days to 2024-12-31 (from 2024-12-02): 249 orders; calendar December 2024: 254.
+      - Not measured: DataPallas itself (the cube is not loaded or run in this brief; its numbers
+        are the hand SQL's, which the cube must reproduce).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - What a cube is, beside a warehouse and plain SQL — 137,352 views over 4 questions.
+          "Data Warehouse vs. OLAP Cube?" (61,031)
+          "What are Measures and Dimensions in Cubes" (42,898)
+          "What is Multi Dimension OLAP CUBE and give example cube with more than 3 dimensions" (24,687)
+          "Why use ROLAP instead of plain MySQL?" (8,736)
+        HERE: steps 3 to 5; the cube sits on the warehouse and writes its SQL.
+      - The cube as a file that must be processed — 7,807 views over 3 questions.
+          "Offline OLAP cube file format" (4,011)
+          "When do i need to process a cube?" (2,152)
+          "Simple MOLAP solution" (1,644)
+        HERE: step 6. Never: nothing is stored to process.
+      - Hierarchies against levels — 13,331 views over 1 question.
+          "Difference between hierarchy and levels" (13,331)
+        HERE: step 4, Geography with the levels Country and City.
+      Where a metric definition should live has no question of weight in the survey (its
+      semantic-layer area is mostly tool errors); the lesson's step 9 stands without one.
+      Left out: OLTP against OLAP (309,546): the track's opening episode. Additive and
+      non-additive measures (55,158): the next episode reads one on the HR cube, and Data Modeling
+      owns the idea. Join paths and double counting in a cube: the next two episodes.
+
+    YOUR TURN. Tasks 1 and 2 in PostgreSQL (CloudBeaver or psql) on Company S; tasks 3 and 4 in
+    the cube, checked against PostgreSQL. Each gives the result to expect, so the learner checks
+    themselves:
+      1. The four 2024 figures from step 1, each from its own SQL: as ordered, every status,
+         3,628,572.55; net of cancelled orders 3,565,756.10; shipped only 3,414,196.96; invoiced,
+         by invoice date, 3,190,372.69. Name the definition behind each.
+      2. Why invoiced is lower: the shipped orders with no ShippedDate are 188, and they are
+         exactly the 188 orders with no invoice; 281 invoices are unpaid.
+      3. Complete the cube of step 4 (the Revenue measure's sql and the NotCancelled segment's
+         where) and ask it for 2024: Revenue 3,628,572.55, with the segment 3,565,756.10, each
+         equal to the hand query of task 1. A different number means the cube is not finished.
+      4. Add a measure InvoicedRevenue on Invoices.Amount, by invoice date: 3,190,372.69 for 2024.
+         It can never equal Revenue on this data: the 188 orders of task 2 have no invoice.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:complete
+      koan:choose
       cube
       koan file: tests/src/koans/groovy/datazeus/datawarehousing/series2/_20/OlapCubesKoans.groovy
    ========================================================================== */}
@@ -59,7 +172,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with the result to expect. */}
 
 TODO
 

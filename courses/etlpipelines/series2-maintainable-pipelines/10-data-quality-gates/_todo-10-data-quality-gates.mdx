@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_10/DataQualityGatesKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-install.groovy   the Speedy Express outage and its noise
+      datasets/scripts/academy-northwind-co-changes.groovy   D2, and day 45's planted bad load (its _plants table)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +26,122 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  Parameterized & Reusable Jobs — One Script, Many Tables
-      THIS:    Data Quality Gates — Nulls, Ranges and Referential Gaps, Before They Land
-      after:   Deduplication & Conformance — One Customer, One Row
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: put a gate in front of the load that checks the values of each batch (nulls that must not
+    be null, ranges, keys that must exist, keys that must be unique, values from a fixed list),
+    decide per check whether it flags the row, holds the row back or stops the run, and have it
+    catch a planted outage on its first night and a planted bad load on its first day.
+    TEACHES, in this order:
+      - A NULL is a fact about the data, not an error. Some columns may be empty (Customers.Region
+        outside three countries); some may not, given another column (a Shipped order has a
+        ShippedDate). The rule is written down per column, from what the business says.
+      - The kinds of check: not-null (conditional), range, referential (the key exists), unique,
+        domain (one of a fixed list). Each is one query over the incoming batch.
+      - Severity: flag the row, hold the row back, or stop the run. A single odd row and a pattern
+        across nights are different signals and get different rules.
+      - Where it sits: before the rows land in the target, and after the schema drift check (shape
+        first, then values).
+      - What a gate cannot see on its own: a redelivered event is not a duplicate key.
+    CORE: every later episode in this series assumes bad rows are caught before they land.
+    BUILDS ON: the schema drift episode (shape before values), ETL Fundamentals' data profiling episode
+    (the profile is where these rules come from) and its row counts and logging episode.
+    LEAVES OUT: testing the pipeline's CODE (the testing episode, next: a gate checks the data at
+    runtime, a test checks the code before it runs); where held-back rows go and how they are
+    replayed (the errors, retries and dead letters episode); duplicates that are the same customer
+    under two spellings (the deduplication episode).
+
+    THE PLAN:
+      1. The outage nobody saw. Company S: 9,720 orders say Shipped; 188 of them have no
+         ShippedDate, and none of the 188 has an invoice. 187 are Speedy Express (of 7,295 shipped
+         by Speedy), 1 is United Package (order 4945), 0 Federal Shipping, 0 Northern Freight
+         Lines. The lesson states the cause in one sentence: for 26 weeks from 2024-03-04, a fifth
+         of Speedy Express ship dates were never recorded (177 of 799 shipped orders, 22%), and
+         CourierConfirmations proves 164 of those 177 left the warehouse.
+      2. The conditional not-null rule: Status = 'Shipped' requires ShippedDate. Run as a gate on
+         each night's batch, it fires first on 2024-03-05 for order 8000, then 8006 (03-06), 8011
+         and 8018 (03-07). That is the first night. In the two weeks before the outage, Speedy
+         shipped 34 and 28 orders with 0 missing dates; in the week of 2024-03-04, 8 of 32.
+      3. The same rule fired before, on noise: 11 single orders across five years (268 on
+         2020-03-01, 1379, 1615, 2175, 2721, 4325, 4945, 5193, 5539, 6302, 9449 on 2024-10-29),
+         never two within 7 days. A weekly percentage does not separate them: one noise week
+         reaches 33.3% (few orders that week), while the outage weeks run from 9.7% to 44.4%.
+         Severity by pattern does: hold back each such row (row level), and stop the run when 2
+         or more arrive within 7 days. That rule trips on 2024-03-06 and never on the noise.
+      4. The legitimate NULL beside it: Customers.Region is NULL on 105 of 120 customers and filled
+         only for Brazil, Canada and USA. A gate that fails on it would fail every night; the
+         rule is "Region required where the country has regions", or no rule at all.
+      5. Range and referential checks find nothing in S, and the lesson says so with the numbers:
+         Quantity 4 to 186, UnitPrice from 6, Discount 0 to 0.15, and 0 orphans (Order Details to
+         Orders, Orders to Customers, Order Details to Products, Invoices to Orders, Orders to
+         Employees). A gate that has never fired is not proof it works: it needs a bad day.
+      6. The bad day: D2, the change log, arrival day 45 (2025-02-14), surrounded by normal days.
+         The day's batch: 10 new orders, 12 order updates, 18 new lines, 1 new customer (KEST5).
+         Exactly four rows fail a check (10338's one line is held back with its order; the other
+         36 of the day's 41 order, line and customer rows pass):
+           duplicate key   order 10330 created again (ALPI1, EDI, 11:20) although it was created
+                           on 2025-02-13 17:34 for GOLDE
+           range           order 10334, product 32, Quantity -25 at 36.30
+           referential     order 10338 for customer ALPIX, which exists nowhere (1 line, product 64)
+           domain          order 10279 updated to Status 'shipped ' (lower case, trailing space);
+                           its OrderStatusHistory row says 'Shipped'
+         KEST5's first order (10331) arrived at 08:09, the customer at 08:40: checked after the
+         day's customers are in, it passes. Checked row by row in arrival order, it would not;
+         the load order episode is about exactly that.
+      7. Days 1 to 44 through the same gate: nothing held back on any range, referential or domain
+         check. The uniqueness check needs one more idea: order 10178 arrived twice on day 24
+         (2025-01-24) with the same event_id and new offsets. That is a redelivery, harmless to an
+         idempotent load; 10330 is a different event with the same key. The gate compares the
+         event, not just the key.
+      8. Tools, named and not taught: Great Expectations made "expectations" over a batch a
+         shared vocabulary in Python; dbt tests put not_null, unique and relationships next to
+         the models; Soda writes the checks as configuration. All three run the queries of steps
+         2 to 6; deciding the severity is still yours.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s), installed by DataPallas: Orders (Status,
+    ShippedDate, ShipVia), Invoices, CourierConfirmations, Customers.Region. D2 (northwind_co_changes_s,
+    table event_log, one JSON record per event; arrival day N is 2024-12-31 + N), installed with
+    the datasets; its _plants table names the day-45 rows.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Status: Shipped 9,720 (188 without ShippedDate), Open 105, Cancelled 175.
+      - Shipped without ShippedDate by shipper: Speedy Express 187 of 7,295, United Package 1 of
+        1,115, Federal Shipping 0 of 809, Northern Freight Lines 0 of 501.
+      - Window 2024-03-04 to 2024-08-30: 177 of 799 Speedy shipped orders, over 118 nights, at most
+        4 a night; every one of the 26 weeks has some. The 188 fall on 129 nights: 118 inside the
+        window, 11 outside (1 each). Invoices for the 188: 0. CourierConfirmations: 164.
+      - Customers.Region NULL on 105 of 120.
+      - S ranges: Quantity 4 to 186, UnitPrice min 6, Discount 0 to 0.15; orphans 0 on the five
+        joins in step 5.
+      - D2 day 45: the four rows of step 6, as _plants names them. Before day 45:
+        0 negative quantities, 0 unknown statuses, 0 unknown customers, 1 duplicate create key
+        (10330, on day 45 itself), and redeliveries of 10178 on day 24 and of an update to 10240
+        on day 38.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - What checks to write and where they go — 23,234 views over 4 questions.
+          "SQL performing data quality checks" (8,624)
+          "Design a data quality check application in Python" (8,045)
+          "Implementing Data Quality checks in PySpark-SQL" (3,284)
+          "How do you implement Data Quality & Validation rules in a data warehouse?" (3,281)
+        HERE: steps 2, 5 and 6; each check is one query over the batch, before the load.
+      - One bad row decides the whole batch, or bad rows vanish — 15,914 views over 4 questions.
+          "Great Expectations expect column to contain only integers fails for all rows when only one is bad" (9,190)
+          "Great Expectations custom expectation not ignoring nulls as requested" (2,701)
+          "Using Python Great Expectations to remove invalid data" (2,388)
+          "Delta live tables data quality checks -Retain failed records" (1,635)
+        HERE: step 3 (severity: the row, or the run) and step 6 (4 rows fail, 36 of 41 pass).
+      Left out: where held-back rows are kept and replayed (the errors, retries and dead letters episode).
+
+    YOUR TURN (in PostgreSQL, CloudBeaver or psql, on the installed datasets; expected results
+    measured):
+      1. Count Shipped orders with no ShippedDate per shipper. Expect Speedy Express 187, United
+         Package 1, Federal Shipping 0, Northern Freight Lines 0.
+      2. Find the first such order dated in 2024. Expect order 8000, 2024-03-05; then 8006 and 8011.
+      3. Count Customers.Region NULLs and the countries where it is filled. Expect 105 of 120 NULL;
+         filled only for Brazil, Canada and USA.
+      4. In the change log, arrival day 45 (2025-02-14): find the order line with a negative
+         Quantity and the new order whose CustomerID is in neither Customers nor that day's new
+         customers. Expect order 10334, product 32, -25; and order 10338, ALPIX.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:diagnose
@@ -59,7 +164,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

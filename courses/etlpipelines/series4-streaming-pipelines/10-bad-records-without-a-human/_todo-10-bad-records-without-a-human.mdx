@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series4/_10/BadRecordsWithoutAHumanKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: section 3, the poison line and the reject burst
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6 and its _rejects: the reasons the learner's dead letters must match
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,31 +26,112 @@ published: false
     engines (Kafka, Flink, Beam) have courses of their own. If this episode starts
     teaching one of them, it has stopped being about pipeline correctness.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Streaming Pipelines (advanced) — "the same correctness, when the data never ends"
-      before:  Staging in a Stream — The Log Is Your Raw Layer, and It Expires
-      THIS:    Bad Records Without a Human — Quarantine Instead of Stopping the Pipeline
-      after:   Deduplication With State — One Customer, One Row, Within Seven Days
-    CORE.
-
-    ── THE SERIES RULE: NAME YOUR COUNTERPART ──────────────────────────────
-    Every episode here is a Series 1 or 2 episode ASKED AGAIN for data that never ends,
-    and the contrast IS the lesson — "you know this for batch; here is what changes".
-    The counterpart is named in the coverage notes below. An episode that cannot name
-    one does not belong in this series.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
+    GOAL: keep a stream running past records it cannot use, by putting each one aside with the reason
+    and its offset, alarm on the share of rejects in a window instead of on any one record, and recognise
+    the consumer that silently stopped on a single bad line.
+    TEACHES, in this order: (1) in batch a bad row fails the job and a human looks in the morning; in a
+    stream there is no job to fail and no morning, so the pipeline decides alone, at 3am, forever. (2) THE
+    FAILURE: one poison record that stops the consumer, so lag grows all night and nothing is processed,
+    the streaming twin of a failed batch, but silent. (3) QUARANTINE INSTEAD OF STOPPING: a dead-letter
+    store holding the record as received, why it was rejected and where it was (offset), then on to the
+    next. (4) Two kinds of bad: records that cannot be used at all (not JSON, no key, unknown op or table,
+    no row) and records that apply cleanly but are wrong (the day-45 load); the same quarantine, a
+    different reason, and one of them must not be rejected at all. (5) A gate on the PROPORTION rejected
+    in a window, and the window size deciding what that gate can see.
+    CORE / Not core: Not core (the series is the 0% of the header's curve).
+    BUILDS ON: COUNTERPART, the quality-gates episode (nulls, ranges and referential gaps before they
+    land) and the dead-letters episode (fail without losing rows); the staging episode in this series,
+    because a dead letter is only useful while the raw record can still be re-read.
+    LEAVES OUT: retries and back-off for a target that is down (the dead-letters episode: here nothing is
+    down, the record itself is bad); paging a human (Data Ops, alerting and on-call); a product's
+    error-tolerance settings (Apache Kafka, consumer lag and poison records); the hand-typed 'shipped '
+    status of order 10279 on day 45 (Transforming Data with dbt, accepted-values tests); the unknown
+    customer as a timing problem (this series, the fact-before-dimension episode).
 
-    ── WHAT THIS LESSON SHOULD COVER (from curriculum.yaml) ────────────────
-     COUNTERPART: Series 2 · 10 (Data Quality Gates) and 2 · 25 (Errors, Retries & Dead
-     Letters).
-     COVER: in batch a bad row fails the job and a human looks at it in the morning. In a
-     stream there is no job to fail and no morning — the pipeline must decide alone, at 3am,
-     forever. QUARANTINE INSTEAD OF STOPPING: a dead-letter topic, the record plus why it
-     was rejected, and a gate on the PROPORTION rejected rather than on any single record.
-     THE FAILURE: one poison record that stops the consumer, so lag grows all night and
-     nothing is processed — the streaming equivalent of a failed batch, but silent.
+    THE PLAN:
+      1. Open on the batch version: the nightly load meets one bad row, fails, and somebody reads the log
+         at 08:00. Then the stream. Friday 2025-02-21 13:57:12, offset 3721: a truncated line, the first
+         60% of event E0003690 (order 10381 for VALLE), which cannot be parsed. The intact E0003690
+         follows at offset 3722, one second later.
+      2. The consumer that stops on it, retrying 3721 forever: by midnight it is 46 records behind; by
+         08:00 Saturday 47, because the night is quiet. The count barely moves while the time behind
+         grows to 18 hours, which is why a lag counted only in records looks healthy overnight. Six
+         order creates, 10381 among them, wait unprocessed by 08:00; left alone it would be 2,484
+         records behind at the end of the log. The process is alive the whole time; nothing raises.
+      3. Quarantine: on a parse failure write (offset, arrival_time, the raw line, reason) to a
+         dead-letter table and commit past it. The consumer reaches 3722 and order 10381 loads as if
+         nothing happened. Note what the data shows: the poison line is a damaged copy of a record that
+         arrives intact, so the dead letter loses nothing, and a "repair" that salvaged the fragment would
+         load 10381 twice (the deduplication episode's problem).
+      4. The burst, Thursday 2025-02-27, 14:00 to 14:20, arrival day 58: R000001 to R000020, every
+         fourth one wrong the same way: 5 with no key (OrderID null), 5 with op "x", 5 for table "Ordrs",
+         5 creates with no row. One at a time each is unremarkable. The reason codes the learner writes
+         must reproduce D6's _rejects: no key 5, no row 5, unknown op 5, unknown table 5, not JSON 1.
+      5. Records that apply cleanly and are wrong, day 45 (Friday 2025-02-14), one row each:
+         a second create for OrderID 10330 (customer ALPI1, channel EDI, 11:20; the real 10330 for GOLDE
+         arrived 2025-02-13 17:34) -> quarantine, reason "duplicate key";
+         order 10334 (RIVER), a line for product 32 with Quantity -25 at 36.30 (the order is cancelled the
+         next morning at 09:30) -> quarantine the line, reason "negative quantity";
+         order 10338 for customer ALPIX, which does not exist (one line, product 64, 4 x 12.04) -> do NOT
+         quarantine on this alone: at arrival time five orders name a customer nobody has seen yet, and
+         two of them (RIVE2, KEST5) are real customers whose record comes later. Flag it and hand it to
+         the fact-before-dimension episode. Over the whole log the duplicate-key check fires only on
+         10330 and the negative-quantity check only on 10334's line.
+      6. The gate, on a proportion. Rejected share per hour: 1 of 13 (7.7%) at 13:00 on 2025-02-21, 20 of
+         24 (83.3%) at 14:00 on 2025-02-27, zero in every other hour. Per arrival day: 1 of 77 (1.3%) on
+         day 52, 20 of 95 (21.1%) on day 58, zero on the other 88. A 5% gate per hour fires on the single
+         poison line too, because at Company S a busy hour holds a dozen records or so; the same gate per
+         day fires only on the burst. The denominator decides what the alarm can see.
+      7. One line on the tools: Kafka Connect's dead-letter topic became the usual answer because it
+         needs no code, and engines such as Flink and Spark do the same with a side output; what to put
+         in the record and when to alarm is the part they leave to you.
+
+    THE DATA — WHICH, AND HOW. D2, northwind_co_changes_s.event_log, and D6's
+    northwind_co_raw_s._rejects (reason, line, _offset, _batch_id) as the reference the learner's
+    dead-letter table is checked against; D6 is installed by the lesson (academy-northwind-co-raw-install,
+    THROUGH_DAY=90). Planted for this lesson, by name in _plants: poison (offset 3721, day 52),
+    reject-burst (day 58, event_id R*), and day 45's bad-duplicate-order-id, bad-negative-quantity,
+    bad-unknown-customer.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - 6,205 records; 6,204 parse as JSON (pg_input_is_valid); the one that does not is seq and offset
+        3721, arrival 2025-02-21 13:57:12.
+      - Behind a consumer stuck at 3721: 46 records by 2025-02-21 23:59:59, 47 by 08:00 and still 47
+        by 09:00 on 2025-02-22, 2,484 by the end of the log; order creates among them by 08:00: 6.
+      - The 20 burst records: event_id R000001 to R000020, tx 0, arriving 14:00:02 to 14:19:02, each
+        58 seconds BEFORE its own event_time (14:01 to 14:20); in 14:00-14:20 one ordinary record
+        arrives besides them.
+      - Records per arrival hour, over the 913 hours that have any: median 6, 90th percentile 14, max 35.
+      - D6: _rejects holds 21 rows (5 no key, 5 no row, 5 unknown op, 5 unknown table, 1 not JSON);
+        _load_audit day 52: 77 records, 76 landed, 1 rejected; day 58: 95, 75, 20.
+      - A query that casts every line (line::jsonb) fails on the poison line with "invalid input syntax
+        for type json" and returns nothing; with pg_input_is_valid(line, 'jsonb') first, it runs.
+        One bad line stops a set-based read just as it stops a consumer.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - One record stops the whole stream — 24,507 views over 3 questions.
+          "Kafka Producer cannot validate record wihout PK and return InvalidRecordException" (11,963)
+          "org.apache.kafka.connect.errors.ConnectException: An exception occurred in the change event
+           producer. This connector will be stopped" (7,734)
+          "kafka s3 sink connector crashed when It gets NULL data" (4,810)
+        HERE: steps 2 to 4. A record with no key (R000004) and a truncated line go to the dead letters
+        with their reason; offset 3722 loads.
+      Left out: the batch form of the same choice, skip or stop, "How to ignore errors with psql \copy
+      meta-command" (54,558) and "skip bad record in redshift data load" (24,596): the dead-letters
+      episode. The survey has nothing on alarming by proportion.
+
+    YOUR TURN, on PostgreSQL, each with the result to check against:
+      1. Read the log in offset order, stop at the first line that does not parse, and measure how far
+         behind that consumer is. Expected: stuck at offset 3721 ("not JSON", a truncated copy of
+         E0003690, intact at 3722); 46 records behind by midnight on 2025-02-21, 47 at 08:00 the next day.
+      2. Run the quarantining consumer over the whole log and count its dead letters by reason.
+         Expected: no key 5, no row 5, unknown op 5, unknown table 5, not JSON 1, the same 21 as D6's
+         _rejects.
+      3. Compute the rejected share per arrival day. Expected: day 58 21.1% (20 of 95), day 52 1.3%
+         (1 of 77), every other day 0.
+      4. Add step 5's two checks and count what each catches over the whole log. Expected: "duplicate
+         key" 1 (10330's second create), "negative quantity" 1 (10334's line for product 32).
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:diagnose
@@ -73,7 +155,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

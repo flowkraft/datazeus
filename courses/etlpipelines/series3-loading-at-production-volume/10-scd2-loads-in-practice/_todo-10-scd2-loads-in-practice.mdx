@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series3/_10/Scd2LoadsInPracticeKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-install.groovy      CustomerChanges and PriceChanges, and the dirty spellings
+      datasets/scripts/academy-northwind-co-dw-install.groovy   section 2 and 3: how D5 walks the changes into versions
+      datasets/scripts/academy-northwind-co-changes.groovy      D2: the customer and price changes that arrive after the cutoff
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +27,132 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Production Data Flow (advanced) — "load a star schema, track changes, and re-run a whole month"
-      before:  Building the Star Schema — SQLite → DuckDB and ClickHouse, Hands-On
-      THIS:    SCD Type 2 Loads — Keep History Without Duplicating It
-      after:   Change Data Capture — Stream the Deltas Instead of Reloading
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: keep a Type 2 dimension current from a stream of dated changes, so that each change closes one
+    row and opens one, a re-run opens nothing, and every fact still joins to exactly one row on its date.
+    TEACHES, in this order: the load's three moves (detect a change, close the current row, open a new one;
+    the business key never changes); which columns version and which overwrite (Type 2 against Type 1 on
+    the same row); detect changes on cleaned values, or every spelling fix becomes history; one change per
+    key per step: two changes for one customer in one batch is the classic MERGE failure; the date pair is
+    half-open (valid_from inclusive, valid_to exclusive) and the boundary day proves it; re-run safety: the
+    second run compares with the current row and opens 0; the same history built in one set-based pass.
+    CORE: yes (curriculum `core: true`). Every star with history is kept this way; the snapshot, backfill
+    and project episodes all assume a dimension that does not duplicate itself.
+    BUILDS ON: the star-load episode just before (the as-of lookup and the AMBE2 rows; here the rows are
+    MADE), the idempotency episode (MERGE, re-run safety), the deduplication-and-conformance episode (one
+    canonical spelling per value).
+    LEAVES OUT: choosing SCD types 0 to 7 and why (Data Modeling, the dimensional series); where the
+    change rows come from, a log rather than a nightly comparison, deletes included (the change-data-
+    capture episode, next); rewriting history that was wrong (the backfills episode in this series); a fact
+    that arrives before its customer, UPLA8 in D2 (the fact-before-dimension episode, Series 4); dbt
+    snapshots as a product (Transforming Data with dbt (Analytics Engineering)).
+
+    THE PLAN:
+      1. The situation: AMBE2 was Wholesale until 2021-04-12, Retail until 2022-03-17, Restaurant since.
+         CustomerChanges holds two dated rows for it (Segment Wholesale -> Retail, Retail -> Restaurant);
+         D5's dim_customer holds three rows, keys 11, 12, 13. The lesson is how two change rows become those
+         three, and stay three tomorrow.
+      2. Which columns version: Segment and City are Type 2 (a new row), ContactName is Type 1 (overwrite).
+         CustomerChanges over five years: City 42 changes (39 customers), ContactName 43 (39), Segment 69
+         (61). Type 2 events (distinct customer and date): 111. The result: 120 + 111 + the Unknown row =
+         232. Version ContactName too and it is 275: 43 rows of "history" no report asks for.
+      3. The load for one change: find the current row; if the incoming value equals it, do nothing; else
+         set valid_to = change date and is_current = false on it, and insert a row from the change date to
+         9999-12-31, is_current = true, with the next surrogate key. Show it on AMBE2's 2021-04-12 change.
+      4. Detect on cleaned values. Customers.City and the dim disagree on 13 customers, every one only by
+         spaces or case ("munich" against Munich, "PORTO", " Rotterdam", "Bergen "): 0 differ after trim
+         and lower. A load that compares raw values opens 13 versions on its first run that are not
+         changes. Five ContactNames are all lower case ("anna walsh"); D5 cleans them (Type 1, so harmless
+         either way, but the same rule).
+      5. One change per key per step. 29 customers have two Type 2 changes, 53 have one, 39 none (D5: 39
+         customers with one row, 53 with two, 29 with three). Load five years of changes as ONE batch with
+         one MERGE and those 29 are matched twice: PostgreSQL refuses ("MERGE command cannot affect row a
+         second time", the error the idempotent-MERGE episode measures), SQL Server says "attempted to
+         UPDATE or DELETE the same row more than once". Apply changes in date order, one date per step, or
+         build the versions in one pass (step 8).
+      6. The date pair is half-open. 8 orders (20 lines) fall on the very day their customer changed
+         (order 488, WILL2, 2020-04-24, the day its Segment changed); 52 lines on the day their product's
+         price changed. Join with valid_from <= date < valid_to and the line fact holds 25,190. Join with
+         BETWEEN valid_from AND valid_to and it holds 25,210 (customers) or 25,242 (products): each
+         boundary line found two rows. The price check from the star-load episode catches the product side.
+      7. Re-run: run the same changes again. The load compares with the current row, so 0 rows open and 0
+         close; dim_customer stays 232. A load that opens a row for every change row it reads, without that
+         comparison, adds the 111 again.
+      8. The same history in one pass, set-based: version starts = 1900-01-01 plus each Type 2 change date;
+         valid_to = the next start (LEAD); Segment and City = the latest change on or before the start, else
+         the first change's old value, else today's value. 231 versions, 0 differences from D5's 231 (city
+         compared cleaned). This is the backfill form; the step-by-step form is the nightly one.
+      9. The nightly case, from D2: days 1 to 90 bring 9 CustomerChanges (Segment 5: ALPI1 day 23, ZENI3
+         29, GOLD4 43, WILLO 43, BALT4 75; City 2: COAS2 56 TAMPERE -> Helsinki, GOLD2 84; ContactName 2:
+         WILLO 23 to "YARA LINDQVIST", ALPI3 35), 4 new customers (ELMFI, RIVE2, KEST5, GOLD5) and 14 price
+         changes over 12 products. Applied: dim_customer 232 -> 243 (7 versions, 4 new), dim_product 336 ->
+         350; ContactName overwritten in place (WILLO's becomes "YARA LINDQVIST": D5's rule only fixes all-
+         lower-case names, so upper case stays as sent). COAS2's change
+         says the old city is "TAMPERE"; the dim says Tampere: compare cleaned, or the check "old value =
+         current value" fails.
+     10. Products the same way: PriceChanges 255 over all 80 products (13 have one change, 9 two, 21
+         three, 24 four, 13 five), no two on one day; 80 + 255 + 1 = 336 rows, as D5 has.
+     11. Tools, named not taught: dbt snapshots (the same close-and-open, written for you, by a timestamp or
+         by comparing columns; usual because teams stopped hand-writing step 3), the SCD component of
+         SSIS and Informatica (usual where the ETL tool owns the load; the SO question below is about
+         working around it), MERGE in the warehouse (usual everywhere else).
+
+    THE DATA — WHICH, AND HOW. D1-S northwind_co_s.CustomerChanges, PriceChanges, Customers, Products
+    (DataPallas's academy install) are the five years of changes and today's state; D5-S
+    northwind_co_dw_s.dim_customer and dim_product (academy-northwind-co-dw-install.groovy, SCALE=S, the
+    lesson's setup step) are the answer key; D2 northwind_co_changes_s.event_log (academy-northwind-co-
+    changes.groovy, THROUGH_DAY=90) carries the nightly changes after the cutoff. Planted for this lesson:
+    customers changing twice, the dirty city and contact spellings, orders dated on a change day.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - CustomerChanges 154 rows: City 42 / 39 customers, ContactName 43 / 39, Segment 69 / 61; 101
+        customers changed; 2020-04-24 to 2024-11-13. No change whose old and new value differ only in
+        spaces or case; no no-op change. Type 2 events (customer, date): 111; customers with 2: 29, 1: 53.
+      - dim_customer 232 rows, 121 current; versions per customer: 1 row 39, 2 rows 53, 3 rows 29.
+        Consecutive versions with the same Segment and City: 0.
+      - Set-based build: 231 versions, 0 mismatches against D5 (customer, dates, segment, cleaned city).
+        All-attribute starts (ContactName versioned too): 274, + Unknown = 275.
+      - Customers.City differing from the current dim city: 13; after trim and lower: 0. ContactName
+        differing: 5 (all lower case in the source).
+      - Orders dated on their customer's Type 2 change day: 8 (20 lines); lines dated on their product's
+        price change day: 52. Line fact rows by as-of join (orders keyed by the cutoff): half-open 25,190;
+        BETWEEN on dim_customer 25,210; BETWEEN on dim_product 25,242.
+      - PriceChanges 255 over 80 products, 2020-03-05 to 2024-11-04, no same-day pairs, no no-op; dim_product
+        336 rows, 81 current.
+      - D2, days 1-90: CustomerChanges 9 (7 distinct customer-dates are Type 2), Customers c 4 and u 9,
+        PriceChanges 14 (14 product-dates, 12 products), Products u 14; each delivered once.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - How to write the Type 2 load at all, asked once per engine — 124,030 views over 8 questions.
+          "SQL Query for SCD Type 2" (36,543)
+          "Designing a slowly changing dimension type 2 script with postgresql" (12,082)
+          "Implementing a Type-2 Slowly Changing Dimension in PostgreSQL" (9,109)
+        HERE: step 3 then step 8; the engine changes the syntax, not the three moves.
+      - Two changes for one key in one batch — 13,080 views over 2 questions.
+          "MERGE attempted to UPDATE or DELETE the same row more than once" (10,494)
+          "SSIS :: How to implement SCD type 2 in SSIS without using SCD Wizard. When incoming dataset has
+           multiple records for the same Business Key" (2,586)
+        HERE: step 5, the 29 customers with two changes.
+      - Loading years of history into a Type 2 dimension in one go — 16,230 views over 3 questions.
+          "How to best handle historical data changes in a Slowly Changing Dimension (SCD2)" (10,078)
+          "SQL - implement SCD type 2 on historical data?" (3,527)
+        HERE: step 8, 231 versions equal to D5's.
+      - Which end of the date pair is inclusive — 10,114 views over 2 questions.
+          "What is best practice for representing time intervals in a data warehouse?" (6,300)
+          "Best practice for SCD date pairs (closing / opening timestamps)" (3,814)
+        HERE: step 6, 25,190 against 25,210 and 25,242.
+      Left out: "Handling Deletes in SCD Type 2" (7,395) is the change-data-capture episode's (deletes come
+      from the log); the surrogate lookup questions are the star-load episode's.
+
+    YOUR TURN, on PostgreSQL (psql or CloudBeaver), on northwind_co_s and northwind_co_dw_s:
+      1. Build the customer versions in one set-based pass (step 8). Expect 231 versions, 232 rows with the
+         Unknown row, and 0 differences from D5's dim_customer when the city is compared cleaned.
+      2. Compare Customers.City with each customer's current dim_customer row. Expect 13 differences, and 0
+         after trim and lower.
+      3. Join the order lines keyed by the cutoff to dim_customer with BETWEEN instead of the half-open
+         range. Expect 25,210 lines instead of 25,190 (to dim_product: 25,242).
+      4. Apply D2's customer and price changes (days 1-90) to a copy of both dimensions, twice. Expect
+         dim_customer 243 and dim_product 350 after the first run, and the same after the second.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:rerun
@@ -59,7 +175,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

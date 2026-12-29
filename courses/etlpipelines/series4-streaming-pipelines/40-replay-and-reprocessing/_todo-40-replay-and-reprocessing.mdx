@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series4/_40/ReplayAndReprocessingKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: section 3, offsets and the redelivery at 00:30 on day 60
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,30 +25,109 @@ published: false
     engines (Kafka, Flink, Beam) have courses of their own. If this episode starts
     teaching one of them, it has stopped being about pipeline correctness.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Streaming Pipelines (advanced) — "the same correctness, when the data never ends"
-      before:  Reconciling a Stream — Counting Something That Has No End
-      THIS:    Replay and Reprocessing — Rewriting History Without Double-Counting It
-      after:   Project — A Streaming Pipeline That Is Safe to Replay
-    CORE.
-
-    ── THE SERIES RULE: NAME YOUR COUNTERPART ──────────────────────────────
-    Every episode here is a Series 1 or 2 episode ASKED AGAIN for data that never ends,
-    and the contrast IS the lesson — "you know this for batch; here is what changes".
-    The counterpart is named in the coverage notes below. An episode that cannot name
-    one does not belong in this series.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
+    GOAL: repair a stream's past by replaying a range of offsets through fixed code into a parallel
+    output and switching readers over, and know beforehand what makes that safe and what turns it
+    into a second incident.
+    TEACHES, in this order: (1) batch repairs a date range; a stream repairs an OFFSET range, because
+    the log is ordered by arrival, not by business date. (2) Replay needs the log to still hold the
+    start: retention decides whether a repair is possible at all. (3) Replay is safe into an
+    idempotent sink and doubles everything in an append-only one. (4) Reprocess into a parallel output
+    and switch, rather than in place, and hand over to the live consumer by offset. (5) A downstream
+    that already published is not repaired by any replay. (6) Lambda and Kappa, named in a paragraph
+    each.
+    CORE / Not core: Not core (the series is the 0% of the header's curve).
+    BUILDS ON: COUNTERPART, the backfills & reprocessing episode (rewrite a date range without
+    breaking downstream); the staging episode in this series, whose retention rule this lesson cashes
+    in; the idempotent-sinks episode, whose upsert makes a replay harmless.
+    LEAVES OUT: savepoints and how an engine restores them (Apache Flink, Checkpoints and Savepoints);
+    resetting a consumer group's offsets with the broker's tools (Apache Kafka, Offsets and Consumer
+    Groups); telling downstream readers about a correction (Data Ops).
 
-    ── WHAT THIS LESSON SHOULD COVER (from curriculum.yaml) ────────────────
-     COUNTERPART: Series 3 · 25, Backfills & Reprocessing.
-     COVER: replay from an offset or a savepoint instead of re-running a date range. What
-     makes replay safe (idempotent sinks from 25, and a retention window from 00) and what
-     makes it a disaster (a non-idempotent sink, or a downstream that already published).
-     Reprocessing into a parallel output and switching over, rather than in place.
-     LAMBDA AND KAPPA GET ONE PARAGRAPH EACH, named and not taught — they are the two
-     standard answers to this exact problem and a reader will meet the words.
+    THE PLAN:
+      1. Open on the batch version: a bug in last week's loads, so the team deletes 2025-02-19 to
+         2025-02-28 and reloads those dates. Then the stream: the same bug, and there are no dates to
+         reload, only a log in arrival order. The bug is the lesson's own code, not planted (the
+         curriculum says so); suggested, as in the staging episode: the transform forgets the Discount.
+         It ships with arrival day 50 (2025-02-19, first record offset 3542, the 02:00:05 control) and
+         is noticed on the morning of 2025-03-01, after the consumer restart at 00:30.
+      2. What it did: 198 order lines of 75 orders written undiscounted, 192 new and 6 that 10297 and
+         10305 re-sent on 02-19 (overwriting rows that were right); 105 carry a discount, so the output
+         is 6,785.94 too high.
+      3. The replay: offsets 3542 to 4268, arrival days 50 to 59, 727 records, through the fixed code.
+         Into the upsert output the 198 lines are rewritten and the excess goes to 0.00; run it again
+         and nothing changes. Into an append-only output each run adds 199 line rows and 86 order-create rows
+         (not 198 and 85: 10404's transaction was sent twice with new offsets inside the range). Replay is only as safe as the sink.
+      4. Retention decides whether this is possible. With 7-day retention, on 2025-03-01 the log starts
+         at offset 3768 (day 53). The replay fixes what it can read and leaves 73 lines of 25 orders,
+         2,760.25, wrong for good, on five keyed days: 2025-02-09 (10297) and 02-10 (10305), whose
+         originals are gone too, and 02-19, 02-20, 02-21. The reconciliation of the previous episode is
+         how anyone notices. The staging episode's rule, retention longer than detection plus repair,
+         was this decision.
+      5. In place or parallel: replaying into the live output means readers watch the numbers change
+         mid-run. Replaying into a parallel output (at this scale, the whole log, 6,190 offsets, is
+         cheap; at scale, start from a savepoint or snapshot taken before the bug, at offset 3541),
+         checking it against the control records, and then switching readers to it means nobody sees a
+         half-repaired table. The parallel output is a second consumer reading the same log, with its
+         own offsets.
+      6. The hand-over. The parallel replay ends at offset 4268. The live consumer restarted at 00:30
+         and re-read offsets 4254 to 4268. A hand-over "from day 60" feeds those 15 records to the new
+         output a second time: in an append-only output, 2025-02-28 gains 2 orders (10435, 10436) and
+         3,174.92. A hand-over "after offset 4268" skips them. Offsets, not dates.
+      7. Downstream that already published: the daily revenue for 02-19 to 02-28 went out too high.
+         The replay corrects the table, not the e-mail; say who must be told, in one line.
+      8. LAMBDA, one paragraph: a batch layer recomputes everything from the full history on a schedule
+         and a speed layer covers the hours since; repair is the next batch run, at the price of two
+         code paths that must agree. KAPPA, one paragraph: one streaming code path, and repair is
+         exactly this lesson, replay the log into a new output and switch; it needs the retention of
+         step 4. Named, not taught.
+      9. One line on the tools: Kafka can reset a consumer group to an offset or to a timestamp, Flink
+         restarts from a savepoint, Spark from a checkpoint directory; a reset to a timestamp is a date
+         range in disguise and brings back step 6's trap.
+
+    THE DATA — WHICH, AND HOW. D2, northwind_co_changes_s.event_log (seq, offset, arrival_time, line):
+    a replay is "the first delivery of each offset in a range", and seq tells deliveries apart; the
+    _control records check the result. Planted for this lesson: redelivery (offset 4254, day 60) in
+    _plants; nothing else, the bug is the lesson's own code.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Offsets 3542 to 4268: 727, first delivered 2025-02-19 02:00:05 to 2025-02-28 16:15:02; 199
+        Order Details creates (198 event ids: E0003897 at offsets 3932 and 3936), 86 Orders creates.
+      - Deliveries arriving 2025-02-19 00:00 to 2025-03-01 00:30: 742 (the 15 copies more), 205 line
+        records, 88 order creates.
+      - Lines written by the buggy code in that range: 198 of 75 orders, 105 discounted, 6,785.94 too
+        high: 192 new lines 6,363.30, re-sent lines of 10297 45.95 and of 10305 376.69.
+      - From offset 3768 only: left wrong 73 lines of 25 orders, 2,760.25, by keyed day 02-09 45.95,
+        02-10 376.69, 02-19 856.32, 02-20 545.71, 02-21 935.58.
+      - 2025-02-28 in an append-only output fed the 15 copies: 9 orders, 12,758.39 (control 7, 9,583.47).
+      - Not measured: a savepoint restore or a broker offset reset; no engine or broker is installed.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Where a consumer starts reading after a restart or a reset — 252,709 views over 6 questions.
+          "What determines Kafka consumer offset?" (203,311)
+          "How to get Kafka offsets for structured query for manual and reliable offset management?"
+          (16,721)
+          "Spark structured streaming query always starts with auto.offset.rest=earliest even though
+           auto.offset.reset=latest is set" (14,845)
+          "Spark Structured Streaming with Kafka doesn't honor startingOffset="earliest"" (9,107)
+          "How to use kafka.group.id and checkpoints in spark 3.0 structured streaming to continue to
+           read from Kafka where it left off after restart?" (6,932)
+          "Restarting Spark Structured Streaming Job consumes Millions of Kafka messages and dies" (1,793)
+        HERE: steps 3 and 6, start at 3542, hand over after 4268.
+      - Two consumers reading the same records — 185,931 views, 1 question.
+          "Can multiple Kafka consumers read same message from the partition" (185,931)
+        HERE: step 5, the parallel output is a second consumer with its own offsets.
+
+    YOUR TURN, on PostgreSQL, each with the result to check against:
+      1. Replay offsets 3542 to 4268 through the fixed transform into the upsert output, then again.
+         Expected: the excess goes from 6,785.94 to 0.00; the second run changes 0 rows. The same replay
+         into the append-only output adds 199 line rows and 86 order-create rows each run.
+      2. Start the replay on 2025-03-01 under 7-day retention and compare with the source's control.
+         Expected: the earliest offset left is 3768; still wrong 73 lines of 25 orders, 2,760.25, on
+         2025-02-09, 02-10, 02-19, 02-20 and 02-21.
+      3. Hand the parallel output over to the live consumer twice, once "from day 60" and once "after
+         offset 4268", into an append-only output, and find the difference. Expected: 15 records, 2
+         orders (10435, 10436) and 3,174.92, all on 2025-02-28.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:rerun
@@ -72,7 +151,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

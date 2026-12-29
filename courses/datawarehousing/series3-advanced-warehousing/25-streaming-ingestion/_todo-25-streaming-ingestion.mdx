@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series3/_25/StreamingIngestionKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header, the excludes line on stream processing, and this episode's entry with the boundary comment above it
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: event_time, arrival_time, offset, event_id, and every planted late, duplicate and bad record (_plants)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +25,119 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Advanced Warehousing (advanced) — "billions of rows, streaming loads, and controlling the cost"
-      before:  Lakehouse — Parquet, Iceberg and DuckDB Straight on Files
-      THIS:    Streaming Ingestion — Minutes Behind Instead of a Day
-      after:   Cost & Storage — Compression, TTL and Tiering
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: load the warehouse every few minutes from a change log instead of once a night, and
+    keep it right: say how far behind it is, what late and repeated records do to totals
+    already shown, and make a replay of the log land the same rows.
+    TEACHES, in this order (the warehouse's side only, as the boundary comment says):
+      - Freshness is a number: the time from the event to the row being queryable. A nightly
+        load is up to a day behind; micro-batches are minutes behind for most rows and still
+        days behind for some.
+      - Many small inserts instead of one: what that does to a columnar table (a file or part
+        per insert) and why engines batch them.
+      - A day already shown keeps changing: late records land in days the dashboard has already
+        reported. Say so on the dashboard, with the as-of time.
+      - Records arrive more than once: delivery is at least once. Key the load on the event's
+        own id, never on the position it arrived at.
+      - Replay: reloading the log from an offset must land the same rows. Insert-only doubles
+        them; a keyed load does not.
+      - Bad records are set aside, not allowed to stop the load; the daily control totals tell
+        you whether the day is complete.
+    NOT CORE (no core flag in the curriculum); taught in full for a reader who takes only this
+    course, as the boundary comment requires.
+    BUILDS ON: this course's episodes on loading the warehouse and proving it (control totals,
+    reconciliation), on materialized views and incremental aggregation, and on aggregating
+    materialized views (a record delivered twice is counted twice).
+    LEAVES OUT: processing the stream itself — event time, windows, watermarks, state,
+    exactly-once, deduplication with state, idempotent sinks: ETL & Data Pipelines, its
+    Streaming Pipelines series. Why row-at-a-time inserts hurt ClickHouse in detail: ClickHouse's
+    Essentials, the inserts subject. Live refresh of the dashboard itself: BI & Data
+    Visualization, Live Dashboards.
+
+    THE PLAN:
+      1. The log: D2, the 90 days after the warehouse's cutoff (2024-12-31 02:00): 6,205
+         deliveries over 91 arrival days (2025-01-01 08:12:10 to 2025-04-01 02:00:05), each with
+         event_time, arrival_time, offset and event_id.
+      2. How far behind, per transaction: median 17 seconds, 95th percentile 37 minutes; 56
+         transactions arrive 24 hours or more after they happened, the worst 5 days 05:04.
+         For order-line creates: 1,526 of 1,670 within a minute, 1,609 within an hour, 1,625
+         within a day, 45 later.
+      3. Micro-batches against nightly: 2,015 five-minute windows carry deliveries (639 of
+         them order lines), against 91 nightly loads. Order lines per day: 8 to 35, average 18.6,
+         so a five-minute batch is a handful of rows.
+      4. The day that moves: of the 90 days' order-line totals, 18 changed after the day ended
+         and 12 after the next day ended; 21,747.20 moved in all. Worst: 2025-02-11 read
+         11,000.00 at midnight and 13,912.81 later (+2,912.81, order 10312 for GOLD4, keyed
+         2025-02-11 15:40, arrived 2025-02-13 09:12). Then 2025-01-31 (8,901.05 → 11,457.04)
+         and 2025-03-07 (6,912.08 → 8,987.57).
+      5. Order: 76 order-line deliveries arrive after a record with a newer event_time. Sort by
+         event_time for the day's totals, never by arrival.
+      6. Repeats: 1,670 order-line deliveries are 1,642 events. 11 transactions were sent twice
+         with a new offset, 3 re-sent late, 15 offsets (4254–4268, arrival day 60) delivered
+         again. Keyed on offset, the re-sent ones still double; keyed on event_id, none do.
+      7. Replay: run the day-by-day load twice from offset 0. Insert-only: 1,670 then 3,340
+         rows. Keyed on event_id: 1,642 both times, net 979,287.89.
+      8. Bad records: one line that is not JSON (offset 3721, arrival day 52); a burst of
+         rejects on 2025-02-27 14:01–14:18 (op 'x' and a table named 'Ordrs'); an order line
+         with quantity −25 (order 10334, product 32, −907.50, 2025-02-14). Set them aside with
+         the reason, keep loading, count them.
+      9. Is the day complete? D2 carries a control row per day (90): 2025-01-01 says 8 orders,
+         22 lines, 13,491.92, and the loaded day must match. Over 90 days the controls say
+         1,639 lines, 976,659.29; the loaded lines after the 4 deletes are 1,638, 976,446.23.
+         The one-line gap, 213.06, is 2025-01-20: order 10145's line for product 18 (6 ×
+         35.51) was deleted on 2025-01-21 at 11:02, after that day's 02:00 control.
+     10. Mainstream, named only: Kafka (the log most streams arrive from; offsets are its
+         idea); Debezium (change data capture from a database's own log); Snowpipe, BigQuery's
+         streaming writes and ClickHouse's Kafka engine (how the warehouses take it in).
+
+    THE DATA — WHICH, AND HOW. D2 (northwind_co_changes_s.event_log: seq, offset, arrival_time,
+    line; _plants lists every planted record with its arrival day), installed by DataPallas
+    beside D5-S, which is the table the reader loads into (fact_order_line, last order
+    2024-12-30). The reader builds the target table in their own schema.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - 6,205 deliveries, 6,190 distinct offsets, 6,131 distinct event_ids, 1 unparseable line,
+        91 arrival days; deliveries per arrival day 1 to 109 (average 68.2).
+      - The generator's figures for this install: late by days 64, out of order by minutes 103,
+        sent twice 11, re-sent late 3, redelivered offsets 15, rejects 20, poison 1, control
+        totals 90.
+      - Events by table: Order Details c 1,670 / d 4; Orders c 670, u 686, d 1, x 5; Ordrs c 5;
+        OrderStatusHistory c 1,346; Invoices c 668, u 756; WebOrders c 252; Customers c 4, u 9;
+        CustomerChanges 9; Products u 14; PriceChanges 14; _control 90.
+      - Lags, batches, moved days, replay counts and controls: steps 2–9.
+      - Not measured: an actual streaming tool (Kafka, a warehouse's streaming insert); the
+        five-minute batches are counted on arrival_time, not run.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Expecting the warehouse to refuse a duplicate on load (keys not enforced) — 97,718 views
+        over 4 questions.
+          "Copy data from Amazon S3 to Redshift and avoid duplicate rows" (29,112)
+          "How to restrict duplicate record to insert into table in snowflake" (25,644)
+          "Amazon Redshift Keys are not enforced - how to prevent duplicate data?" (22,301)
+          "How to avoid duplicates in clickhouse table?" (20,661)
+        HERE: steps 6–7: 1,670 against 1,642, and the replay.
+      - Loading row by row and wondering why it is slow — 75,595 views over 3 questions.
+          "Amazon redshift: bulk insert vs COPYing from s3" (34,374)
+          "AWS Redshift JDBC insert performance" (20,715)
+          "Multiple small inserts in clickhouse" (20,506)
+        HERE: step 3: 2,015 small batches against 91 loads, and why engines want them grouped.
+      - At-least-once against exactly-once — 56,877 views over 2 questions.
+          "difference between exactly-once and at-least-once guarantees" (35,102)
+          "Difference between idempotence and exactly-once in Kafka Stream" (21,775)
+        HERE: one line at step 7: at-least-once delivery plus a load keyed on event_id lands each
+        event once. The stream side goes to ETL & Data Pipelines.
+      Left out: "Is it better to have one large parquet file or lots of smaller parquet files?"
+      (80,909): this series' episode on cost and storage.
+
+    YOUR TURN (PostgreSQL, in CloudBeaver or psql, on the installed D2 log):
+      1. Count the order-line creates as delivered and as distinct event_ids. Expect 1,670 and
+         1,642.
+      2. Load them into your own table keyed on event_id, twice. Expect 1,642 rows after each
+         run; an insert-only load holds 3,340 after the second.
+      3. 2025-02-11's order-line total from what had arrived by the end of that day, then from
+         everything. Expect 11,000.00, then 13,912.81 (order 10312).
+      4. 2025-01-20's control row against the lines loaded for that day. Expect 16 lines,
+         8,763.09 against 15, 8,550.03.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:rerun
@@ -57,7 +159,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, or the reason there are none. */}
 
 TODO
 

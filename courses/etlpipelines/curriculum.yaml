@@ -45,8 +45,10 @@
 #           never do. Nothing downstream depends on it.
 #   2 · 40  cross-database was already off, correctly.
 #
-# The curve is now 100% / 71% / 60% / 0%. IF A LATER EDIT PUSHES SERIES 2 BACK ABOVE ~75%,
+# The curve is now 100% / 71% / 55% / 0%. IF A LATER EDIT PUSHES SERIES 2 BACK ABOVE ~75%,
 # the flag has stopped discriminating again and something should come off.
+# (2026-12-29: data profiling joined Series 1 as core, so it stays at 100%; snapshot loads joined
+# Series 3 off the shortest path, which took it from 60% to 55%.)
 #
 # ONE HONEST EXCEPTION, AND IT IS 3 · 15. Log-based CDC reads the database's WAL or binlog,
 # and that feed is unbounded — it IS a stream by episode 20's own definition. What keeps the
@@ -55,18 +57,54 @@
 # hourly load. Do not let anyone "simplify" this into "CDC is batch". It is a stream you are
 # choosing to read a batch at a time, and that distinction is the whole of episode 20.
 
+# ══ ENGINE: PostgreSQL ONLY (owner, 2026-12-29) ════════════════════════════════════════════
+# Unless this course is ABOUT another engine, every SQL example, koan, check and figure in it
+# runs on, and is measured on, PostgreSQL. Write ANSI SQL where it comes naturally, but nobody
+# writes, tests or maintains a DuckDB or ClickHouse twin of a lesson: one engine, never "both".
+# DuckDB (or ClickHouse) appears only in an episode that presents it, or where it is the best
+# tool for the job (reading a Parquet file, say), and NEVER as a second database engine beside
+# PostgreSQL, the way Learn SQL uses it. Learn SQL is the only two-engine course in the academy:
+# its four series teach SQL itself on PostgreSQL and DuckDB side by side. A line below that names
+# DuckDB or ClickHouse as the engine an episode runs on, or quotes a figure "verified on DuckDB",
+# predates this rule: the rule wins, and the line is fixed when its episode is written.
+# Owner, 2026-12-29: "in all other courses we are PostgreSQL only - no double engine anymore -
+# Yes, we try to write ANSI because it is a good practice but we do not write maintain or worry
+# about DuckDB there (unless it is an episode specific about Duckdb)".
+
+# ══ PRACTICE: NO KOANS, NO FLASHCARDS (owner, 2026-12-29) ══════════════════════════════════
+# Koans and Anki cards stay in Learn SQL only. In this course an episode's practice is its YOUR
+# TURN: small tasks the learner runs, each with the expected result stated, so they check
+# themselves without a test runner. The koan:* and cards values still in hands_on below predate
+# the rule; write no koan or card for them.
+# Owner: "no koans and no anki cards for courses other than Learn SQL (I am not sure it was a
+# good idea)".
+
 course: learn-etl-pipelines
 track: etlpipelines
 title: ETL & Data Pipelines
 
 # DATASET DEPENDENCY NOTE (2026-09-17): This course already has a data block for every episode.
 # Its complete dependency chain is:
-#   D1 northwind_co_<scale>       operational Company source (S for Series 1-2, M/L for Series 3)
+#   D1 northwind_co_<scale>       operational Company source (S throughout; L only for Series 3's bulk load)
 #   D2 northwind_co_changes       replayable JSONL changes/event log for incremental and streaming lessons
 #   D3 crm_export                 separate 135-row messy CRM source for matching/conformance
 #   D4 northwind_co_files         CSV/XLSX/Parquet files for first loads, drift, and file-based throughput
 #   D5 northwind_co_dw_<scale>    derived star target for star/SCD2/backfill/warehouse loads
 #   D6 northwind_co_raw_<scale>   learner-produced raw landed copy, especially the Series 1 project and dbt seam
+#
+# WHICH DATA EACH SERIES RUNS ON, AND WHY (reviewed 2026-12-29, all on PostgreSQL):
+#   Series 1  Company S, plus the sources a first pipeline really meets: D4's files, workbook and API
+#             pages, D3's CRM export, and D6 as the checksummed copy the project must reproduce. S
+#             because every row a load moves can be reconciled by hand; the mess, not the size, is
+#             the lesson.
+#   Series 2  Company S plus D2 applied as daily batches, so day 45's bad load, the orders that arrive
+#             before their customer and the web feed that stops after day 70 come in like real nights,
+#             not as rows the learner was told about in advance.
+#   Series 3  S throughout, because correctness is the point and a reconciliation has to close to the
+#             cent; D5-S as the star a load must match; L only for the bulk-load episode, where
+#             throughput is the lesson.
+#   Series 4  D2: an event log with offsets, event and arrival times and its incidents planted by name,
+#             replayed from the D1-S snapshot.
 #
 # Every one of them has a working generator under datasets/scripts/ in this repo: D2 is
 # academy-northwind-co-changes.groovy, D3 academy-crm-export-install.groovy, D4 academy-files-export.groovy,
@@ -163,6 +201,19 @@ series:
       # KEEP IT SHORT. Its job is to make episode 05 make sense, and both sibling courses
       # orient by DOING — Learn SQL opens on a first query, Java & Groovy on a first script.
       # If this grows past a brisk framing it has become the lecture those two avoid.
+      #
+      # ADDED 2026-12-29 (owner): ONE BEAT ON THE TOOLS PEOPLE ACTUALLY USE, AND WHY EACH ONE WON.
+      # A reader arriving here has heard the names and wants to know where they sit, not how to
+      # drive them. One line each, grouped by the job, with the reason it became the usual choice:
+      #   EXTRACT-AND-LOAD   Fivetran, Airbyte, dlt: hundreds of ready connectors, so nobody
+      #                      hand-writes the hundredth API client.
+      #   TRANSFORM IN SQL   dbt: SELECTs as version-controlled, tested models (its own course).
+      #   ORCHESTRATE        Airflow, Dagster, Prefect: dependencies, retries and a run per date
+      #                      window (2 · 45 and 3 · 25).
+      #   GRAPHICAL ETL      SSIS, Informatica, Talend, Pentaho: what many enterprises still run.
+      # THE CLOSING LINE: every one of them does the same three steps this course teaches by hand.
+      # Learn the steps and any of these tools reads as a convenience; learn only the tool and the
+      # first odd failure is a mystery.
       - n: "00"
         slug: what-a-pipeline-is
         title: "What a Pipeline Is — Extract, Transform, Load, and Where Each One Happens"
@@ -183,7 +234,7 @@ series:
           source: northwind_co_files_s
           tables: ["orders_YYYY-MM-DD.csv", "Orders", "Order Details"]
           fit: good
-          reason: "academy-files-export writes orders/: 30 daily CSVs for 2024-12-02 to 2024-12-31, cut from D1-S Orders — one file per day, header row, comma-delimited, UTF-8, LF, an empty field for NULL, 247 orders in all at S and 2,522 at M. Days 1–10 are layout v1 and clean, which is exactly a first load, and every row reconciles back to Orders by OrderID. Exported and read back on DuckDB 2026-09-20; manifest.json lists each file with its size and SHA-256. The classic-Northwind messy/orders-export.csv stays out of it: wrong company, wrong shape."
+          reason: "academy-files-export writes orders/: 30 daily CSVs for 2024-12-02 to 2024-12-31, cut from D1-S Orders — one file per day, header row, comma-delimited, UTF-8, LF, an empty field for NULL, 247 orders in all at S and 2,522 at M. Days 1–10 are layout v1 and clean, which is exactly a first load, and every row reconciles back to Orders by OrderID. Exported from the PostgreSQL install and loaded back with COPY on 2026-12-29 (247 rows); manifest.json lists each file with its size and SHA-256. The classic-Northwind messy/orders-export.csv stays out of it: wrong company, wrong shape."
         status: planned
       # ADDED 2026-09-26. THE OTHER END OF THE FILE. Every file this track loads arrives from somebody else's
       # system, and until now no episode anywhere (Learn SQL, Data Warehousing, dbt, this track) had the learner
@@ -203,9 +254,9 @@ series:
           source: northwind_co_s
           tables: ["Orders", "Orders.ShippedDate", "Orders.DeliveryNotes", "Orders.ShipPostalCode", "Orders.Freight", "WebOrders.Payload"]
           fit: good
-          reason: "One day of Orders carries every export decision: 2024-12-23 is 12 orders and 591.26 of freight, 2 of them unshipped (ShippedDate NULL), one DeliveryNotes with a comma in it ('If late, tell Tessa Young before noon.'), one ShipPostalCode with a leading zero (04669) and Freight as DECIMAL(19,4). Across S, 255 DeliveryNotes carry a comma and 1,041 postal codes start with 0, and every WebOrders.Payload is JSON full of quotes and commas, the hardest field a CSV has to carry. Checked on DuckDB 2026-09-26: COPY … TO (HEADER) writes NULL as an empty field, quotes the comma note, doubles the quotes inside a payload, and read_csv reads the day back as 12 rows and 591.26 — but as BIGINT and DOUBLE, not INTEGER and DECIMAL(19,4). S has no empty strings, so NULL against '' is shown on a row the learner writes, and on the CRM export in 1 · 20."
+          reason: "One day of Orders carries every export decision: 2024-12-23 is 12 orders and 591.26 of freight, 2 of them unshipped (ShippedDate NULL), one DeliveryNotes with a comma in it ('If late, tell Tessa Young before noon.'), one ShipPostalCode with a leading zero (04669) and Freight as DECIMAL(19,4). Across S, 255 DeliveryNotes carry a comma and 1,041 postal codes start with 0, and every WebOrders.Payload is JSON full of quotes and commas, the hardest field a CSV has to carry. Checked on PostgreSQL 2026-12-29: COPY … TO (FORMAT csv, HEADER) writes NULL as an empty field, quotes the comma note and doubles the quotes inside a payload; loaded back into the receiver's own table the day is 12 rows and 591.26, and an integer postal-code column turns 04669 into 4669, so types do not travel with the file. S has no empty strings, so NULL against '' is shown on a row the learner writes, and on the CRM export in 1 · 20."
         status: planned
-      # and this episode is the catalogue of what a source can be.
+      # This episode is the catalogue of what a source can be.
       #   Learn Python and Java & Groovy for Data both teach
       #   READING .xlsx properly — do not re-teach it. What is new here is that a spreadsheet
       #   is an unreliable INTERFACE, not just an awkward format: the columns move, someone
@@ -220,9 +271,40 @@ series:
         core: true
         data:
           source: [northwind_co_s, northwind_co_files_s]
-          tables: ["Orders", "WebOrders.Payload", "order-summary.xlsx"]
-          fit: partial
-          reason: "The database source (Orders on PostgreSQL) and a JSON source (WebOrders.Payload) exist today. Missing: a spreadsheet and an API. Add to D4 the planned Excel workbook with its header on row 4 (plus a second month where a column has moved, for the validate-the-header rule), and serve WebOrders as paginated JSON pages with a next-page cursor, so an API extract is real; both are cut from D1-S so every source reconciles to the same orders."
+          tables: ["Orders", "WebOrders.Payload", "order-summary.xlsx", "api/web-orders.json"]
+          fit: good
+          reason: "Every kind of source is real, and all are cut from D1-S, so they reconcile to the same orders: the database (Orders), a JSON column (WebOrders.Payload), a spreadsheet and an API. D4's order-summary.xlsx has two monthly sheets with three title rows and the header on row 4: 2024-11 holds 277 orders, 2024-12 holds 254 and has Amount and Freight swapped (columns F and G), which is the case for checking a header before trusting it. D4's api/ folder serves the 2,765 web orders 100 to a page over 28 JSON pages, each after the first reached by a cursor (base64url of 'after:' and the last WebOrderID), so an extract has to follow the next link until it runs out. Exported from the PostgreSQL install 2026-12-29; manifest.json records both."
+        status: planned
+      # ADDED 2026-12-29 (owner). KIMBALL'S FIRST STEP, AND NOTHING IN THE TRACK TAUGHT IT: look at a
+      # source before writing a line of the load. 10 has just named the kinds of source; 15 lands
+      # one raw and 20 casts its types. Both find their defects the hard way, in a failed load.
+      # Profiling finds them first, with a handful of queries anyone can keep:
+      #   COUNT AND SHAPE  rows, columns, the declared type against what the values really are.
+      #   PER COLUMN       share of NULLs and empty strings, distinct values, min and max, lengths.
+      #   PATTERNS         phone numbers, postal codes and dates reduced to their shape (999-9999,
+      #                    AAA 9AA), so six spellings of one format show up as six rows.
+      #   KEYS             is the "key" unique? Which rows point at a parent that is not there?
+      # THE DELIVERABLE is a profile the learner keeps and re-runs, and a short list of what the
+      # load must handle; 15 and 20 then work through that list.
+      # NAME THE TOOLS in one line and do not teach them: ydata-profiling (it was pandas-profiling)
+      # and the profilers inside data-quality tools. Plain SQL does the job and is what is taught.
+      # CORE: every later episode loads a source, and a load written blind is the commonest
+      # first-load failure there is.
+      # SOURCE (kimball): DATA PROFILING — the step before the first line of the load is written.
+      - n: "12"
+        slug: data-profiling
+        title: "Data Profiling — Find Out What a Source Really Holds Before You Load It"
+        credits:
+          - source: kimball
+            concept: "DATA PROFILING — the step before the first line of the load is written"
+        tags: ["kimball"]
+        hands_on: ["koan:predict", "koan:capture", "cloudbeaver"]
+        core: true
+        data:
+          source: [northwind_co_s, crm_export_s]
+          tables: ["Customers", "Customers.Phone", "Customers.City", "WebOrders.Payload", "Orders", "crm_customers"]
+          fit: good
+          reason: "Every defect a profile should catch is already planted in Company S and the CRM export, the same ones 15, 20 and 25 later handle: stray spaces, capitalised cities and mixed phone formats in Customers, quantity sent as text and decimal-comma prices in WebOrders.Payload, and in crm_customers a yes/no flag in several spellings, dates in two formats and the company's customers under the CRM's own keys with duplicates among them. The episode's figures are measured on PostgreSQL in its brief."
         status: planned
       - n: "15"
         slug: staging
@@ -237,6 +319,15 @@ series:
           fit: good
           reason: "WebOrders.Payload is genuinely raw input with planted defects (quantity sent as text, decimal-comma prices, missing ship_to), so a transform-on-the-way-in load fails or mangles rows while landing it as text first loses nothing and can be re-read; Orders is the cleaned truth to diff the staged result against. The staging shape the learner builds is the planned raw copy (northwind_co_raw_s)."
         status: planned
+      # ADDED 2026-12-29 (owner): TWO MORE WAYS A VALUE CHANGES ON ITS WAY IN, both silent.
+      #   ENCODINGS   a file written as Windows-1252 or Latin-1 read as UTF-8 turns "Müller" into
+      #               "MÃ¼ller", or fails on one byte in row 40,000. A BOM in front of a header turns
+      #               its first column name into something no SELECT matches. Say which encoding a
+      #               file is in, convert once at the edge, and keep everything after it UTF-8.
+      #   TRUNCATION  a longer value into a shorter column. PostgreSQL refuses it ("value too long
+      #               for type character varying"); some engines and drivers cut it and say
+      #               nothing. Measure the longest value in the source (1 · 12's profile already has
+      #               it) before choosing the target's length.
       - n: "20"
         slug: types-and-casting-across-sources
         title: "Types & Casting Across Sources — When 'Y', 'yes' and 1 All Mean True"
@@ -244,9 +335,9 @@ series:
         core: true
         data:
           source: [northwind_co_s, crm_export_s]
-          tables: ["WebOrders.Payload", "Order Details.Quantity", "Order Details.UnitPrice", "crm_customers.active"]
-          fit: partial
-          reason: "Across-source type clashes exist today: WebOrders.Payload sends qty as text and unit_price as '12,50' where Order Details holds SMALLINT and DECIMAL(19,4). Missing is the episode's own title case, a boolean spelled Y/yes/1/true: build D3 (crm_export) with its planned 'active' flag in those spellings, plus dates in two formats (dd/mm/yyyy and ISO) and a credit limit as text with thousands separators, keyed CRM-000001 and matching D1-S Customers, so the same file serves 2 · 15 dedup, Data Warehousing S3 federation and dbt sources."
+          tables: ["WebOrders.Payload", "Order Details.Quantity", "Order Details.UnitPrice", "crm_customers.active", "crm_customers.created_on", "crm_customers.credit_limit"]
+          fit: good
+          reason: "Both kinds of clash are in the data. Across sources: WebOrders.Payload sends qty as text and unit_price with a decimal comma ('19,96') where Order Details holds SMALLINT and DECIMAL(19,4); D4's web_orders.parquet counts 253 quantities as text and 293 prices with a comma. Inside one file: D3's crm_customers keeps every column as text, spells active eight ways across its 135 rows (Y 57, yes 22, N 16, 1 14, true 9, 0 7, no 6, false 4), writes created_on as dd/mm/yyyy in 98 rows and ISO in 37, and puts separators in 106 credit limits ('10,000.00', '27,500'). Measured on PostgreSQL 2026-12-29. The same file serves 2 · 15's dedup."
         status: planned
       - n: "25"
         slug: transform-with-sql
@@ -276,10 +367,10 @@ series:
         hands_on: ["koan:rerun", "koan:diagnose"]
         core: true
         data:
-          source: northwind_co_s
-          tables: ["Orders.UpdatedAt", "Orders.CreatedAt", "Orders.OrderDate", "Order Details"]
-          fit: partial
-          reason: "The planted trap exists: ~1.5% of orders are keyed 1-10 days after their OrderDate (Orders.CreatedAt), so a watermark on OrderDate silently misses them, and Order Details has no change column of its own. Too weak: S is one snapshot holding only each order's FINAL UpdatedAt, so a second run never sees a row change after the first; needs D2 (northwind_co_changes) applied day by day (ship dates filled, statuses changed, UpdatedAt bumped), including cancellations that bump UpdatedAt and a few rows whose UpdatedAt equals the previous watermark to the minute (the > vs >= boundary)."
+          source: [northwind_co_s, northwind_co_changes_s]
+          tables: ["Orders.UpdatedAt", "Orders.CreatedAt", "Orders.OrderDate", "Order Details", "events: orders"]
+          fit: good
+          reason: "The planted trap is in S: ~1.5% of orders are keyed 1-10 days after their OrderDate (Orders.CreatedAt), so a watermark on OrderDate silently misses them, and Order Details has no change column of its own. D2 gives the second run something to find: applied one arrival day at a time, its creates and updates move Orders.UpdatedAt, and on days 16, 41 and 66 two orders share an UpdatedAt of 17:59 while the second arrives after midnight (10073 and 10077, 10265 and 10266, 10445 and 10446), so a > watermark loses the second and a >= one loads the first again. Plants read from _plants on the PostgreSQL install 2026-12-29."
         status: planned
       - n: "40"
         slug: row-counts-and-logging
@@ -298,10 +389,10 @@ series:
         hands_on: ["koan:process:tool", "rundeck"]
         core: true
         data:
-          source: northwind_co_s
-          tables: ["Orders", "Orders.UpdatedAt"]
-          fit: partial
-          reason: "The S load can be handed to Rundeck as it is. Too weak for a nightly job: every run reads the same snapshot, so nothing shows the job picking up the new day; needs D2 (northwind_co_changes) delivered as 'apply day N', so each scheduled run has one more day of orders and updates to load and log."
+          source: [northwind_co_s, northwind_co_changes_s]
+          tables: ["Orders", "Orders.UpdatedAt", "events: orders"]
+          fit: good
+          reason: "The S load hands to Rundeck as it is, and D2 gives every scheduled run a new day: delivered as one JSONL file per arrival day, each night has its own orders and updates to load and log, so a missed or doubled run shows in the counts. Installed and exported on PostgreSQL 2026-12-29."
         status: planned
 
       # SERIES 1 PROJECT, added 2026-08-24. The series had none: the core path
@@ -316,10 +407,10 @@ series:
         core: true
         tags: ["project"]
         data:
-          source: [northwind_co_s, northwind_co_files_s, crm_export_s]
-          tables: ["Orders", "Order Details", "Customers", "WebOrders", "orders_YYYY-MM-DD.csv", "crm_customers"]
-          fit: partial
-          reason: "The database half runs today: stage Orders, Order Details, Customers and WebOrders, transform, count, re-run, prove nothing moved. The series' artefact is designed as a nightly load from files, the CRM export and the database whose output IS the raw copy; missing are D4's daily CSVs, D3's CRM export and D6 (northwind_co_raw_s) as the checksummed reference the learner's output must match."
+          source: [northwind_co_s, northwind_co_files_s, crm_export_s, northwind_co_raw_s]
+          tables: ["Orders", "Order Details", "Customers", "WebOrders", "orders_YYYY-MM-DD.csv", "crm_customers", "_dataset_info"]
+          fit: good
+          reason: "Every input of the nightly load exists: D1-S (Orders, Order Details, Customers, WebOrders), D4's 30 daily CSVs (orders/, 2024-12-02 to 2024-12-31) and D3's CRM export. D6 is the reference the output must match: academy-northwind-co-raw-install lands the 2024-12-31 snapshot as text with load metadata (THROUGH_DAY 0 lands nothing else), beside _control, _rejects and _load_audit. Measured on PostgreSQL 2026-12-29 against the snapshot rows of a THROUGH_DAY 90 install: a correct load differs by 0 rows both ways (EXCEPT), and an md5 fingerprint of both sides matches, so 'safe to run twice' is a fingerprint that does not move on the second run."
         status: planned
   - slug: series2-maintainable-pipelines
     title: Pipelines You Can Maintain
@@ -344,7 +435,7 @@ series:
           source: northwind_co_s
           tables: ["Customers", "Products", "Suppliers", "Employees", "Shippers", "Orders", "Orders.UpdatedAt"]
           fit: good
-          reason: "Eighteen tables with Northwind's names give one job many real targets, and they differ where a parameter must cope: only Orders has UpdatedAt/CreatedAt so the rest need a full reload, and 'Order Details' has a space in its name and a composite key."
+          reason: "Nineteen tables with Northwind's names give one job many real targets, and they differ where a parameter must cope: Orders, Customers and Products carry UpdatedAt/CreatedAt and can load incrementally while the rest need a full reload, and 'Order Details' has a space in its name and a composite key. Counted on the PostgreSQL install 2026-12-29."
         status: planned
       # ADDED 2026-09-02, and it closes the gap a working engineer hits most often. A coverage
       # audit found ZERO mentions of schema drift anywhere in the academy, and it was not in the
@@ -396,10 +487,10 @@ series:
         hands_on: ["koan:diagnose", "koan:complete"]
         core: true
         data:
-          source: northwind_co_s
-          tables: ["Orders.ShippedDate", "Orders.Status", "Invoices", "CourierConfirmations", "Customers.Region"]
-          fit: partial
-          reason: "Nulls are real and planted: for 26 weeks from 2024-03-04, a fifth of Speedy Express ship dates were never recorded, so those orders say Shipped with no ShippedDate and no invoice, while CourierConfirmations proves they left. The lesson states that in one sentence and builds the gate that would have caught it on the first night, beside a legitimate NULL in Customers.Region. Missing: range and referential violations, since S has no negative quantities and no orphan keys; those arrive with D2 (northwind_co_changes) day 45 as designed (a duplicate OrderID, a negative Quantity, an order for a CustomerID that does not exist), surrounded by normal days."
+          source: [northwind_co_s, northwind_co_changes_s]
+          tables: ["Orders.ShippedDate", "Orders.Status", "Invoices", "CourierConfirmations", "Customers.Region", "events: orders"]
+          fit: good
+          reason: "Nulls are real and planted: for 26 weeks from 2024-03-04, a fifth of Speedy Express ship dates were never recorded, so those orders say Shipped with no ShippedDate and no invoice, while CourierConfirmations proves they left. The lesson states that in one sentence and builds the gate that would have caught it on the first night, beside a legitimate NULL in Customers.Region. Range and referential violations arrive with D2 on arrival day 45, between normal days: a second Orders row for OrderID 10330, a negative Quantity on order 10334, and order 10338 for CustomerID ALPIX, which does not exist. Plants read on the PostgreSQL install 2026-12-29."
         status: planned
       # ADDED 2026-09-02, and it is the gap a working engineer hits WEEKLY. A coverage audit
       # found no episode anywhere on testing a pipeline, and the excludes hand "tested models"
@@ -454,7 +545,7 @@ series:
           source: [crm_export_s, northwind_co_s]
           tables: ["crm_customers", "Customers", "Customers.CompanyName", "Customers.Phone"]
           fit: good
-          reason: "D3 installs and verifies as its own schema (academy-verify, DuckDB 2026-09-20): 135 rows — 120 customers, 8 of them with no ERP account, 12 of them exported a second time under another spelling, and 3 prospects who are not customers at all. Its _plants table names all 49 planted rows: 12 duplicates, 12 address and phone format variants, 12 email variants and 2 near-identical company names. So matching on name alone fails in both directions, which is the lesson, and Company S stays the conformed side."
+          reason: "D3 installs and verifies as its own schema (PostgreSQL 16.2, 2026-12-29): 135 rows — 120 customers, 8 of them with no ERP account, 12 of them exported a second time (9 under another spelling, 3 under the same one: ZENI2, SAFF1, UPLA7), and 3 prospects who are not customers at all. Its _plants table names all 49 planted rows: 12 duplicates, 12 email variants, 12 format variants (active, created_on, credit_limit, country), 2 near-identical company names, 8 customers without an ERP account and 3 prospects. So matching on name alone fails in both directions, which is the lesson, and Company S stays the conformed side."
         status: planned
       # ALSO OWNS LATE-ARRIVING DIMENSIONS, a DIFFERENT problem from late-arriving facts with
       # a different fix. Both belong in this episode; do not split them.
@@ -471,7 +562,7 @@ series:
       #   version that never really existed.
       # SCOPE NARROWED 2026-09-02, to remove a forward dependency across a series boundary.
       # This episode's title asks what LATE is measured against, and the answer — event time
-      # against processing time — is not defined until Series 3 · 22. A reader met the question
+      # against processing time — is not defined until Series 4 · 00 (event time, windows and watermarks). A reader met the question
       # here and the vocabulary a whole series later.
       #
       # THE FIX IS TO KEEP THIS ONE IN BATCH TERMS, where it needs no formalism at all: late
@@ -479,8 +570,8 @@ series:
       # turned up at 02:30 carrying Monday's date. Everything in this episode — the
       # late-arriving fact, the late-arriving dimension, the inferred member — is expressible
       # that way and always was.
-      # DO NOT introduce event time, windows or watermarks here. Series 3 · 22 does that, and
-      # Series 4 · 15 is this same problem when you do not control the order at all. One line
+      # DO NOT introduce event time, windows or watermarks here. Series 4 · 00 does that, and
+      # Series 4 · 20 is this same problem when you do not control the order at all. One line
       # pointing forward is enough.
       # SOURCE (kimball): LATE-ARRIVING FACTS and LATE-ARRIVING DIMENSIONS, and the INFERRED MEMBER that fixes the second. See the beat above.
       - n: "20"
@@ -493,10 +584,10 @@ series:
         hands_on: ["koan:rerun", "koan:predict"]
         core: true
         data:
-          source: northwind_co_s
-          tables: ["Orders.CreatedAt", "Orders.OrderDate", "Customers"]
-          fit: partial
-          reason: "Late facts are planted: ~1.5% of orders carry a CreatedAt 1-10 days after OrderDate, so Monday's run is followed by Monday rows turning up later. Missing is the late DIMENSION: Customers has no entry time, so no order can predate its customer; add EXTENSION Customers.CreatedAt on its own stream (joiners keyed on or before their first order) with a handful planted where the first order was keyed 1-3 days BEFORE the customer record, forcing an inferred member. Also serves Data Warehousing S1 (late-arriving dimensions) and dbt snapshots."
+          source: [northwind_co_s, northwind_co_changes_s]
+          tables: ["Orders.CreatedAt", "Orders.OrderDate", "Customers", "events: orders", "events: customers"]
+          fit: good
+          reason: "Late facts are planted in S: ~1.5% of orders carry a CreatedAt 1-10 days after OrderDate, so Monday's run is followed by Monday rows turning up later. The late DIMENSION comes with D2: on arrival day 43 order 10315 is keyed at 08:29 while customer RIVE2's record arrives at 10:37, and on day 45 order 10331 is keyed at 08:09 while KEST5's arrives at 08:40, so a load that runs in between must hold the fact or create an inferred member. Plants read on the PostgreSQL install 2026-12-29."
         status: planned
       - n: "25"
         slug: errors-retries-dead-letters
@@ -507,7 +598,7 @@ series:
           source: northwind_co_s
           tables: ["WebOrders", "WebOrders.Payload", "Orders"]
           fit: good
-          reason: "WebOrders.Payload has row-level failures that must not stop the load: quantities as text, decimal-comma prices and missing ship_to keys, roughly 1 in 25 each, so a dead-letter table with the payload and the reason sits beside thousands of good rows; Orders proves nothing was lost (loaded plus dead-lettered equals received). Retries are simulated connection failures and need no data."
+          reason: "WebOrders.Payload has row-level failures that must not stop the load: quantities as text (239 payloads, about 1 in 12), decimal-comma prices (281, about 1 in 10) and missing ship_to keys (111 of 2,763, about 1 in 25), so a dead-letter table with the payload and the reason sits beside thousands of good rows; Orders proves nothing was lost (loaded plus dead-lettered equals received). Retries are simulated connection failures and need no data."
         status: planned
       # ADDED 2026-08-24, and it closes the one genuine mainstream gap a full sweep of all twelve
       # tracks found: NOTHING anywhere mentioned PII, masking, anonymisation, retention or
@@ -546,9 +637,9 @@ series:
         hands_on: ["koan:diagnose", "koan:rerun", "koan:count:queries"]
         data:
           source: northwind_co_s
-          tables: ["Customers.ContactName", "Customers.Phone", "Customers.Email", "Customers.Address", "Employees.BirthDate", "Employees.HomePhone", "Orders.ShipAddress", "WebOrders.Payload", "CustomerChanges.NewValue"]
-          fit: partial
-          reason: "The obvious personal columns exist, and CustomerID recurs in Orders, WebOrders.Payload and CustomerChanges, so a random mask visibly breaks the joins while a deterministic one keeps them; CustomerChanges.OldValue/NewValue also hold contact names, a history table leaking PII. Missing are the ones people miss that the brief names: Employees.Notes is NULL on every row and there is no IP address or free text; add EXTENSION Orders.DeliveryNotes (free text on a few % of orders, some carrying a contact name or phone) and WebOrders.ClientIP, each on its own stream."
+          tables: ["Customers.ContactName", "Customers.Phone", "Customers.Email", "Customers.Address", "Employees.BirthDate", "Employees.HomePhone", "Orders.ShipAddress", "WebOrders.Payload", "CustomerChanges.NewValue", "Orders.DeliveryNotes", "WebOrders.ClientIP", "Employees.Notes"]
+          fit: good
+          reason: "The obvious personal columns exist, and CustomerID recurs in Orders, WebOrders.Payload and CustomerChanges, so a random mask visibly breaks the joins while a deterministic one keeps them; CustomerChanges.OldValue/NewValue also hold contact names, a history table leaking PII. The ones people miss are there too: Orders.DeliveryNotes holds 526 free-text notes, 212 of them carrying a name or a phone number; WebOrders.ClientIP is on all 2,765 web orders (559 distinct addresses); Employees.Notes is filled for employees 28 and 29. Measured on the PostgreSQL install 2026-12-29."
         status: planned
       # SOURCE (kimball): THE SURROGATE KEY PIPELINE — his name for swapping business keys to warehouse keys at load.
       # CORE, added 2026-08-24: Series 2 - 35 (load order) is core and depends on
@@ -566,10 +657,10 @@ series:
         tags: ["kimball"]
         hands_on: ["koan:complete"]
         data:
-          source: northwind_co_s
+          source: [northwind_co_s, northwind_co_changes_s]
           tables: ["Customers.CustomerID", "Products.ProductID", "Employees.EmployeeID", "Shippers.ShipperID", "Orders", "Order Details"]
           fit: good
-          reason: "Real business keys of different kinds (text CustomerID, integer ProductID/EmployeeID) are swapped for warehouse keys while loading Orders and Order Details; the target shape is the planned D5 star (dim_customer, fact_order_line). The unknown-member lookup gets its miss from the Customers.CreatedAt extension proposed at 2 · 20."
+          reason: "Real business keys of different kinds (text CustomerID, integer ProductID/EmployeeID) are swapped for warehouse keys while loading Orders and Order Details; the target shape is the planned D5 star (dim_customer, fact_order_line). A full load of S finds every key, so the unknown-member lookup gets its misses from D2's change log: against the current dim_customer, 11 orders from 6 customers not in it yet (ALPIX, UPLA8 and customers created in the log) and 6 records with no CustomerID. Measured on PostgreSQL 2026-12-29."
         status: planned
       # SOURCE (kimball): Dimensions before facts, and why. A direct consequence of the surrogate key pipeline.
       - n: "35"
@@ -589,14 +680,23 @@ series:
         status: planned
       - n: "40"
         slug: cross-database-pipelines
-        title: "Cross-Database Pipelines — Northwind PostgreSQL → ClickHouse"
-        hands_on: ["koan:equivalent", "clickhouse"]
+        title: "Cross-Database Pipelines — Moving Northwind Company Between Two Databases"
+        hands_on: ["koan:equivalent", "cloudbeaver"]
         data:
           source: northwind_co_s
           tables: ["Orders", "Order Details", "Products.UnitPrice", "Orders.UpdatedAt", "Customers.Region"]
           fit: good
-          reason: "Northwind Company S installs on PostgreSQL today and the pipeline is what moves it to ClickHouse, so no ClickHouse install of the dataset is needed. The type seams are real: DECIMAL(19,4) money, TIMESTAMP, nullable columns (Region, ShippedDate) against ClickHouse's Nullable, and a table name with a space; _dataset_info's checksums prove the copy. The title's 'Northwind PostgreSQL' should say Northwind Company."
+          reason: "Northwind Company S installs on PostgreSQL, and the pipeline copies it into a second PostgreSQL database whose column types are declared by the pipeline, so every seam a copy between databases has can be measured: Freight loaded as real keeps every value and the checksum, yet SUM gives 693,051.6 instead of 693,052.88; prices as double turn revenue into 15,017,031.153499914; ShipRegion declared NOT NULL fails the load, and FORCE_NOT_NULL turns its 7,423 NULLs into empty strings; and 'Order Details' has a space in its name. _dataset_info's checksums, reproduced as one SQL query, prove the copy. Measured between two PostgreSQL connections 2026-12-29."
         status: planned
+      # ADDED 2026-12-29 (owner): NAME THE THREE ORCHESTRATORS PEOPLE MEET, and the one idea they share.
+      #   Airflow   the incumbent: DAGs as Python, a scheduler, a web UI, a large operator library.
+      #   Dagster   built around the DATA a step produces (assets) rather than the task that ran.
+      #   Prefect   plain Python functions turned into flows, with less ceremony to start.
+      # THE SHARED IDEA, taught here and used again at 3 · 25: A RUN PROCESSES A DATE WINDOW. A run
+      # is not "load whatever is new now"; it is "load 2024-12-23", the window it was scheduled for
+      # (Airflow calls it the logical date and the data interval). That is what makes a re-run of
+      # one day safe and a backfill possible. The demonstration stays in Rundeck, which this course
+      # already uses; the three tools are named, not taught.
       - n: "45"
         slug: orchestration-and-dags
         title: "Orchestration & DAGs — Expressing Dependencies Instead of Chaining Cron Jobs"
@@ -620,10 +720,10 @@ series:
         core: true
         tags: ["project"]
         data:
-          source: northwind_co_s
-          tables: ["Customers", "Products", "Employees", "Orders", "Order Details", "WebOrders.Payload"]
-          fit: partial
-          reason: "Five tables in order, gated, run on S: dimensions Customers/Products/Employees, then Orders and Order Details, with WebOrders' malformed payloads as dead-lettered rows. Too weak for the gate: S has no negative quantities, unknown customers or duplicate order IDs to route; D2 (northwind_co_changes) day 45's planted bad load supplies all three, which makes the gate and the dead-letter path both fire in one run."
+          source: [northwind_co_s, northwind_co_changes_s]
+          tables: ["Customers", "Products", "Employees", "Orders", "Order Details", "WebOrders.Payload", "events: orders"]
+          fit: good
+          reason: "Five tables in order, gated: dimensions Customers, Products and Employees, then Orders and Order Details, with WebOrders' malformed payloads dead-lettered. D2's arrival day 45 gives the gate all three things to route in one run (a duplicate OrderID 10330, a negative Quantity on 10334, unknown customer ALPIX on 10338), so the gate and the dead-letter path both fire; and after day 70 no WebOrders events arrive while Orders keep coming, the quiet failure a freshness check must catch. Plants read on the PostgreSQL install 2026-12-29."
         status: planned
   # RENAMED TWICE ON 2026-09-02, and the second rename corrects the first. Both attempts are
   # recorded because the pair is more instructive than either.
@@ -654,6 +754,8 @@ series:
   # along, and only the titles were drifting.
   #
   # ── WHY 15 AND 20 ARE IN THIS SERIES AND NOT IN SERIES 4 ────────────────────────────────
+  # (Numbers below are as they were on 2026-09-02. The decision episode called 20 here is 42
+  # now, and 20 has been snapshot loads since 2026-12-29.)
   # Asked three separate times on 2026-09-02, which is enough evidence that it will be asked
   # again. Both episodes have "stream" in them and Series 4 is called Streaming Pipelines, so
   # the instinct to move them is reasonable. Do not act on it.
@@ -740,18 +842,18 @@ series:
       # else designed: re-runnable, keyed, dimensions before facts, reconciled.
       - n: "05"
         slug: building-the-star-schema
-        title: "Building the Star Schema — The Production Load, Into DuckDB and ClickHouse"
+        title: "Building the Star Schema — The Production Load, Reconciled Row for Row"
         credits:
           - source: kimball
             concept: "Loading a star designed by Kimball's method — see Data Modeling, Series 3"
         tags: ["kimball"]
-        hands_on: ["koan:author", "duckdb"]
+        hands_on: ["koan:author", "cloudbeaver"]
         core: true
         data:
           source: [northwind_co_s, northwind_co_dw_s]
           tables: ["Orders", "Order Details", "Customers", "Products", "fact_order_line", "fact_order", "dim_customer", "dim_product", "dim_date"]
-          fit: partial
-          reason: "Both ends exist: D1-S's orders, lines, customers and products are what the star is loaded from, and D5-S (academy-northwind-co-dw-install, verified on DuckDB 2026-09-20) is the star somebody else designed, with fact_order_line keeping the order number and dim_date 2020-2025 carrying ISO weeks and a July fiscal year, so the learner's load reconciles row for row. Partial because the ClickHouse half has never been run: the install script supports ClickHouse, but no load has been tried there. (Retitled 2026-12-14: the old title named a SQLite source that Northwind Company does not have.)"
+          fit: good
+          reason: "Both ends exist, installed and verified on PostgreSQL 16.2 2026-12-29: D1-S's orders, lines, customers and products are what the star is loaded from, and D5-S is the star somebody else designed, with fact_order_line keeping the order number and dim_date 2020-2025 carrying ISO weeks and a July fiscal year, so the learner's load reconciles row for row. (Retitled 2026-12-14: the old title named a SQLite source that Northwind Company does not have; and again 2026-12-29, when the courses moved to PostgreSQL only.)"
         status: planned
       # SOURCE (kimball): The TYPE 2 load: close the current row, open a new one, keep the durable key stable.
       - n: "10"
@@ -814,7 +916,7 @@ series:
           source: northwind_co_changes_s
           tables: ["events: orders", "events: order_details", "events: customers"]
           fit: good
-          reason: "D2 is the log-shaped feed this needs, and it verifies: 6,142 events over 91 arrival days, each with an op (4,725 creates, 1,406 updates, 6 deletes, and 5 whose op is none of the three — the tail of day 58's reject burst), before and after images, an event_time, an arrival_time and an offset. The deletes are the point, because a watermark cannot see them: a line removed from open order 10145 on day 21 without Orders.UpdatedAt moving, and order 10242 keyed in error on day 33 and deleted 25 minutes later with its lines. Built and verified on DuckDB 2026-09-20."
+          reason: "D2 is the log-shaped feed this needs, and it verifies: 6,205 events over 91 arrival days, each with an op (4,729 creates, 1,465 updates, 6 deletes, and 5 whose op is none of the three — the tail of day 58's reject burst), before and after images, an event_time, an arrival_time and an offset. The deletes are the point, because a watermark cannot see them: a line removed from open order 10145 on day 21 without Orders.UpdatedAt moving, and order 10242 keyed in error on day 33 and deleted 25 minutes later with its lines. Built and verified on PostgreSQL 2026-12-29."
         status: planned
       # ADDED 2026-09-02, into a slot that was already EMPTY — this series ran 15 then 25 with
       # no comment explaining the gap. It fills it because TWO EPISODES ALREADY LEAN ON A
@@ -887,6 +989,45 @@ series:
       # was narrowed to its batch framing, the only thing depending on event time was Series 4,
       # and a core episode whose only dependents live in a 0-core series is misfiled. Episode 42
       # NAMES the three ideas and hands them over; it does not define them.)
+      #
+      # 20 IS SNAPSHOT LOADS SINCE 2026-12-29 (owner). The slot was empty again after the move
+      # above. 05 loads a TRANSACTION fact: one row per order line, inserted once, never touched.
+      # Kimball's other two fact types load differently, and nothing in the track loaded them:
+      #   PERIODIC SNAPSHOT     one row per product per month-end, APPENDED at each period's close.
+      #                         The trap: stock is semi-additive, so a month that is re-run must
+      #                         replace its rows, never add to them.
+      #   ACCUMULATING SNAPSHOT one row per order, UPDATED IN PLACE as it reaches each milestone:
+      #                         ordered, shipped, invoiced, delivered. The load is a MERGE on the
+      #                         order key, and a milestone not reached yet is the "not yet" date
+      #                         row, never NULL.
+      # Data Modeling, Series 3 designs both; this is the load that keeps them current.
+      # SOURCE (kimball): PERIODIC and ACCUMULATING SNAPSHOT loads — append each period; update each milestone in place.
+      - n: "20"
+        slug: loading-snapshot-facts
+        title: "Loading Snapshot Facts — Month-End Stock Appended, the Order Pipeline Updated in Place"
+        credits:
+          - source: kimball
+            concept: "PERIODIC and ACCUMULATING SNAPSHOT loads — append each period; update each milestone in place"
+        tags: ["kimball"]
+        hands_on: ["koan:author", "koan:rerun"]
+        data:
+          source: [northwind_co_s, northwind_co_changes_s, northwind_co_dw_s]
+          tables: ["StockMovements", "Products.UnitsInStock", "Orders", "Invoices", "CourierConfirmations", "events: orders", "fact_inventory_monthly", "dim_date"]
+          fit: good
+          reason: "Both snapshots have their source and an answer key at S. StockMovements' signed quantities sum to Products.UnitsInStock, so a month-end stock snapshot can be built and checked, and D5-S's fact_inventory_monthly (4,800 product month-ends over 60 months) is the shipped result to reconcile to; summing its units_on_hand over the twelve months of 2024 gives 119,694 against 5,015 on hand at 2024-12-31 (PostgreSQL, 2026-12-29), the semi-additive trap in one line. For the accumulating snapshot, Orders, Invoices and CourierConfirmations give each order's milestones, and D2's change log fills ship dates day by day, so the same order row is updated by later runs."
+        status: planned
+      # ADDED 2026-12-29 (owner): A BACKFILL IS MANY RUNS OF ONE DATE WINDOW, which 2 · 45 taught.
+      # Rewriting March and April is running the March-1 to April-30 windows again, each one
+      # replacing only its own rows, so the same job that loads one night loads two months.
+      # Name how the three orchestrators do it, in one line each, and what goes wrong:
+      #   CATCHUP         Airflow starts every missed window since start_date the moment a DAG is
+      #                   switched on. The commonest surprise there is: a new DAG with an old
+      #                   start_date launches hundreds of runs.
+      #   DEPENDS_ON_PAST a window waits for the previous window to succeed. Right for a running
+      #                   total; wrong for independent days, where it turns one failure into a
+      #                   standstill.
+      #   Dagster runs a backfill over an asset's partitions; Prefect runs the flow once per window
+      #   with the window as a parameter. Same idea, three spellings.
       - n: "25"
         slug: backfills-and-reprocessing
         title: "Backfills & Reprocessing — Rewrite History Without Breaking Downstream"
@@ -896,7 +1037,7 @@ series:
           source: northwind_co_s
           tables: ["Orders", "Order Details", "Invoices", "CourierConfirmations", "Orders.ShippedDate"]
           fit: good
-          reason: "Company S: 10,000 orders and 25,233 lines over 60 months, 177 orders in June 2024. The lesson is rewriting a month without breaking downstream, not its size: a month's backfill took 18 ms at S and 87 ms at M (DuckDB, 4 threads, 2026-09-26), a demonstration at either. The reason to backfill is in the rows: the Speedy Express outage leaves ShippedDate empty on 31 of its 151 March 2024 orders and 36 of its 158 in April that were not cancelled, against 4 in February."
+          reason: "Company S: 10,000 orders and 25,233 lines over 60 months, 177 orders in June 2024. The lesson is rewriting a month without breaking downstream, not its size: backfilling March 2024 on PostgreSQL rewrote 472 lines in 9-11 ms at S and 4,930 lines in 75-79 ms at M (2026-12-29), a demonstration at either. The reason to backfill is in the rows: during the Speedy Express outage, March to August 2024, its orders marked Shipped have no ShippedDate (28 in March, 33 in April, then 25, 32, 32 and 27), against none in February."
         status: planned
       - n: "30"
         slug: idempotent-merge-at-scale
@@ -906,7 +1047,7 @@ series:
           source: [northwind_co_s, northwind_co_changes_s]
           tables: ["Order Details", "Orders", "Orders.UpdatedAt", "events: orders"]
           fit: good
-          reason: "Both halves are built and verified on DuckDB 2026-09-20: Company S (10,000 orders, 25,233 order lines on the composite key OrderID + ProductID) for MERGE's scan cost, counted in rows, and D2 for the delta batch to merge, where 9 transactions are delivered twice — the same event_id, a new offset — so one batch can hold two source rows for one target key. That is the case PostgreSQL MERGE errors on, INSERT ... ON CONFLICT cannot touch a row twice in one statement, and ClickHouse ReplacingMergeTree only settles eventually. None of it depends on volume: merging 5,000 rows took 14 ms at S and 23 ms at M (DuckDB, 2026-09-26)."
+          reason: "Both halves are built and verified on PostgreSQL 2026-12-29: Company S (10,000 orders, 25,233 order lines on the composite key OrderID + ProductID) for MERGE's scan cost, counted in rows, and D2 for the delta batch to merge, where 11 transactions are delivered twice — the same event_id, a new offset — so one batch can hold two source rows for one target key. That is the case PostgreSQL MERGE errors on, INSERT ... ON CONFLICT cannot touch a row twice in one statement, and ClickHouse ReplacingMergeTree only settles eventually. None of it depends on volume: a PostgreSQL MERGE of 5,000 rows (4,000 updates, 1,000 inserts) took 32-33 ms at S and 38-41 ms at M (2026-12-29)."
         status: planned
       # ALSO OWNS THE AUDIT DIMENSION, folded in because the SKILL is daily even though
       # Kimball's particular implementation is only one way to get it.
@@ -931,20 +1072,20 @@ series:
         tags: ["kimball"]
         hands_on: ["koan:diagnose", "koan:capture"]
         data:
-          source: northwind_co_s
-          tables: ["WebOrders.Payload", "Orders", "Order Details"]
-          fit: partial
-          reason: "A contract on WebOrders.Payload (keys, types) is broken today by the planted missing ship_to and text quantities, and audit columns (_loaded_at, _batch_id, _source_file) go on the learner's own load. Too weak for 'which run produced this row?': one snapshot is one run; needs D2 (northwind_co_changes) applied over many days, with day 45's bad load as the run a wrong report traces back to and a daily volume history that makes the anomaly visible."
+          source: [northwind_co_s, northwind_co_changes_s]
+          tables: ["WebOrders.Payload", "Orders", "Order Details", "events: orders"]
+          fit: good
+          reason: "A contract on WebOrders.Payload (keys, types) is broken today by the planted missing ship_to and text quantities, and audit columns (_loaded_at, _batch_id, _source_file) go on the learner's own load. D2 applied over its arrival days makes 'which run produced this row?' answerable: day 45's bad load is the run a wrong report traces back to, and the web feed that goes quiet after day 70 while Orders keep arriving is the anomaly a daily volume history shows. Plants read on the PostgreSQL install 2026-12-29."
         status: planned
       - n: "40"
         slug: bulk-loading-and-parallelism
         title: "Bulk Loading & Parallelism — COPY, Partitions and Throughput"
         hands_on: ["koan:count:scanned"]
         data:
-          source: [northwind_co_l, northwind_co_files_l]
-          tables: ["Order Details", "Orders", "StockMovements", "order_lines/month=YYYY-MM"]
+          source: [northwind_co_s, northwind_co_m]
+          tables: ["Order Details", "Orders"]
           fit: good
-          reason: "Company L installs and verifies with SCALE 'L' (academy-verify, DuckDB 2026-09-20): 1,000,000 orders and 2,510,619 order lines, which is the throughput to move. D4 supplies the file side at any scale: order_lines/ as 60 month-partitioned Parquet files and order_lines_csv/ as the same 60 months in CSV, so JDBC batches against COPY, and one loader against one per partition, can both be timed. Exported and read back at S and M on DuckDB 2026-09-20 (250,834 lines at M in 88 seconds); rerun it at SCALE L for the files this episode loads."
+          reason: "Company M installs on PostgreSQL and is enough to show the gap between ways of loading: COPY moves its 250,834 order lines in 506 ms (PostgreSQL 16.2, 2026-12-29, one run on a shared server), the figure JDBC batches, and one loader against one per month, are timed against; S (25,233 lines) runs the same steps in a blink. L (1,000,000 orders) is not needed, and is not installed on PostgreSQL."
         status: planned
       # MOVED HERE FROM 20 ON 2026-09-02. IT IS THE GATE, AND A GATE BELONGS NEXT TO THE DOOR
       # IT GATES — Series 4 begins immediately after the project, and this is the episode that
@@ -990,8 +1131,8 @@ series:
         data:
           source: [northwind_co_s, northwind_co_changes_s, northwind_co_dw_s]
           tables: ["Orders", "Order Details", "CustomerChanges", "PriceChanges", "events: orders", "fact_order_line", "dim_customer"]
-          fit: partial
-          reason: "On S today the pipeline can load the star with SCD2 from CustomerChanges/PriceChanges and backfill the outage months from CourierConfirmations. Missing for end to end: D2's daily change feed for the CDC and incremental steps, and D5-S as the reference star the orchestrated result reconciles to (row counts and checksums). Volume is not this project's point, so S is kept."
+          fit: good
+          reason: "Every stage has its data at S: the initial load, SCD2 from CustomerChanges and PriceChanges, and the outage months backfilled from CourierConfirmations; D2's arrival days for the CDC and incremental steps, day 45's bad load included; and D5-S (northwind_co_dw_s), the reference star the orchestrated result reconciles to by row counts and checksums. All installed on PostgreSQL 2026-12-29. Volume is not this project's point, so S is kept."
         status: planned
 
   # ============================================================================
@@ -1095,7 +1236,7 @@ series:
           source: northwind_co_changes_s
           tables: ["events: orders", "event_time", "arrival_time"]
           fit: good
-          reason: "Every D2 event carries both times: event_time, when the order was keyed, and arrival_time, when the record reached the log, to the second, plus an offset. 66 transactions arrive 1 to 5 days late and 104 a few minutes out of order, so a window by event time and the same window by processing time genuinely disagree, and a watermark has something to be late for. 6,142 events over 91 arrival days, verified on DuckDB 2026-09-20."
+          reason: "Every D2 event carries both times: event_time, when the order was keyed, and arrival_time, when the record reached the log, to the second, plus an offset. 64 transactions arrive 1 to 5 days late and 103 a few minutes out of order, so a window by event time and the same window by processing time genuinely disagree, and a watermark has something to be late for. 6,205 events over 91 arrival days, verified on PostgreSQL 2026-12-29."
         status: planned
       # COUNTERPART: Series 1 · 15, Staging.
       # COVER: where "raw" lives when there is no landing table. THE LOG IS YOUR STAGING AREA —
@@ -1112,7 +1253,7 @@ series:
           source: northwind_co_changes_s
           tables: ["events: orders", "offset"]
           fit: good
-          reason: "D2 is the replayable event log: 6,142 events over 91 arrival days as JSONL, an offset on every record, so how long to keep it becomes a decision a learner can test — a 7-day window can no longer re-derive what a 30-day one still can. Built and verified on DuckDB 2026-09-20. The transform bug whose effect is noticed ten days in stays out of the generator on purpose: it is the lesson's own code, not something planted in the data."
+          reason: "D2 is the replayable event log: 6,205 events over 91 arrival days as JSONL, an offset on every record, so how long to keep it becomes a decision a learner can test — a 7-day window can no longer re-derive what a 30-day one still can. Built and verified on PostgreSQL 2026-12-29. The transform bug whose effect is noticed ten days in stays out of the generator on purpose: it is the lesson's own code, not something planted in the data."
         status: planned
       # COUNTERPART: Series 2 · 10 (Data Quality Gates) and 2 · 25 (Errors, Retries & Dead
       # Letters).
@@ -1130,7 +1271,7 @@ series:
           source: northwind_co_changes_s
           tables: ["events: orders", "events: order_details"]
           fit: good
-          reason: "Day 45's bad load is in D2: a second Orders row for OrderID 10330, a negative Quantity on order 10334, and order 10338 for CustomerID ALPIX, which does not exist. The poison record is day 52 — one truncated, unparseable line with the intact event straight after it — and day 58, 14:00 to 14:20, is the burst: 20 records with no usable key, op, table or row, a jump in the rejected share for a gate to catch. D6 lands all 21 in _rejects with the reason (5 no row, 5 unknown op, 5 no key, 5 unknown table, 1 not JSON). Built and verified on DuckDB 2026-09-20."
+          reason: "Day 45's bad load is in D2: a second Orders row for OrderID 10330, a negative Quantity on order 10334, and order 10338 for CustomerID ALPIX, which does not exist. The poison record is day 52 — one truncated, unparseable line with the intact event straight after it — and day 58, 14:00 to 14:20, is the burst: 20 records with no usable key, op, table or row, a jump in the rejected share for a gate to catch. D6 lands all 21 in _rejects with the reason (5 no row, 5 unknown op, 5 no key, 5 unknown table, 1 not JSON). Built and verified on PostgreSQL 2026-12-29."
         status: planned
       # COUNTERPART: Series 2 · 15, Deduplication & Conformance.
       # COVER: batch dedup scans the table. A stream cannot, so dedup becomes KEYED STATE plus
@@ -1140,13 +1281,13 @@ series:
       # cost, and the unbounded key space that fills a disk.
       - n: "15"
         slug: deduplication-with-state
-        title: "Deduplication With State — One Customer, One Row, Within Seven Days"
+        title: "Deduplication With State — One Event, One Row, Within a Window"
         hands_on: ["koan:count:rows-held", "koan:predict"]
         data:
           source: northwind_co_changes_s
           tables: ["events: orders", "OrderID"]
           fit: good
-          reason: "D2 delivers 9 transactions twice inside the window — the same event_id, a new offset — and sends orders 10281, 10297 and 10305 again 8 to 10 days after they first arrived. So a 7-day dedup window catches the first kind and lets those three through, and the window's size is visibly a business decision rather than a default. Built and verified on DuckDB 2026-09-20."
+          reason: "D2 delivers 11 transactions twice inside the window — the same event_id, a new offset — and sends orders 10281, 10297 and 10305 again 8 to 10 days after they first arrived. So a 7-day dedup window catches the first kind and lets those three through, and the window's size is visibly a business decision rather than a default. Built and verified on PostgreSQL 2026-12-29."
         status: planned
       # COUNTERPART: Series 2 · 35, Load Order — Dimensions First, Then Facts.
       # COVER: in batch you control the order and load dimensions first. In a stream YOU DO NOT
@@ -1163,7 +1304,7 @@ series:
           source: northwind_co_changes_s
           tables: ["events: customers", "events: orders"]
           fit: good
-          reason: "D2 plants both halves, with minutes to work in: order 10315 keyed at 08:29 on day 43 while customer RIVE2's record arrives at 10:37, and order 10331 at 08:09 on day 45 while customer KEST5's arrives at 08:40 — so buffer-with-timeout and placeholder-then-correct behave differently. Customer UPLA8 is the harder one: created in the source, its event never reaches the log, though its orders do. The log carries 4 new-customer events besides, so this is no longer only about changed customers. Built and verified on DuckDB 2026-09-20."
+          reason: "D2 plants both halves, with minutes to work in: order 10315 keyed at 08:29 on day 43 while customer RIVE2's record arrives at 10:37, and order 10331 at 08:09 on day 45 while customer KEST5's arrives at 08:40 — so buffer-with-timeout and placeholder-then-correct behave differently. Customer UPLA8 is the harder one: created in the source, its event never reaches the log, though its orders do. The log carries 4 new-customer events in all, RIVE2 and KEST5 among them, so this is no longer only about changed customers. Built and verified on PostgreSQL 2026-12-29."
         status: planned
       # COUNTERPART: Series 2 · 30, Surrogate Keys & Dimension Lookups.
       # COVER: a batch lookup joins against a dimension that is standing still. A streaming
@@ -1181,7 +1322,7 @@ series:
           source: northwind_co_changes_s
           tables: ["events: customers", "events: price_changes", "events: orders"]
           fit: good
-          reason: "D2 plants the two as-of cases by name: on day 47 GOLD4, the biggest buyer, moves from Wholesale to Restaurant, and order 10312 — keyed 2025-02-11, before the change — arrives after it; on day 50 product 77 goes from 9.62 to 10.39, with order 10364, keyed the day before, arriving after. A lookup at processing time picks the wrong version and an as-of-event-time join the right one, and the difference has a customer and a price attached. Continues D1's CustomerChanges and PriceChanges; built and verified on DuckDB 2026-09-20."
+          reason: "D2 plants the two as-of cases by name: on day 43 GOLD4, the biggest buyer, moves from Wholesale to Restaurant, and order 10312 — keyed 2025-02-11, before the change — arrives after it; on day 50 product 77 goes from 9.62 to 10.39, with order 10364, keyed the day before, arriving after. A lookup at processing time picks the wrong version and an as-of-event-time join the right one, and the difference has a customer and a price attached. Continues D1's CustomerChanges and PriceChanges; built and verified on PostgreSQL 2026-12-29."
         status: planned
       # COUNTERPART: Series 1 · 30, Idempotency — Re-Runnable Loads.
       # COVER: exactly-once inside an engine is real; EXACTLY-ONCE ENDS AT THE EDGE. The moment
@@ -1199,7 +1340,7 @@ series:
           source: northwind_co_changes_s
           tables: ["events: orders", "OrderID", "offset"]
           fit: good
-          reason: "Beyond the 9 transactions the source itself sends twice, D2 plants the consumer's own failure: on day 60 at 00:30, offsets 4197 to 4212 are delivered again, exactly as a restart would. An append-only sink double-counts those 16; an upsert on OrderID does not. Built and verified on DuckDB 2026-09-20."
+          reason: "Beyond the 11 transactions the source itself sends twice, D2 plants the consumer's own failure: on day 60 at 00:30, offsets 4254 to 4268 are delivered again, exactly as a restart would. An append-only sink double-counts those 15; an upsert on OrderID does not. Built and verified on PostgreSQL 2026-12-29."
         status: planned
       # COUNTERPART: Series 1 · 40, Row Counts & Logging — Proving the Load Did What You Think.
       # COVER: you cannot count the rows of a thing with no end. So reconciliation becomes
@@ -1215,11 +1356,11 @@ series:
           source: [northwind_co_changes_s, northwind_co_s]
           tables: ["events: orders", "Orders"]
           fit: good
-          reason: "D2 carries the source's own count for every closed window: 90 daily control-total events (orders, order lines and amount, as the source system reports them). Because 66 transactions arrive 1 to 5 days late, a window reconciled before its watermark passes comes up short, and reconciled after it agrees — which is the whole lesson. D1-S anchors the totals up to 2024-12-31. Both built and verified on DuckDB 2026-09-20."
+          reason: "D2 carries the source's own count for every closed window: 90 daily control-total events (orders, order lines and amount, as the source system reports them). Because 64 transactions arrive 1 to 5 days late, a window reconciled before its watermark passes comes up short, and reconciled after it agrees — which is the whole lesson. D1-S anchors the totals up to 2024-12-31. Both built and verified on PostgreSQL 2026-12-29."
         status: planned
       # COUNTERPART: Series 3 · 25, Backfills & Reprocessing.
       # COVER: replay from an offset or a savepoint instead of re-running a date range. What
-      # makes replay safe (idempotent sinks from 25, and a retention window from 00) and what
+      # makes replay safe (idempotent sinks from 30, and a retention window from 05) and what
       # makes it a disaster (a non-idempotent sink, or a downstream that already published).
       # Reprocessing into a parallel output and switching over, rather than in place.
       # LAMBDA AND KAPPA GET ONE PARAGRAPH EACH, named and not taught — they are the two
@@ -1232,7 +1373,7 @@ series:
           source: northwind_co_changes_s
           tables: ["events: orders", "offset"]
           fit: good
-          reason: "D2 is replayable by construction: a JSONL log starting from the D1-S snapshot of 2024-12-31, an offset on each of its 6,142 events, and a deterministic generator, so a replay lands the same rows twice. Day 60's redelivered offsets (4197 to 4212) are the double-count risk when reprocessing into a parallel output and switching over. Built and verified on DuckDB 2026-09-20; as in 4 · 05, the transform bug that motivates the reprocess is the lesson's own code."
+          reason: "D2 is replayable by construction: a JSONL log starting from the D1-S snapshot of 2024-12-31, an offset on each of its 6,205 events, and a deterministic generator, so a replay lands the same rows twice. Day 60's redelivered offsets (4254 to 4268) are the double-count risk when reprocessing into a parallel output and switching over. Built and verified on PostgreSQL 2026-12-29; as in 4 · 05, the transform bug that motivates the reprocess is the lesson's own code."
         status: planned
       # THE PROJECT, and it deliberately mirrors Series 1 · 50 ("A Load That Is Safe to Run
       # Twice") so the series closes on the same promise as the batch one.
@@ -1245,5 +1386,5 @@ series:
           source: northwind_co_changes_s
           tables: ["events: orders", "events: order_details", "events: customers", "events: price_changes"]
           fit: good
-          reason: "The whole series arrives on one feed, and it verifies: 6,142 events over 91 arrival days with 66 late and 104 out of order, 9 delivered twice and offsets 4197 to 4212 redelivered on day 60, a poison line on day 52 and a 20-record reject burst on day 58, facts before their customer on days 43 and 45, day 45's bad load, and 90 daily control totals to reconcile against — twice, to prove the pipeline safe to replay. _plants names all 29 incidents with the episode each belongs to. Built and verified on DuckDB 2026-09-20."
+          reason: "The whole series arrives on one feed, and it verifies: 6,205 events over 91 arrival days with 64 late and 103 out of order, 11 delivered twice and offsets 4254 to 4268 redelivered on day 60, a poison line on day 52 and a 20-record reject burst on day 58, facts before their customer on days 43 and 45, day 45's bad load, and 90 daily control totals to reconcile against — twice, to prove the pipeline safe to replay. _plants names all 29 incidents with the episode each belongs to. Built and verified on PostgreSQL 2026-12-29."
         status: planned

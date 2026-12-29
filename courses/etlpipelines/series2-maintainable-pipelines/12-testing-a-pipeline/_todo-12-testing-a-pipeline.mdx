@@ -15,53 +15,118 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_12/TestingAPipelineKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comment above it: gate against test, and the order of the four)
+      datasets/scripts/academy-northwind-co-install.groovy   the WebOrders.Payload defects the fixture is cut from
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
     Whatever the reader learns must still be true away from our tools.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  Data Quality Gates — Nulls, Ranges and Referential Gaps, Before They Land
-      THIS:    Testing a Pipeline — Catching a Bad Change Before Tonight's Run Does
-      after:   Deduplication & Conformance — One Customer, One Row
-    CORE.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
+    GOAL: test a pipeline's code before it runs on production data: the transform as a function on
+    a handful of hand-picked rows, one round trip through a scratch table, a diff of old against new
+    code on the same input, and the test that proves the load can run twice.
+    TEACHES, in this order:
+      - A quality gate checks THE DATA, at runtime, every night. A test checks THE CODE, before it
+        runs, on data you control. Gates without tests find a wrong change by breaking production.
+      - The transform is a function: rows in, rows out, no database needed. A parameterised job is
+        already one, which is why the parameterised-jobs episode pays off here.
+      - Fixtures, not production: a few rows that encode the cases you have been burned by, copied
+        from the real defects. If a fixture needs real shapes, the personal data episode is where a
+        safe copy comes from.
+      - The round trip: load into a scratch table and assert on what came out. Fewer, slower, and
+        the only way to catch a load statement that is subtly wrong.
+      - The diff: old code and new code on the same input, compared row by row. The most useful
+        test when changing a transform somebody else wrote.
+      - What is worth testing: the transform logic, the edge cases you have actually met, and the
+        shape contract from the schema drift episode. Not the database, not the driver, not that
+        SELECT * returns rows.
+      - The test that saves a career: run the load twice on the fixture, assert the table is
+        identical.
+    CORE: the gap a working engineer hits weekly, and the curriculum's comment says why.
+    BUILDS ON: the scripted pipelines episode (the parse step under test), the parameterised-jobs
+    episode (a job that is a function), the schema drift and data quality gates episodes (the cases
+    and the contract), ETL Fundamentals' idempotency episode (the property the last test locks in).
+    LEAVES OUT: testing SQL models (Transforming Data with dbt, as the track's excludes say); test
+    frameworks in depth (Learn Python or Java & Groovy for Data); checks on production data (the
+    data quality gates episode).
 
-    ── WHAT THIS LESSON SHOULD COVER (from curriculum.yaml) ────────────────
-     ADDED 2026-09-02, and it is the gap a working engineer hits WEEKLY. A coverage audit
-     found no episode anywhere on testing a pipeline, and the excludes hand "tested models"
-     to Transforming Data with dbt (Analytics Engineering) — but that is dbt's T. THIS COURSE OWNS EXTRACT AND
-     LOAD AND TESTED NEITHER.
-     THE DISTINCTION IS THE EPISODE, and 10 directly above is what makes it land:
-         A QUALITY GATE checks THE DATA, at runtime, every night, in production.
-         A TEST checks THE CODE, before it ever runs, on data you control.
-     A reader with gates and no tests finds out their change was wrong by breaking
-     production politely. That is the whole motivation and it needs no more.
-     WHAT IT OWES, and the order matters because most people start at the wrong end:
-       THE TRANSFORM IS A FUNCTION      rows in, rows out. Test it with a handful of rows
-                                        written by hand, no database required. This is where
-                                        05's parameterisation pays off — a parameterised job
-                                        is a function, and functions are testable.
-       FIXTURES, NOT PRODUCTION         a dozen rows that encode the cases you care about,
-                                        including the nasty ones from 07 and 10. Series 2 · 27
-                                        is where you get a safe copy if you need real shapes.
-       THE ROUND TRIP                   load into a scratch table, assert on what came out.
-                                        Slower, fewer of them, and the only way to catch a
-                                        MERGE that is subtly wrong.
-       THE DIFF                         run old and new against the same input and compare.
-                                        The single most useful thing when changing a
-                                        transform somebody else wrote.
-     WHAT IS WORTH TESTING, said plainly, because the honest answer is "less than you fear":
-     the transform logic, the edge cases you have actually been burned by, and the shape
-     contract from 07. NOT the database, not the driver, and not that SELECT * returns rows.
-     AND THE ONE THAT SAVES A CAREER: a test that proves the load is IDEMPOTENT — run it
-     twice against the fixture, assert the table is identical. Series 1 · 30 taught the
-     property; this is how you stop it regressing six months later.
+    THE PLAN:
+      1. The change that broke tonight's run, told as a story with real rows: someone "cleans" the
+         price parse to strip every character that is not a digit or a point. On the whole of
+         Company S it still loads every line and errors nowhere; 293 lines are wrong and the web
+         total goes from 4,109,593.57 to 20,877,439.99. A gate would see it after it landed; a
+         test sees it before.
+      2. The transform as a function: parse(payload) returns item lines or a reason. No database.
+      3. The fixture, seven real payloads chosen for what they carry:
+           WebOrderID 1   (order 17)   5 items, one price sent as "19,96"
+           WebOrderID 2   (order 20)   6 items, clean
+           WebOrderID 12  (order 99)   2 items, qty sent as "60", ship_to null
+           WebOrderID 13  (order 109)  1 item, qty sent as "12", no ship_to key
+           WebOrderID 126 (order 1211) items empty
+           WebOrderID 204 (order 1933) 1 item, ship_to null
+           WebOrderID 547 (order 3652) cut short, not JSON
+         Expected, written down before the code runs: 15 lines over 5 orders, total 9,151.60;
+         2 payloads give no lines (126 empty, 547 not JSON). Per order: 17 2,299.16, 20 4,542.40,
+         99 1,769.40, 109 167.04, 1933 373.60.
+      4. Unit tests on the function: the comma case (order 17 must be 2,299.16; the "cleaned"
+         parse gives 20,083.52), the text quantity (99, 109), the missing and null ship_to (they
+         must not fail the parse), the empty items and the cut-short payload (a reason, not an
+         exception). The cleaned parse fails exactly one assertion: order 17.
+      5. The round trip: load the fixture's lines into a scratch table with the real load statement
+         and assert against Order Details for the same orders: 15 lines, 0 differences in
+         quantity, price or discount, 9,151.60 on both sides. Order Details also has 9 lines for
+         1211 and 3652 (4,539.20 and 1,585.60): the test asserts they are reported as unparsed,
+         not silently missing.
+      6. The diff, on the whole of S as the fixed input: old parse against new, row by row. Old:
+         6,898 lines, 4,109,593.57. Cleaned: the same 6,898 lines, 293 differ, 20,877,439.99.
+         Lines with the same count and a different total: the diff names the 293.
+      7. The idempotency test: run the load twice against the fixture. Plain INSERT: 30 lines after
+         the second run (on all of S: 13,796 instead of 6,898). Delete-then-insert: 15 and 15.
+         Assert the table is identical after both, not just the count.
+      8. What not to test, in one paragraph: that PostgreSQL casts '60' to 60, that the driver
+         connects, that the table has rows.
+      9. Tools, named and not taught: pytest in Python and JUnit or Spock on the JVM are the usual
+         runners because they ship with the language's tooling; dbt's own tests and unit tests
+         are the same idea for SQL models, taught in Transforming Data with dbt.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s), installed by DataPallas: WebOrders.Payload for
+    the fixture (copied into the test as literals, so the unit tests need no database), Orders and
+    Order Details for the round trip and as the fixed input of the diff. Scratch tables only.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - The fixture of step 3: 15 lines, 9,151.60; per-order totals as listed, equal to Order
+        Details; 0 differences. With the comma stripped: 26,935.96, one line different (order 17).
+      - Order Details for the two unparsed fixture orders: 1211 6 lines 4,539.20; 3652 3 lines 1,585.60.
+      - Whole of S: 6,898 lines, 2,757 orders, 4,109,593.57; comma stripped: 293 lines differ,
+        20,877,439.99. Loaded twice with INSERT: 13,796; delete-then-insert twice: 6,898.
+      - ship_to in the fixture: null on 12 and 204, missing on 13, present on 1, 2 and 126.
+      - Not measured: test runner output and timings (no runner is part of this brief).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - How do you even test an ETL job — 57,726 views over 5 questions.
+          "How to test (unit test) on ETL process?" (15,084)
+          "How do I unit test and integration test my SSIS packages?" (15,053)
+          "How do I perform automated unit testing in SSIS packages?" (12,104)
+          "Airflow Python Unit Test?" (10,735)
+        HERE: steps 2 to 5: pull the transform out as a function, give it seven real payloads.
+      - Comparing two tables to prove nothing changed — 37,578 views over 2 questions.
+          "Quick way to validate two tables against each other" (30,129)
+          "SQL Fastest Way to find Data Difference Between Two Tables" (7,449)
+        HERE: step 6; EXCEPT both ways on the key, then on every column, names the 293 lines.
+      Left out: checking production data every night (the data quality gates episode).
+
+    YOUR TURN (in PostgreSQL, CloudBeaver or psql, on the installed Company S; expected results
+    measured):
+      1. Put the seven fixture payloads (WebOrderIDs 1, 2, 12, 13, 126, 204, 547) in a temp table
+         and parse them as the scripted pipelines episode does. Expect 15 lines over 5 orders,
+         9,151.60, and 126 and 547 giving no lines.
+      2. Compare your 15 lines with Order Details using EXCEPT both ways. Expect 0 rows each way.
+      3. Parse the fixture again with the "cleaned" price (non-digits stripped) and diff it against
+         the first parse. Expect 1 line different, order 17: 2,299.16 against 20,083.52.
+      4. Load the 15 lines into a scratch table twice with INSERT, then twice with delete-then-
+         insert. Expect 30, then 15 after each run.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
@@ -83,7 +148,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

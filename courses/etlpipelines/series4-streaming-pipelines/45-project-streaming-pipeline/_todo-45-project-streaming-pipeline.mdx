@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series4/_45/ProjectStreamingPipelineKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: the whole header (THE TABLES, PLANTED) and section 3
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6, whose live Orders count the project's output must match
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,25 +26,80 @@ published: false
     engines (Kafka, Flink, Beam) have courses of their own. If this episode starts
     teaching one of them, it has stopped being about pipeline correctness.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Streaming Pipelines (advanced) — "the same correctness, when the data never ends"
-      before:  Replay and Reprocessing — Rewriting History Without Double-Counting It
-      THIS:    Project — A Streaming Pipeline That Is Safe to Replay
-      after:   (end of the course)
-    CORE.
-
-    ── THE SERIES RULE: NAME YOUR COUNTERPART ──────────────────────────────
-    Every episode here is a Series 1 or 2 episode ASKED AGAIN for data that never ends,
-    and the contrast IS the lesson — "you know this for batch; here is what changes".
-    The counterpart is named in the coverage notes below. An episode that cannot name
-    one does not belong in this series.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
+    GOAL: build, from the series' parts, one streaming pipeline over the whole change log that
+    quarantines what it cannot use, drops what arrives twice, survives facts before their customer,
+    reads dimensions as of event time, writes idempotently, reconciles every closed day against the
+    source, and gives the same output when it is run again or replayed.
+    TEACHES, in this order: nothing new. (1) The batch project's promise, restated for a stream: run it
+    twice and nothing moves becomes REPLAY IT and nothing moves. (2) Every stage keeps its own output
+    and its own count, so the pipeline says out loud what it did. (3) The proof is the source's own
+    control totals, and every day that does not match is explained by the pipeline's own records.
+    (4) The part everyone forgets: the dead-letter store has to be idempotent too.
+    CORE / Not core: Not core (the series is the 0% of the header's curve).
+    BUILDS ON: COUNTERPART, the batch project, a load that is safe to run twice, which this one mirrors
+    on purpose; and every episode of this series by subject: event time and watermarks, staging in a
+    stream, bad records, deduplication with state, the fact before its dimension, dimension lookups in
+    flight, idempotent sinks, reconciling a stream, replay and reprocessing.
+    LEAVES OUT: running it as a service, deploying it and paging on it (Data Ops); writing it in an
+    engine (Apache Kafka, Apache Flink and Apache Beam each have a course); the warehouse the output
+    feeds (Data Warehousing, streaming ingestion).
 
-    ── WHAT THIS LESSON SHOULD COVER (from curriculum.yaml) ────────────────
-     THE PROJECT, and it deliberately mirrors Series 1 · 50 ("A Load That Is Safe to Run
-     Twice") so the series closes on the same promise as the batch one.
+    THE PLAN:
+      1. Open on the batch project's last step: run the load a second time and prove nothing moved.
+         Say the stream version of that promise and that this project keeps it.
+      2. The pipeline, stage by stage, each with its own table and its own line in the job's output:
+           read      the log in delivery order, as a consumer gets it: 6,205 records, offsets 1 to 6,190
+           parse     not JSON, no key, unknown op, unknown table, no row -> dead letters, keyed by offset
+           dedup     event_id, 11-day window: 73 deliveries dropped
+           check     a second create for an existing OrderID (10330 for ALPI1), a quantity of zero or
+                     less (10334, product 32, -25) -> dead letters
+           customers unknown at arrival -> placeholder, corrected when the record arrives: RIVE2 and
+                     KEST5 within hours; UPLA8 and ALPIX stay placeholders, 3 orders
+           lookups   segment and list price as of event time: 10312 is Wholesale, 10364's 77 is 9.62
+           sink      upsert on OrderID and on (OrderID, ProductID), deletes applied, on top of D1
+           reconcile one line per keyed day once a 5-day watermark has passed, against _control
+      3. The result to reach: dead letters 23 (5 no key, 5 no row, 5 unknown op, 5 unknown table, 1 not
+         JSON, 1 duplicate key, 1 negative quantity); 10,648 live orders, the same as D6's; the daily
+         lines agree on every count and on every amount but two, and both explain themselves:
+           2025-01-20  -213.06  10145's line deleted at 11:02:24 on 01-21, after the source's count
+           2025-02-14  +907.50  10334's line of -25 x 36.30 is in the dead letters, the source counts it
+         A difference the pipeline can explain from its own tables is a result; one it cannot is a bug.
+      4. Run it again from offset 1 into the same outputs: nothing moves, and the dead letters stay at
+         23 only because they are keyed by offset and reason. Then replay offsets 3542 to 4268, the
+         replay episode's range: nothing moves either.
+      5. Say plainly what the project does not prove: a real broker, parallel consumers, a crash in the
+         middle of a write. It proves the logic; an engine's course proves the rest.
+
+    THE DATA — WHICH, AND HOW. D2, northwind_co_changes_s.event_log (Orders, Order Details,
+    Customers, Products and PriceChanges events, the _control records), on top of D1,
+    northwind_co_s (Orders, Order Details, Customers, Products as of 2024-12-31). D6,
+    northwind_co_raw_s, installed by the lesson (THROUGH_DAY=90), is the independent check on the live
+    Orders count. _plants names all 29 incidents and the episode each belongs to; the project meets
+    every one that touches orders and customers.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S), with the design above:
+      - Read 6,205 records; dead letters 21 structural + 2 checks = 23; duplicate deliveries dropped
+        with an 11-day window 73.
+      - Sink: Orders 10,648 live (D1 10,000 + 649 OrderIDs - 10242 deleted), D6 live Orders 10,648;
+        Order Details 26,870 live (D1 25,233 + 1,642 - 4 deleted - 1 quarantined).
+      - Placeholders at the end: UPLA8 (10410, 10479) and ALPIX (10338); corrected: RIVE2, KEST5.
+      - Reconciliation after the watermark: 90 of 90 days on count, 88 on amount; differences -213.06
+        (2025-01-20) and +907.50 (2025-02-14).
+      - Not measured: the project running in an engine, and its speed; no engine or broker is installed.
+
+    WHAT PEOPLE GET WRONG: the survey adds nothing new for a project; every confusion it meets was
+    answered in the episode that owns it.
+
+    YOUR TURN, on PostgreSQL, each with the result to check against:
+      1. Build the pipeline and run it over the whole log. Expected, in its own output: 23 dead letters
+         (5 no key, 5 no row, 5 unknown op, 5 unknown table, 1 not JSON, 1 duplicate key, 1 negative
+         quantity); 73 duplicate deliveries dropped; 10,648 live orders; 26,870 live order lines.
+      2. Read its reconciliation lines. Expected: 90 of 90 days agree on count, 88 on amount;
+         2025-01-20 -213.06 and 2025-02-14 +907.50, each explained by the pipeline's own tables.
+      3. Run it again from offset 1 into the same outputs, then replay offsets 3542 to 4268. Expected:
+         0 rows changed, still 23 dead letters, the 90 reconciliation lines identical.
+      4. Make the dead-letter write a plain insert and run the pipeline twice. Expected: 46 dead
+         letters, and every reconciliation line unchanged, which is why nobody would notice.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
@@ -67,7 +123,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series4/_35/ReconcilingAStreamKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: section 3, the _control records and how late arrivals are drawn
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,29 +25,105 @@ published: false
     engines (Kafka, Flink, Beam) have courses of their own. If this episode starts
     teaching one of them, it has stopped being about pipeline correctness.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Streaming Pipelines (advanced) — "the same correctness, when the data never ends"
-      before:  Idempotent Sinks — Why Exactly-Once Stops at the Edge of the Stream
-      THIS:    Reconciling a Stream — Counting Something That Has No End
-      after:   Replay and Reprocessing — Rewriting History Without Double-Counting It
-    CORE.
-
-    ── THE SERIES RULE: NAME YOUR COUNTERPART ──────────────────────────────
-    Every episode here is a Series 1 or 2 episode ASKED AGAIN for data that never ends,
-    and the contrast IS the lesson — "you know this for batch; here is what changes".
-    The counterpart is named in the coverage notes below. An episode that cannot name
-    one does not belong in this series.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
+    GOAL: prove a stream did what it should by reconciling each window against the source's own count
+    once the window is closed, watch consumer lag as the running health number, and measure latency
+    from event time instead of from a job's start and end.
+    TEACHES, in this order: (1) you cannot count the rows of a thing with no end, so the count moves to
+    CLOSED WINDOWS, source against sink, after the watermark has passed. (2) A window reconciled too
+    early comes up short and is not a bug; one reconciled late agrees. (3) What the pipeline holds
+    while it waits, and why a longer allowed lateness means later, bigger finals. (4) CONSUMER LAG, in
+    records and in time, and what rising, flat and falling lag each mean. (5) End-to-end latency in
+    event time. (6) The habit this course insists on: the job says out loud what it processed.
+    CORE / Not core: Not core (the series is the 0% of the header's curve).
+    BUILDS ON: COUNTERPART, the row counts & logging episode (the job reports read, written and
+    rejected, and compares with the source); the event-time episode, whose watermark closes the
+    window; the idempotent-sinks episode, whose upsert sink is the one reconciled here; the bad-records
+    episode, whose stuck consumer is this lesson's lag.
+    LEAVES OUT: dashboards and alerts on these numbers (Data Ops, Monitoring & Metrics; Alerting &
+    On-Call; Freshness & Volume Checks); reading lag from a broker (Apache Kafka, Consumer Lag and
+    Poison Records).
 
-    ── WHAT THIS LESSON SHOULD COVER (from curriculum.yaml) ────────────────
-     COUNTERPART: Series 1 · 40, Row Counts & Logging — Proving the Load Did What You Think.
-     COVER: you cannot count the rows of a thing with no end. So reconciliation becomes
-     (a) counts over a CLOSED WINDOW, source against sink, once the watermark has passed;
-     (b) CONSUMER LAG as the continuous health metric, and what a rising lag actually means;
-     (c) end-to-end latency measured in event time rather than wall clock.
-     THE HABIT THIS COURSE INSISTS ON, restated: the job says out loud what it processed.
+    THE PLAN:
+      1. Open on the batch version: the nightly job ends with "read 7, wrote 7" and the reader compares
+         it with the source's count. Then the stream, which never ends. The source helps: at 02:00 each
+         morning it sends a _control record with its own count of the day before (orders, order lines,
+         amount), and it arrives at 02:00:05.
+      2. Reconcile Monday 2025-03-03 when its control arrives, 02:00:05 Tuesday: the sink has 5 orders
+         and 7,527.96, the control says 6 and 9,397.40. Order 10454 (JUNI1, keyed Monday 14:24,
+         1,869.44) arrives at 04:07. Nothing is broken; the window was not closed.
+      3. The whole quarter, the same upsert sink, reconciled two ways:
+           at each control's arrival   16 days short on orders, 17 on amount; 632 of 648 orders,
+                                       955,982.90 of 976,659.29
+           after a 5-day watermark     every day's count agrees; every amount but one
+         One of the 17 deserves a look: 2025-02-14 agrees on count by accident. Its late order 10332
+         (841.62, arrives 2025-02-17) is missing, and 10330's bad second create has, for the moment,
+         moved order 10330 into the day (the idempotent-sinks episode).
+      4. The window that reconciled and then stopped: 2025-01-20 agrees at 02:00:05 on 01-21, and at
+         11:02:24 that day a line of order 10145 (6 x 35.51, 213.06) is deleted. The source does not
+         re-send its control, so the day stays 213.06 short for good. Decide, and write in the job's
+         output, whether the reconciliation compares against the day as it was keyed or as it is now.
+      5. The scope, said out loud. D1's 10,000 orders are the starting balance up to 2024-12-31, but two
+         of them were keyed in January (9992 for GOLD4, CreatedAt 2025-01-03; 9987 for WILL2, 01-06);
+         the control records count only what the log carried. The job reconciles "orders created
+         through the log" and its output says so.
+      6. What waiting costs, at 09:00 on Tuesday 2025-03-04 (latest event time 08:51): orders held in
+         daily windows not yet final, 2 in 1 window with no allowed lateness, 8 in 2 with one day, 38 in
+         6 with five days. The five-day count is the one that agrees, and it is final five days later.
+      7. Consumer lag, on the stuck consumer of the bad-records episode: 46 records behind by midnight,
+         47 by 08:00 and still 47 at 09:00, while the oldest unread record is 18 hours old; 2,484 by the
+         end. Rising lag: the consumer is slower than the arrivals or stopped. Flat lag overnight says
+         nothing, because nothing arrives. Report lag in time (age of the oldest unprocessed record) as
+         well as in records.
+      8. Latency, from event time: per transaction, arrival minus event time is 17 s at the median,
+         37 min at the 95th percentile, 3 days 8 h at the 99th, 5 days 5 h at most. That is the source
+         and the log before the pipeline starts; end-to-end latency is the sink's write time minus the
+         event time, never the wall-clock duration of a run.
+      9. The habit, as one line per closed window: window, closed at, orders, amount, control orders,
+         control amount, OK or DIFF, and records that arrived after the close. One line on the tools:
+         an engine's progress metrics and the broker's consumer-group lag are the usual sources for
+         steps 7 and 8, because they cost nothing to read; the reconciliation line is the pipeline's own.
+
+    THE DATA — WHICH, AND HOW. D2, northwind_co_changes_s.event_log: Orders and Order Details (with
+    deletes) for the sink, the 90 _control records for the source's count; northwind_co_s.Orders (D1,
+    Company S) for the balance up to 2024-12-31. Planted: late-arrivals (the late transactions) and
+    line-deleted (10145, day 21) in _plants; the control records themselves are section 3 of the script.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Control totals: 90 days, 648 orders, 1,639 lines, 976,659.29; each arrives at 02:00:05.
+      - Upsert sink, deletes applied, orders with OrderID above 10000 by CreatedAt day: at control
+        arrival 632 orders, 955,982.90, days short 16 (count) and 17 (amount); 5 days after each
+        day, and at the end: 648 orders, 976,446.23, all 90 counts agree, amounts on 89.
+      - 2025-01-20: 6 orders, 8,550.03 against 8,763.09 from 2025-01-26 on; at 2025-01-21 02:00:05 it
+        agreed.
+      - 2025-02-14 at control arrival: 10 orders against 10, 9,107.72 against 9,783.85 (10332 missing,
+        841.62; 10330 present, 165.49).
+      - Orders held at 2025-03-04 09:00: L = 0 2 (1 window), 1 day 8 (2), 5 days 38 (6).
+      - Lag per transaction (2,112, control records aside): p50 17 s, p95 2,228 s, p99 288,581 s, max
+        5 days 05:04.
+      - D1 orders with CreatedAt in 2025: 2 (9992, 9987).
+      - Not measured: a real consumer's lag and an engine's metrics; the stuck consumer is simulated by
+        reading the log in offset order and stopping at the poison line.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - "How do I see what my stream processed?" — 40,455 views over 3 questions.
+          "How to display a streaming DataFrame (as show fails with AnalysisException)?" (31,618)
+          "Monitoring Structured Streaming" (6,770)
+          "Structured streaming - Metrics in Grafana" (2,067)
+        HERE: step 9, one line per closed window.
+      - Counting what is in, or still waiting in, a log — 250,878 views, 1 question.
+          "Java, How to get number of messages in a topic in apache kafka" (250,878)
+        HERE: step 7; the number that matters is how far behind the consumer is, not the size.
+
+    YOUR TURN, on PostgreSQL, each with the result to check against:
+      1. Reconcile every day of the quarter twice, at each control's arrival and after a 5-day
+         watermark. Expected: at arrival 16 days short on orders (632 of 648) and 17 on amount; after
+         the watermark 0 days short on orders, and one day off on amount, 2025-01-20 by 213.06.
+      2. At 09:00 on 2025-03-04, count the orders held in windows that are not yet final. Expected: 2 in
+         1 window with no allowed lateness, 8 in 2 with one day, 38 in 6 with five days.
+      3. Make the job write its line for each window when it closes, run it to the end and find the
+         window whose line no longer matches the source. Expected: 2025-01-20, OK at 02:00:05 on 01-21,
+         213.06 short after 10145's line is deleted at 11:02:24.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:capture
@@ -71,7 +147,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

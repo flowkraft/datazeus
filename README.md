@@ -3,8 +3,8 @@
 **Master everything data — by *doing* it.** → Become a Data Zeus.
 
 Free, hands-on data courses where you write the queries yourself. Every lesson is a written
-article, a video, and a set of **koans** — runnable exercises with a blank to fill in, that go
-green when you get it right.
+article, a video, and exercises you run yourself; in Learn SQL also a set of **koans** — runnable
+exercises with a blank to fill in, that go green when you get it right.
 
 ## The best hands on way to learn SQL and many other data topics
 
@@ -57,11 +57,11 @@ being turned into lessons one at a time. Star the repo and you will see them as 
 written article covering the same ground. Some people learn better watching, some by reading.
 Take either. Take both.
 
-**2. Then do it yourself — this is the part that counts.** Every episode comes with **koans**:
-runnable exercises with a blank to fill in. Most also ask you to type and run the queries
-yourself in a SQL editor, against real tables with the kind of schema you actually meet at work
+**2. Then do it yourself — this is the part that counts.** Most episodes ask you to type and run
+the queries yourself in a SQL editor, against real tables with the kind of schema you actually meet at work
 — customers, orders, products, employees, foreign keys and all — not three rows invented to
-make the example tidy.
+make the example tidy. Learn SQL's episodes also come with **koans**: runnable exercises with a
+blank to fill in.
 
 **3. Nothing to configure.** The sample data and the koan runner arrive with the clone, already
 wired together. No connection strings to debug, no data to import, no
@@ -118,9 +118,9 @@ tells you what it returned versus what it should have — so you debug SQL, not 
 
 | | |
 |---|---|
-| `courses/` | per course, its roadmap (`curriculum.yaml`, the episodes in order); per episode, the written lesson with its flashcards and SQL. A `_todo-` file is the brief of a lesson not written yet ([CONTRIBUTING.md](CONTRIBUTING.md)) |
-| `tests/src/koans/` | the koans, by course and episode (`_todo/` holds the ones not written yet) |
-| `tests/src/verify/` | the specs that prove every answer, on **DuckDB and PostgreSQL both** |
+| `courses/` | per course, its roadmap (`curriculum.yaml`, the episodes in order); per episode, the written lesson with its SQL (and, in Learn SQL, its flashcards). A `_todo-` file is the brief of a lesson not written yet ([CONTRIBUTING.md](CONTRIBUTING.md)) |
+| `tests/src/koans/` | the koans, Learn SQL's only since 2026-12-29 (`_todo/` holds the ones not written yet) |
+| `tests/src/verify/` | the specs that prove every answer, on **PostgreSQL** (Learn SQL: on PostgreSQL and DuckDB both) |
 | `datasets/` | Northwind — a production-like schema with the data to match, shared by every course |
 | `zeus.sh` / `zeus.bat` | the runner — `zeus koans <course> <series> <episode>`, `zeus update`, `zeus help`. Needs Java 17 or newer |
 

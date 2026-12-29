@@ -8,7 +8,7 @@ import spock.lang.Stepwise
  * ║  KOANS — Data Warehousing · Series 3 · 45
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
- * Project — The Whole Northwind Warehouse, on Two Engines, Reconciled
+ * Project — The Whole Northwind Warehouse, Built, Loaded and Reconciled
  *
  * TODO — NOT A KOAN YET. Lives under src/koans/_todo/, which maven does not compile and zeus
  * does not see, so it cannot mislead anyone into thinking the exercise exists. MOVE IT into

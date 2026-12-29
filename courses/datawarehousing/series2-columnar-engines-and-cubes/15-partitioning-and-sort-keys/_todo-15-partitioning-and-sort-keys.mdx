@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series2/_15/PartitioningAndSortKeysKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, this episode's entry, and Series 1's
+                                                PostgreSQL as a warehouse entry (its comment and its figures)
+      datasets/scripts/academy-northwind-co-dw-install.groovy   D5: fact_order_line, dim_date (order_date_key)
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +26,124 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Columnar Engines & Cubes (intermediate) — "make queries fast with columnar engines and cubes"
-      before:  ClickHouse & MergeTree — Columnar at Scale, Hands-On
-      THIS:    Partitioning, Sort Keys & Data Skipping — Read Less, Answer Sooner
-      after:   OLAP Cubes — Dimensions, Measures and Hierarchies, Declared Once
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: choose a partition column and a physical sort order for a fact table from the filters
+    people actually run, prove the choice by counting the pages read, and diagnose a table whose
+    skipping index is there but skips almost nothing.
+    TEACHES, in this order: skipping is one idea everywhere: keep a summary (which piece, or the
+    min/max of a block) and leave out what cannot match; partitioning skips whole pieces before
+    reading anything, and only for filters on the partition column; the partition column comes
+    from the questions (a column nobody filters by prunes nothing; a piece per day is too fine); a
+    block-level summary (PostgreSQL's BRIN, Parquet's row-group min/max, ClickHouse's sort key) is
+    only as good as the physical order of the rows, so the sort order is a decision too (CLUSTER);
+    the range size of the summary is the last dial.
+    CORE: yes. The decision behind "read less", which the series project grades.
+    BUILDS ON: Series 1's PostgreSQL as a warehouse episode, which met the tools on the table as
+    loaded: partitions by year, a BRIN index, the dim_date trap, and where a row store stops. THE
+    LINE BETWEEN THEM: that episode shows the tools exist and what they cost; this one makes the
+    two decisions it took as given (which column, in what order) and diagnoses skipping that
+    fails. The dim_date trap gets one line here, pointing back. Also the Parquet episode (min/max
+    per row group, sort before you write) and the ClickHouse episode (the sort key is the
+    primary key).
+    LEAVES OUT: sharding and distribution across machines (Series 3, billions of rows); many
+    small files over a network (the next episode, storage and compute separated); hidden
+    partitioning and partition evolution (Apache Iceberg & Table Formats); B-tree tuning (Learn
+    SQL).
+
+    THE PLAN
+      1. The question: June 2024 net sales, from Company M's star. fact_order_line is 250,572
+         lines in 3,325 pages; June is 4,782 of them (1.9%), and with no help the query reads all
+         3,325 pages.
+      2. The idea, once, true for every engine in this series: a summary that says what a piece
+         cannot contain lets the reader leave it out. Partitions are the coarse summary, block
+         min/max the fine one.
+      3. Partition by month. The learner copies the fact into a table partitioned by range on
+         order_date_key, 60 monthly partitions. June with order_date_key BETWEEN 20240601 AND
+         20240630: one partition, 63 pages. EXPLAIN (ANALYZE, BUFFERS) shows one partition in the
+         plan. One line back to Series 1: filtered through dim_date instead, all 60 partitions
+         are read (3,354 fact pages here; all five yearly ones there).
+      4. The wrong column. The same lines partitioned by channel (4 partitions: Sales rep, Web,
+         Phone, EDI): June reads all 4, 3,332 pages, more than no partitions at all. A partition
+         column has to be one the questions filter on. Too fine is the other way to get it
+         wrong: a partition per day would be 1,827 tables for five years (arithmetic, not built);
+         the next episode counts what that costs when each piece is a file.
+      5. Block min/max in PostgreSQL: a BRIN index on order_date_key, 24,576 bytes (a B-tree on the
+         same column: 1,777,664). On the fact as loaded, June reads 392 pages (384 heap pages
+         checked, 24,449 rows thrown away on recheck). Why so many: the rows are only half in date
+         order (pg_stats correlation about 0.5), so many block ranges span most of the five years.
+      6. Sort, then summarise. CLUSTER the copy on order_date_key (through a B-tree built for the
+         purpose, then dropped): correlation 1. The same BRIN now reads 130 pages (128 heap pages,
+         4,957 rows thrown away). With pages_per_range = 16 instead of the default 128: 88 pages
+         (80 heap pages, 1,305 thrown away), and the index is still 24,576 bytes. CLUSTER is a
+         one-off: rows inserted later go wherever there is room, so load in date order or
+         re-cluster; it locks the table while it runs.
+      7. Same rule on the other engines, one line each: Parquet's row groups (the sorted file
+         read 2 of 25, the unsorted 25 of 25), ClickHouse's ORDER BY, Snowflake's clustering keys,
+         Redshift's sort keys, BigQuery's partitioned and clustered tables. Two dials everywhere:
+         which pieces, and what order inside them.
+
+    THE DATA — WHICH, AND HOW. Runs on PostgreSQL. D5-M (northwind_co_dw_m: fact_order_line,
+    dim_date) in the PostgreSQL install; S is too small (its fact is 25,190 lines in 335 pages).
+    L is not needed: M shows the point. The partitioned
+    copies and the clustered copy are the learner's own, built in the lesson in their own schema
+    (the curriculum: the mispartitioned table is the learner's to build).
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, D5-M), counted in buffers:
+      - fact_order_line: 250,572 lines, 15 columns, 3,325 pages; correlation of order_date_key
+        0.50 in pg_stats. A copy made with CREATE TABLE AS is 3,328 pages (the figure Series 1's
+        entry quotes). June 2024: 4,782 lines.
+      - Monthly partitions (60): June by order_date_key reads 1 partition, 63 pages. Through
+        dim_date (year 2024, month 6): 60 partitions, 3,354 fact pages, plus dim_date's.
+      - By channel (4 partitions): June reads 4, 3,332 buffers.
+      - BRIN, loaded order: 392 buffers (384 lossy heap blocks + 8), 24,449 rows removed by
+        recheck; index 24,576 bytes; B-tree on the same column 1,777,664 bytes. Correlation on
+        the copy: 0.495 and 0.500 on two ANALYZE runs (pg_stats samples), so the lesson says
+        "about 0.5".
+      - CLUSTER, then BRIN: correlation 1; 130 buffers (128 + 2), 4,957 removed. pages_per_range
+        16: 88 buffers (80 + 8), 1,305 removed, 24,576 bytes. Through dim_date on the clustered
+        copy: a full scan, 3,329 pages.
+      - Q4 2024 by channel on the monthly partitions: 3 partitions, 228 pages, 17,283 lines.
+      - Not measured: daily partitions (not built); L; elapsed time.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Sort keys: what they do, and more than one column — 104,516 views over 3 questions.
+          "How to add a sort key to an existing table in AWS Redshift" (60,473)
+          "Redshift DISTKEY / SORTKEY" (24,323)
+          "What does it mean to have multiple sortkey columns?" (19,720)
+        HERE: steps 5 and 6, 392 pages against 130 for the same index. A sort order is chosen
+        when the rows are written; adding one later means rewriting the table, which is what
+        CLUSTER does.
+      - Pruning that does not happen — 50,504 views over 4 questions.
+          "Cannot query over table without a filter that can be used for partition elimination" (37,081)
+          "Does Spark support Partition Pruning with Parquet Files" (6,998)
+          "Partition pruning with multiple date columns" (6,237)
+          "Bigquery View is not doing the partition pruning" (188)
+        HERE: step 3's line back to Series 1, and step 4: the filter must reach the partition
+        column itself.
+      - How fine to partition, and partitions against shards — 14,024 views over 2 questions.
+          "What's a good balance to decide when to partition a table in BigQuery?" (7,670)
+          "Bigquery Shard Vs Bigquery Partition" (6,354)
+        HERE: step 4, by channel (useless) and by day (too many pieces).
+      Left out: listing and registering the folders of a partitioned file table ("Spark lists all
+      leaf node even in partitioned data", 21,904; "What does MSCK REPAIR TABLE do behind the
+      scenes and why it's so slow?", 16,178): the next episode and Apache Iceberg & Table Formats.
+      Distribution keys: Series 3, billions of rows.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), on copies of D5-M's fact in the learner's own
+    schema; each task gives the result to expect, so the learner checks themselves:
+      1. Partition a copy by month and another by channel, then run June 2024 on each under
+         EXPLAIN (ANALYZE, BUFFERS), filtering order_date_key directly: by month 63 pages, 1
+         partition of 60; by channel 3,332, 4 of 4; the unpartitioned fact 3,325. Same 4,782 lines
+         each time.
+      2. The same June 2024 on the monthly copy, filtered through a join to dim_date instead: all
+         60 partitions, 3,354 buffers. Pruning needs the key in the WHERE.
+      3. A copy in load order with a BRIN index on order_date_key: June 2024 reads 392 pages and
+         the recheck removes 24,449 rows; pg_stats gives a correlation of about 0.5 on
+         order_date_key, the reason. CLUSTER the copy on a date index and run it again: 130 pages, the same 4,782
+         lines.
+      4. The second morning question, "net sales by channel, last quarter": with monthly
+         partitions Q4 2024 reads 3 partitions of 60, 228 pages (59 + 87 + 82), for 17,283
+         lines; channel stays a column, not a partition key.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:scanned
@@ -59,7 +166,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with the result to expect. */}
 
 TODO
 

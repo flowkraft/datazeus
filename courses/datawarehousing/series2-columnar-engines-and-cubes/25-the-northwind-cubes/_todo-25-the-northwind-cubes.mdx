@@ -15,8 +15,11 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series2/_25/TheNorthwindCubesKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the header box on cubes, and this episode's entry
+      datasets/scripts/academy-cubes.groovy      writes the five academy cubes on Northwind Company
+                                                (Sales, Inventory, Customers, HR, Sales Warehouse)
+      content/docs/semantic-layer/dsl-reference.mdx  the CURRENT syntax (DataPallas site docs); compare
+                                                it with what academy-cubes.groovy writes, see BLOCKER
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +28,121 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Columnar Engines & Cubes (intermediate) — "make queries fast with columnar engines and cubes"
-      before:  OLAP Cubes — Dimensions, Measures and Hierarchies, Declared Once
-      THIS:    The Northwind Cubes — Sales, Inventory, Customers, Warehouse
-      after:   MDX & Pivot Analysis — Querying a Cube Instead of a Table
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: read a cube somebody else wrote and say, measure by measure, what number it will really
+    produce: its grain, its key, which joins multiply rows, what a measure's SQL computes against
+    what its name promises, and which segments depend on the day or on the engine.
+    TEACHES, in this order: start from the base table, because it sets the grain (one row per
+    order, per line, per product, per employee-territory); find the primary key, and the joins
+    that fan out from it; read each measure's SQL, not its name; read the description and believe
+    it only after a hand query agrees; segments and measures that use today's date give a
+    different number tomorrow; SQL inside a cube is written for one engine; a count over a
+    history-keeping dimension counts versions.
+    Not core: worth learning, blocks nobody. The definition skill is the semantic layer episode's;
+    this is the same skill turned into review.
+    BUILDS ON: the semantic layer episode (the five parts, primaryKey, where a definition lives);
+    Series 1's grain episode (reading someone else's warehouse); Series 1's star (D5-S here).
+    LEAVES OUT: ticking fields and reading the SQL a cube generated, the double count of freight
+    included (the next episode); slowly changing dimensions queried correctly (Series 3);
+    dashboards built on these cubes (BI & Data Visualization).
+
+    BLOCKER, SAY IT TO THE OWNER BEFORE WRITING. The five academy cubes written today (2026-12-29)
+    use a cube syntax the current DataPallas parser does not have: sql_table, title,
+    dimension { name ... }, ${CUBE}, primary_key, count_distinct, avg, one_to_many,
+    join { name; parent; sql }. The docs and the shipped samples use table, label,
+    dimension('Name') { }, ${table}, primaryKey, countUnique, average, oneToMany,
+    join('t') { on; via }. Read in the parser's source (CubeOptionsScript: one method per key, no
+    catch-all), not run: these files would fail to load. academy-cubes.groovy needs to write the
+    current syntax before a learner can open them. The figures below are hand SQL on the same
+    tables, so they stand either way. Second item for the same fix: the Inventory segments
+    compare a boolean with 0 and 1, which PostgreSQL refuses (step 5). If the script is corrected,
+    step 5 keeps its other findings and the lesson says the segment was fixed.
+
+    THE PLAN
+      1. The handover: five cubes on Northwind Company, from a colleague who left. Before anyone
+         builds on them, the learner reviews each, in the same order every time: base table and
+         grain, primary key, joins and their direction, measures' SQL, segments.
+      2. Sales (base Orders, one row per order; 10,000 orders, 25,233 lines; key OrderID). Its
+         joins go to Order Details (one to many), Products, Categories and Suppliers through it,
+         Customers, Employees, Shippers. TotalFreight's description warns it "over-counts when
+         joined to Order Details"; the docs say a primary key prevents exactly that. Note the
+         conflict, and leave the proof to the next episode.
+      3. Customers. AvgOrderValue: the name says order, the SQL averages LINE revenue (its own
+         description admits it). All time 595.13 against a true average order of 1,501.70; 2024
+         603.25 against 1,513.17. Region is empty for 105 of 120 customers, so a Region slice
+         puts most of the business under blank.
+      4. HR (Employees x EmployeeTerritories x Territories x Region). 29 employees, 1 with no
+         manager; only 9 have territories (5 each: 45 rows, 30 territories, 4 regions), 20 have
+         none. Employees by region: Eastern 7, Northern 9, Southern 6, Western 8, adding to 30
+         from 9 people: one person counts in every region they cover, so the column does not add
+         up. AvgTenureYears is extract(year from current_date) - extract(year from HireDate): 7.97
+         today, 5.97 as of 2024-12-31, and 9.03 when averaged over the 65 joined rows. Segments on
+         the same clock: senior (5+ years) 24 today against 20 as of 2024; recent hires (2 years
+         or less) 2 against 5. The number moves when nobody touched the data.
+      5. Inventory (base Products, 80 rows). InventoryValue 118,376.48, InventoryCost 84,940.72;
+         6 discontinued, 4 to reorder, 0 out of stock. Its segments say "Discontinued" = 0 and = 1,
+         and on PostgreSQL, where the column is a boolean, both fail ("operator does not exist:
+         boolean = integer"). Run every segment once before trusting a cube; the fix is
+         "Discontinued" = false / true (or NOT "Discontinued").
+      6. Sales Warehouse (base D5-S fact_order_line: 25,190 lines of 9,988 orders, net
+         14,992,196.79). No primary key; every join goes from the fact to a dimension, many to
+         one, so nothing fans out and the missing key costs nothing here; say why. Joins are
+         inner, and only the order date reaches dim_date. UniqueCustomers counts customer_key:
+         206 versions against 119 customers on the fact. Its description says so, and points at
+         a current-customers segment: read descriptions, then check them.
+      7. The review written down: one line per finding, the hand query that proves it, the fix.
+         Then the learner fixes two (YOUR TURN).
+
+    THE DATA — WHICH, AND HOW. D1 Company S (Customers, Orders, Order Details, Products,
+    Categories, Suppliers, Employees, EmployeeTerritories, Territories, Region, populated) and D5-S
+    (fact_order_line and its dimensions). academy-cubes.groovy writes the five cube files into
+    config/cubes; the shipped samples in config/samples-cubes are left alone (they sit on the
+    SQLite demo, where the HR tables are empty). Nothing planted for this lesson beyond the cubes.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S; D5-S), by hand SQL equal to
+    each cube measure's SQL, the cubes themselves not loaded (BLOCKER):
+      - Sales: 10,000 orders, 25,233 lines; Freight 693,052.88 on Orders.
+      - Customers: 120; AvgOrderValue as written 595.13 (2024 603.25); revenue per order 1,501.70
+        (2024 1,513.17); Region NULL for 105.
+      - HR: 29 employees; 45 EmployeeTerritories rows on 9 employees; 30 territories, 4 regions;
+        by region 7 / 9 / 6 / 8; hire dates 2013-12-01 to 2024-11-01; AvgTenureYears 7.97
+        (current_date), 5.97 (as of 2024-12-31), 9.03 over 65 joined rows; senior 24 / 20, recent
+        2 / 5.
+      - Inventory: 80 products; 118,376.48 value, 84,940.72 cost; discontinued 6, reorder 4, out
+        of stock 0; the segments "Discontinued" = 0 and = 1 error on PostgreSQL (boolean column).
+      - Warehouse: 25,190 lines, 9,988 orders, net 14,992,196.79; 206 customer_keys, 119
+        customer_ids.
+      - Not measured: any cube loaded in DataPallas (BLOCKER); "today" figures move with the date
+        they are run (these are 2026-12-29's).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Totals that do not add up across a dimension — 58,423 views over 2 questions.
+          "What's the difference between additive, semi-additive, and non-additive measures" (55,158)
+          "In OLAP cube wrong Grand Total when attribute is filtered" (3,265)
+        HERE: step 4, 30 employees across regions from 9 people; step 3, an average of lines.
+      - Following somebody else's join graph — 8,295 views over 3 questions.
+          "How to aggregate data from another cube in cubejs?" (3,172)
+          "Cube.js - Unable to join 2 or more tables but keep getting a "Can't find join path to join" error" (2,646)
+          "Cube.js: Can't find join path to join" (2,477)
+        HERE: steps 2 and 6, drawing each cube's joins from its base table outwards, with via
+        for the tables that hang off another join.
+      Left out: double counting through a one-to-many join (258,487 on "Why do multiple-table
+      joins produce duplicate rows?"): the next episode, where it is proven on freight.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql): the hand query that proves each finding, then
+    the fix written into a copy of the cube (it loads once the BLOCKER is fixed). Each task gives
+    the result to expect, so the learner checks themselves:
+      1. Customers' AvgOrderValue: the SQL as written (an average of line revenue) gives 595.13,
+         603.25 for 2024; revenue divided by the number of orders gives 1,501.70, 1,513.17 for
+         2024. Fix: a calculated measure over a sum and a countUnique of OrderID.
+      2. Sales Warehouse's UniqueCustomers: count(DISTINCT customer_key) on the fact gives 206,
+         count(DISTINCT customer_id) through dim_customer 119. Fix: count by customer_id.
+      3. HR's AvgTenureYears for a reporting date the user picks: as of 2024-12-31 it is 5.97
+         (7.97 against current_date on 2026-12-29). Both segments have the same problem: senior
+         (5+ years) 20 as of 2024-12-31 against 24 today, recent hires 5 against 2.
+      4. Run every Inventory segment once: "Discontinued" = 0 fails with "operator does not
+         exist: boolean = integer". Written as "Discontinued" = true it gives 6 products, = false
+         the other 74.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
@@ -58,7 +165,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with the result to expect. */}
 
 TODO
 

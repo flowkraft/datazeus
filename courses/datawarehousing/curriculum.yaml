@@ -31,6 +31,33 @@
 # the only way to know the layer did not double-count. DataPallas's Show SQL button is where
 # the reader sees it; the habit transfers to any semantic layer they meet later.
 
+# ══ ENGINE: PostgreSQL ONLY (owner, 2026-12-29) ════════════════════════════════════════════
+# Unless this course is ABOUT another engine, every SQL example, koan, check and figure in it
+# runs on, and is measured on, PostgreSQL. Write ANSI SQL where it comes naturally, but nobody
+# writes, tests or maintains a DuckDB or ClickHouse twin of a lesson: one engine, never "both".
+# DuckDB (or ClickHouse) appears only in an episode that presents it, or where it is the best
+# tool for the job (reading a Parquet file, say), and NEVER as a second database engine beside
+# PostgreSQL, the way Learn SQL uses it. Learn SQL is the only two-engine course in the academy:
+# its four series teach SQL itself on PostgreSQL and DuckDB side by side. A line below that names
+# DuckDB or ClickHouse as the engine an episode runs on, or quotes a figure "verified on DuckDB",
+# predates this rule: the rule wins, and the line is fixed when its episode is written.
+# Series 2 and 3 included: asked on 2026-12-29 whether the columnar series should run on
+# ClickHouse, on PostgreSQL, or stay on DuckDB + ClickHouse, the owner answered "PostgreSQL
+# alone". DuckDB and ClickHouse stay only in the episodes that present them, or where one is
+# the best tool for the job (a Parquet reader, a column store's costs shown beside PostgreSQL
+# as the row store), never as a second engine the series runs on.
+# Owner, 2026-12-29: "in all other courses we are PostgreSQL only - no double engine anymore -
+# Yes, we try to write ANSI because it is a good practice but we do not write maintain or worry
+# about DuckDB there (unless it is an episode specific about Duckdb)".
+
+# ══ PRACTICE: NO KOANS, NO FLASHCARDS (owner, 2026-12-29) ══════════════════════════════════
+# Koans and Anki cards stay in Learn SQL only. In this course an episode's practice is its YOUR
+# TURN: small tasks the learner runs, each with the expected result stated, so they check
+# themselves without a test runner. The koan:* and cards values still in hands_on below predate
+# the rule; write no koan or card for them.
+# Owner: "no koans and no anki cards for courses other than Learn SQL (I am not sure it was a
+# good idea)".
+
 course: learn-data-warehousing
 track: datawarehousing
 title: Data Warehousing
@@ -42,10 +69,25 @@ title: Data Warehousing
 #   academy-northwind-co-changes.groovy     D2, the next 90 days as a change log
 #   academy-crm-export-install.groovy       D3, the CRM export
 #   academy-files-export.groovy             D4, the files
-# All of them take PostgreSQL, DuckDB and ClickHouse. So far they have run on DuckDB only (S, M and L
-# measured 2026-09-19); PostgreSQL M/L and every ClickHouse install have not run yet — which is why the
-# ClickHouse episodes here are not `good` however well the dataset behaves on DuckDB. What the three `fit`
-# values mean is defined once, in CurriculumSpec. The legacy fact_sales star is not D5.
+# The course runs on PostgreSQL (ENGINE, above). The S installs (D1 to D6) and D5-M ran on PostgreSQL 16.2
+# on 2026-12-29; D5-L and the M file export have run on DuckDB only (2026-09-20 and 09-26), and the L file
+# export has never run. What the three `fit` values mean is defined once, in CurriculumSpec. The legacy
+# fact_sales star is not D5.
+#
+# WHICH DATA EACH SERIES RUNS ON, AND WHY (reviewed 2026-12-29, all on PostgreSQL). The rule: the
+# smallest scale at which the effect can be seen, because every extra zero costs setup time and
+# teaches nothing more.
+#   Series 1  The star at S (D5-S): every total in it reconciles to Company S, which the learner knows
+#             from Learn SQL, so a wrong join shows as a wrong number. D5-M only for PostgreSQL as a
+#             warehouse, where an index or a partition needs pages to skip (3,325 pages at M; S's fact is
+#             25,190 lines).
+#   Series 2  S where the idea shows at any size: the semantic layer, cubes, materialized views. M where
+#             reading less has to be visible: Parquet row groups (25 at M, 3 at S), BRIN and partitions
+#             on fact_order_line. Episodes that still point at L chose it for DuckDB's 122,880-row
+#             groups; on PostgreSQL, check whether M shows the effect before keeping L.
+#   Series 3  S for SCD, cost and BI questions; L where scale is the lesson (query performance, billions
+#             of rows, the benchmark); D2 for streaming ingestion; the S files' Iceberg copy for the
+#             lakehouse.
 
 # Assumes Learn SQL, and assumes Data Modeling's dimensional series for anyone who wants to
 # DESIGN rather than query — which is why that one is listed as helpful, not required. This
@@ -117,6 +159,15 @@ series:
       #            first value, and the bus matrix is what stops it fragmenting.
       #   TODAY    most teams run something closer to Kimball on a lakehouse, and dbt's
       #            staging/marts split is the same shape. Say both names, then move on.
+      # ADDED 2026-12-29 (owner): TWO MORE WORDS THIS EPISODE OWES THE READER.
+      #   DATA MART      a subject-sized piece of the warehouse (sales, stock, finance) for one
+      #                  group of users. Kimball's marts share conformed dimensions; Inmon's are
+      #                  cut from the central warehouse. Same word, so say which is meant.
+      #   BRONZE / SILVER / GOLD   the "medallion" layers a lakehouse shop names: raw as landed,
+      #                  cleaned and conformed, then shaped for reporting. They are the staging,
+      #                  integration and mart layers under new names, and saying so is the point.
+      #                  ETL & Data Pipelines calls its landing layer bronze, and Transforming Data
+      #                  with dbt owns the full mapping.
       # AND SAY WHERE THE THIRD WORD CAME FROM, in one line, because this is the episode
       # that defines all three: DATA LAKE was James Dixon's, around 2010. LAKEHOUSE is
       # Databricks', from 2020, argued in a CIDR 2021 paper. Series 3 · 20 is the
@@ -157,7 +208,7 @@ series:
           source: northwind_co_dw_s
           tables: ["fact_order_line", "dim_customer", "dim_product", "dim_date", "dim_employee", "dim_shipper"]
           fit: good
-          reason: "academy-northwind-co-dw-install builds D5-S from Company S: fact_order_line (25,190 lines of the 9,988 orders loaded by the 2024-12-31 02:00 cutoff) with dim_customer, dim_product, dim_date, dim_employee and dim_shipper, so every star join the lesson shows runs on it. Installed and verified on DuckDB 2026-09-20: academy-verify matches all 12 tables against their install. DuckDBDataWarehouseCreator's disconnected fact_sales star is still not a substitute."
+          reason: "academy-northwind-co-dw-install builds D5-S from Company S: fact_order_line (25,190 lines of the 9,988 orders loaded by the 2024-12-31 02:00 cutoff) with dim_customer, dim_product, dim_date, dim_employee and dim_shipper, so every star join the lesson shows runs on it. Installed and verified on PostgreSQL 16.2 2026-12-29: all 12 tables match their _dataset_info row counts and checksums. DuckDBDataWarehouseCreator's disconnected fact_sales star is still not a substitute."
         status: planned
       # SOURCE (kimball): FACTS, DIMENSIONS and GRAIN — his vocabulary, applied to a warehouse somebody else built.
       # Boundary (2026-12-14): Data Modeling teaches facts, dimensions and grain as a
@@ -176,7 +227,7 @@ series:
           source: northwind_co_dw_s
           tables: ["fact_order_line", "fact_order", "fact_inventory_monthly", "fact_sales_target", "dim_date", "dim_product"]
           fit: good
-          reason: "academy-northwind-co-dw-install builds D5-S from Company S: four grains side by side: fact_order_line (25,190 lines), fact_order (9,988 orders, Freight once per order), fact_inventory_monthly (4,800 product month-ends, stock semi-additive) and fact_sales_target (488 category-month rows, with no order behind them). Installed and verified on DuckDB 2026-09-20 (academy-verify, all 12 tables)."
+          reason: "academy-northwind-co-dw-install builds D5-S from Company S: four grains side by side: fact_order_line (25,190 lines), fact_order (9,988 orders, Freight once per order), fact_inventory_monthly (4,800 product month-ends, stock semi-additive) and fact_sales_target (488 category-month rows, with no order behind them). Installed and verified on PostgreSQL 16.2 2026-12-29 (all 12 tables match _dataset_info)."
         status: planned
       # SOURCE (kimball): The load his method implies: dimensions first, surrogate keys assigned, then facts.
       # Boundary (2026-12-14): the one load in this course, done by hand — dimensions first, surrogate
@@ -184,22 +235,9 @@ series:
       # comes from. The re-run that doubles the count is where this course stops: making a load safe to
       # re-run, incremental and scheduled is ETL & Data Pipelines, and so is the production
       # star load.
-      - n: "20"
-        slug: loading-the-warehouse
-        title: "Loading the Warehouse — From Northwind OLTP to fact_sales"
-        credits:
-          - source: kimball
-            concept: "The load his method implies: dimensions first, surrogate keys assigned, then facts"
-        tags: ["kimball"]
-        hands_on: ["koan:author", "koan:rerun"]
-        core: true
-        data:
-          source: northwind_co_s
-          tables: ["Customers", "Products", "Categories", "Employees", "Shippers", "Orders", "Order Details"]
-          fit: good
-          reason: "Everything the load reads exists: natural keys to map to surrogate keys (CustomerID, ProductID, EmployeeID, ShipVia), a line price already fixed as of the order date in Order Details.UnitPrice, and 10,000 orders so a re-run that duplicates rows is visible in the count. The finished star exists as D5-S (academy-northwind-co-dw-install, verified on DuckDB 2026-09-20), so the koans check the learner's load against it as well as against counts taken straight from these tables."
-        status: planned
-      # SOURCE (kimball): SLICE, DICE, DRILL DOWN and DRILL UP — the analytical moves a star exists to make cheap.
+      # MERGED 2026-12-29 (owner) with "Reconciling With the Source", which sat at 22. Load, then
+      # prove: the two halves were never apart in practice, and the second needs the first's rows.
+      # The first half is the load above; the second half is the reconciliation below.
       # ADDED 2026-08-24. THE most repeated conversation anyone who owns a warehouse has, and it
       # was only implicit in the Series 3 project. "Finance says revenue is 1.2M, the dashboard
       # says 1.18M, which is right?" — and until you can answer that, nobody trusts the warehouse.
@@ -216,19 +254,30 @@ series:
       # THE DELIVERABLE is a reconciliation QUERY you keep and re-run, not a one-off
       # investigation — that is what turns this from firefighting into a control.
       # KOAN: `equivalent` on the two totals, then `diagnose` on a discrepancy planted as one
-      # of the six causes above. Placed at 22, right after Series 1 - 20 loads the warehouse:
-      # the first thing you do after loading is prove it is right.
-      - n: "22"
-        slug: reconciling-with-the-source
-        title: "Reconciling With the Source — Proving the Warehouse Agrees With the App"
-        hands_on: ["koan:equivalent", "koan:diagnose", "cloudbeaver"]
+      # of the six causes above. The first thing you do after loading is prove it is right.
+      - n: "20"
+        slug: loading-the-warehouse
+        title: "Loading the Warehouse, Then Proving It — Dimensions First, and a Reconciliation You Keep"
+        credits:
+          - source: kimball
+            concept: "The load his method implies: dimensions first, surrogate keys assigned, then facts"
+        tags: ["kimball"]
+        hands_on: ["koan:author", "koan:rerun", "koan:equivalent", "koan:diagnose", "cloudbeaver"]
         core: true
         data:
           source: [northwind_co_s, northwind_co_dw_s]
-          tables: ["Orders.Status", "Orders.CreatedAt", "Orders.UpdatedAt", "Order Details", "Invoices", "fact_order_line"]
+          tables: ["Customers", "Products", "Categories", "Employees", "Shippers", "Orders", "Order Details", "Orders.Status", "Orders.CreatedAt", "Invoices", "fact_order_line", "_load_audit"]
           fit: good
-          reason: "Both halves exist and verify on DuckDB 2026-09-20 (academy-verify): northwind_co_s is the operational source (Orders, Order Details, Invoices) and northwind_co_dw_s the star built from it. The difference to reconcile is real rather than staged: the 2024-12-31 02:00 load cutoff leaves 9,988 of the source's 10,000 orders and 25,190 of its 25,233 lines in the star, and _load_audit records the cutoff that explains it. For the status beat, D2's change log carries order 10185 — Open, Cancelled, Open, Shipped. Test orders are deliberately not in D1 (see academy-northwind-co-install), so the lesson should not reach for that difference."
+          reason: "Everything the load reads exists: natural keys to map to surrogate keys (CustomerID, ProductID, EmployeeID, ShipVia), a line price already fixed as of the order date in Order Details.UnitPrice, and 10,000 orders so a re-run that duplicates rows is visible in the count. The finished star exists as D5-S (academy-northwind-co-dw-install, verified on PostgreSQL 16.2 2026-12-29), so the koans check the learner's load against it as well as against counts taken straight from these tables. The difference to reconcile is real rather than staged: the 2024-12-31 02:00 load cutoff leaves 9,988 of the source's 10,000 orders and 25,190 of its 25,233 lines in the star, and _load_audit records the cutoff that explains it. For the status beat, D1 itself carries order 9720 — Open, Cancelled, Open, Shipped — inside the loaded period. Test orders are deliberately not in D1 (see academy-northwind-co-install), so the lesson should not reach for that difference."
         status: planned
+      # SOURCE (kimball): SLICE, DICE, DRILL DOWN and DRILL UP — the analytical moves a star exists to make cheap.
+      # ABSORBED 2026-12-29 (owner): the subtotals beat of the dropped "ROLLUP, CUBE & GROUPING SETS"
+      # episode. Learn SQL teaches the syntax (GROUPING SETS, ROLLUP, CUBE, GROUPING()) in this
+      # course's prerequisite, so it was the same lesson twice. What stays here is the warehousing
+      # move: ROLLUP over the star as the roll-up the title names, a grand total row beside the
+      # detail, and the trap this star actually has — dim_customer leaves Region NULL where the
+      # country has none (106 of 121 current customers), a real NULL beside ROLLUP's subtotal NULL,
+      # told apart with GROUPING(). Use the syntax; do not teach it again.
       - n: "25"
         slug: slice-dice-rollup-drilldown
         title: "Slice, Dice, Roll-Up & Drill-Down — The Four Analytical Moves"
@@ -242,25 +291,36 @@ series:
           source: northwind_co_dw_s
           tables: ["fact_order_line", "dim_date", "dim_customer", "dim_product"]
           fit: good
-          reason: "academy-northwind-co-dw-install builds D5-S from Company S: the drill paths are dim_date's year > quarter > month > day over 60 months (2020–2024), dim_customer's country > city (21 countries, 46 cities, Region NULL where the country has none) and category > product (8 categories). Installed and verified on DuckDB 2026-09-20 (academy-verify, all 12 tables)."
+          reason: "academy-northwind-co-dw-install builds D5-S from Company S: the drill paths are dim_date's year > quarter > month > day over 60 months (2020–2024), dim_customer's country > city (21 countries, 46 cities across the customer versions and 45 among current customers, Region NULL where the country has none) and category > product (8 categories). Installed and verified on PostgreSQL 16.2 2026-12-29 (all 12 tables match _dataset_info)."
         status: planned
-      # SEAM ADDED 2026-09-07, when Learn SQL gained its own GROUPING SETS episode (it has
-      # moved since, in the 2026-09-15 reorder). The two are not redundant and the split is by READER:
-      #   LEARN SQL     owns the SYNTAX — the three keywords, the GROUPING() function and the
-      #                 subtotal NULL, on Northwind, for someone learning to write queries.
-      #   HERE          owns the WAREHOUSING MOVE — subtotals over a star schema, next to
-      #                 slice, dice, roll-up and drill-down at 25, for someone building one.
-      # This episode may now ASSUME the syntax and spend its time on the star instead.
-      - n: "30"
-        slug: rollup-cube-grouping-sets
-        title: "ROLLUP, CUBE & GROUPING SETS — Subtotals the Standard Way"
-        hands_on: ["koan:predict", "koan:complete"]
+      # ADDED 2026-12-29 (owner). THE QUESTION EVERY WAREHOUSE USER ASKS BY THE SECOND WEEK: actual
+      # against target, sales against stock. Two fact tables, one question, and the obvious query
+      # is wrong. Join the order lines straight to the monthly targets and every target row is
+      # repeated once per order line of its category and month: 2024's targets, 3,637,500.00, come
+      # out as 261,047,900.00 (PostgreSQL, 2026-12-29). No error, just a number more than seventy
+      # times too big.
+      # THE RULE: query each fact at a grain the two share, THEN join the results — drill-across.
+      # Here that is category and month, and the join is a FULL join, because January 2025 has
+      # targets for all 8 categories and no sales yet (8 of 488 target cells).
+      # SECOND BEAT, stock beside sales: fact_inventory_monthly is semi-additive, so its month-end
+      # stock is read at one month-end, never summed across months.
+      # Boundary: Data Modeling, Series 3 DESIGNS for this (conformed dimensions, the bus matrix);
+      # this is the query side, taught in full for a reader who has not taken it.
+      # SOURCE (kimball): DRILL-ACROSS — query each fact at a common grain, then join the answers.
+      - n: "27"
+        slug: several-fact-tables
+        title: "Several Fact Tables in One Question — Actual vs Target Without Multiplying Either"
+        credits:
+          - source: kimball
+            concept: "DRILL-ACROSS — query each fact at a common grain, then join the answers"
+        tags: ["kimball"]
+        hands_on: ["koan:predict", "koan:equivalent"]
         core: true
         data:
           source: northwind_co_dw_s
-          tables: ["fact_order_line", "dim_date", "dim_customer", "dim_product"]
+          tables: ["fact_order_line", "fact_sales_target", "fact_inventory_monthly", "dim_product", "dim_date"]
           fit: good
-          reason: "academy-northwind-co-dw-install builds D5-S from Company S: dim_customer leaves Region NULL where the country has none (106 of 121 current customers), a real NULL beside ROLLUP's subtotal NULL, across 21 countries and 8 categories. Installed and verified on DuckDB 2026-09-20 (academy-verify, all 12 tables)."
+          reason: "D5-S holds three facts at three grains on shared product and date dimensions: fact_order_line (25,190 lines), fact_sales_target (488 category-month rows, January 2020 to January 2025) and fact_inventory_monthly (4,800 product month-ends). Measured on PostgreSQL 2026-12-29: joining lines straight to targets turns 2024's 3,637,500.00 of targets into 261,047,900.00; drilling across at category and month gives 480 cells with both, plus the 8 January 2025 cells that have a target and no sales, which only a full join keeps."
         status: planned
       # SOURCE (kimball): AGGREGATE FACT TABLES and SHRUNKEN DIMENSIONS — his terms for summary tables done correctly.
       # KEEP 'Materialized Views' IN THIS EPISODE (2026-12-14): the published Learn SQL lesson on views
@@ -279,12 +339,25 @@ series:
           source: northwind_co_dw_s
           tables: ["fact_order_line", "fact_sales_target", "dim_date", "dim_product"]
           fit: good
-          reason: "academy-northwind-co-dw-install builds D5-S from Company S: 25,190 lines over 60 months and category-month targets in fact_sales_target, across 8 categories, so the learner-built aggregate fact and shrunken dimensions can be checked against the detail. Installed and verified on DuckDB 2026-09-20 (academy-verify, all 12 tables)."
+          reason: "academy-northwind-co-dw-install builds D5-S from Company S: 25,190 lines over 60 months and category-month targets in fact_sales_target, across 8 categories, so the learner-built aggregate fact and shrunken dimensions can be checked against the detail. Installed and verified on PostgreSQL 16.2 2026-12-29 (all 12 tables match _dataset_info)."
         status: planned
       # SOURCE (kimball): THE DATE DIMENSION doing real work — the attributes he argues for (fiscal periods, holiday flags, day-of-week names).
       # Boundary (2026-12-14): Data Modeling DESIGNS the date dimension and its roles.
       # Here it is USED for the time questions it makes easy; explain its attributes in full, for a
       # reader who has not taken that course.
+      # ADDED 2026-12-29 (owner): TIME ZONES AND THE TIME OF DAY, the half the date dimension leaves out.
+      #   WHICH DAY IS IT?  an order placed at 23:30 in New York is already tomorrow in London. A
+      #                     date key is a calendar day IN ONE ZONE; say which one, convert once on
+      #                     load, and keep the instant itself as a UTC timestamp beside it.
+      #   STORE THE INSTANT, REPORT THE DAY   timestamptz holds the instant; the key is derived
+      #                     from it in the business's zone. A daylight-saving day has 23 or 25 hours,
+      #                     which is why "hourly" facts on those two days do not add to 24.
+      #   TIME OF DAY       never a row per second in dim_date. A small time-of-day dimension
+      #                     (1,440 minutes, or 24 hours) keyed separately, when someone needs it.
+      # Northwind Company's timestamps (Orders.CreatedAt, WebOrders.ReceivedAt) carry no zone, which is
+      # itself the lesson: decide what they mean before deriving a single key from them. No Company S
+      # order changes calendar day under any zone (all are keyed 08:00-17:59; measured 2026-12-29), so the
+      # 23:30 case is shown on literal timestamps, not on the company's rows.
       - n: "40"
         slug: date-dimension-in-practice
         title: "Time-Based Analysis — The Date Dimension Doing Real Work"
@@ -300,19 +373,45 @@ series:
           fit: partial
           reason: "D5-S's dim_date covers 2020–2025 with ISO weeks, a fiscal year starting in July, 51 UK bank holidays and a working-day flag, and fact_order carries order, required and shipped roles, with 0 'Not applicable' (268 unshipped orders) and -1 'Unknown' (188 ship dates lost in the courier outage). Partial because the source ignores the calendar: 3,024 of the 9,532 shipments fall on a weekend or a UK holiday, so working-day questions (days to ship, holiday dips) show no real effect. Needs ship dates that respect working days in Company S, which would move S's figures."
         status: planned
+      # ADDED 2026-12-29 (owner). MOST FIRST WAREHOUSES ARE THE POSTGRESQL THE COMPANY ALREADY RUNS, and
+      # "is PostgreSQL good enough for analytics?" is asked constantly. Answer it with measurements,
+      # before Series 2 moves to columnar engines, so that move has a reason:
+      #   PARTITIONS        by month or year: a filter on the partition key reads only its
+      #                     partitions. The trap: filter through the date dimension instead and
+      #                     every partition is read, because the planner cannot prune on a value it
+      #                     only learns from a join.
+      #   BRIN              a block-range index for a column that rises with the table (dates,
+      #                     ids): tiny, and as good as the physical order of the rows is.
+      #   MATERIALIZED VIEWS   35's summary tables, refreshed on schedule; CONCURRENTLY needs a
+      #                     unique index.
+      #   WHERE IT STOPS    a row store reads every column of every row it touches. A sum of one
+      #                     column of fifteen reads all fifteen. That is the whole case for Series 2.
+      # Name the extensions that close the gap in one line, without teaching them: Citus columnar,
+      # TimescaleDB's compression, pg_duckdb. CORE: no — a reader whose warehouse is already
+      # columnar is not blocked without it.
+      - n: "42"
+        slug: postgresql-as-a-warehouse
+        title: "PostgreSQL as a Warehouse — Partitions, BRIN and Materialized Views, and Where It Stops"
+        hands_on: ["koan:count:scanned", "koan:predict", "cloudbeaver"]
+        data:
+          source: northwind_co_dw_m
+          tables: ["fact_order_line", "dim_date"]
+          fit: good
+          reason: "D5-M installed on PostgreSQL 16.2 on 2026-12-29 (academy-northwind-co-dw-install, SCALE M): fact_order_line is 250,572 lines of 99,904 orders, 3,325 pages of 8 kB, stored in two passes over 2020-2024 (correlation 0.50 on order_date_key, which is what BRIN depends on). Measured on a copy the same day (3,328 pages), counted in pages: one month (June 2024) read all 3,328 with no index, about 390 with a BRIN index on order_date_key (384 heap pages plus the index; 24 kB, against 1.7 MB for a B-tree on the same column), and 785 from a table partitioned by year; filtering the partitioned table through dim_date instead of on the key planned a scan of all five partitions. A sum of net_amount alone still read all 3,328 pages. S is too small for any of it: its fact is 25,190 lines."
+        status: planned
       # PROJECT, tagged 2026-08-24. Was "Your First Warehouse — Build It, Load It, Query It": already the series project in
       # everything but the tag, so it got the tag and the academy's title shape.
       - n: "45"
         slug: your-first-warehouse
         title: "Project — One Star Schema, Loaded and Queried"
-        hands_on: ["koan:author", "duckdb"]
+        hands_on: ["koan:author", "cloudbeaver"]
         core: true
         tags: ["project"]
         data:
           source: [northwind_co_s, northwind_co_dw_s]
           tables: ["Orders", "Order Details", "Customers", "Products", "Invoices", "fact_order_line"]
-          fit: partial
-          reason: "The source for the learner's own star is built and complete, so the build-load-query part works today. What is missing is the series' planted incident (the six reconciliation causes, see S1 · 22: test orders and a status history with reinstated orders) and D5-S as the answer key the koans compare the learner's star to."
+          fit: good
+          reason: "The source for the learner's own star is complete, and D5-S is the answer key: on PostgreSQL 16.2 on 2026-12-29 a star built from D1-S and compared with northwind_co_dw_s showed 0 differences over 21,209 cells, and a delete-then-insert re-run left 25,190 rows. The reconciliation causes of S1 · 20 are in the data, D1's reinstated order 9720 included; test orders are deliberately not in D1 (see academy-northwind-co-install)."
         status: planned
   - slug: series2-columnar-engines-and-cubes
     title: Columnar Engines & Cubes
@@ -387,11 +486,10 @@ series:
         hands_on: ["koan:count:scanned", "koan:predict"]
         core: true
         data:
-          # If your laptop has trouble at L size, try our M export instead (northwind_co_files_m): it has 10x less data but is still larger than S.
-          source: northwind_co_files_l
+          source: northwind_co_files_m
           tables: ["order_lines/*.parquet (sorted and unsorted)", "web_orders.parquet"]
-          fit: partial
-          reason: "academy-files-export writes the pair this needs and records the evidence: order_lines_sorted.parquet and order_lines_unsorted.parquet, the same rows in row groups of 10,240 with zstd, and manifest.json carries the counts under 'pruning'. The episode runs on the L export: a filter on 2024-06 reads 2 of 25 row groups sorted against 25 of 25 unsorted at M, and only 1 of 3 against 3 of 3 at S (DuckDB 2026-09-26), too few groups to show skipping. At L the 2,510,619 lines make about 245 row groups (arithmetic). web_orders.parquet supplies the nested beat, ship_to as STRUCT and items as LIST<STRUCT>, parsed from WebOrders.Payload. Partial because the export has run at S and M (250,834 lines at M in 88 seconds) but never at L."
+          fit: good
+          reason: "This episode is about the Parquet file format, so it reads the files with DuckDB, the best tool for that job (PostgreSQL cannot read Parquet itself). academy-files-export writes the pair it needs: order_lines_sorted.parquet and order_lines_unsorted.parquet, the same rows in row groups of 10,240 with zstd, and manifest.json records the counts under 'pruning'. At M a filter on 2024-06 reads 2 of 25 row groups sorted against 25 of 25 unsorted; S has only 3 groups (1 of 3 against 3 of 3), too few to show skipping (DuckDB 1.4.5, 2026-12-29, on a hand rebuild of the M pair with the export's own settings, since the M export is not installed). web_orders.parquet supplies the nested beat, ship_to as STRUCT and items as LIST<STRUCT>, parsed from WebOrders.Payload."
         status: planned
       - n: "05"
         slug: duckdb
@@ -422,11 +520,10 @@ series:
         hands_on: ["koan:count:scanned", "koan:diagnose"]
         core: true
         data:
-          # If your laptop has trouble at L size, try our M variant instead (northwind_co_dw_m): it has 10x less data but is still larger than S.
-          source: northwind_co_dw_l
+          source: northwind_co_dw_m
           tables: ["fact_order_line", "dim_date"]
           fit: good
-          reason: "academy-northwind-co-dw-install builds D5-L from Company L: 2,508,372 order lines of 999,114 orders over 60 months (2020–2024). Month partitioning prunes at any size, but date sort keys and data skipping need row groups to skip: on DuckDB 2026-09-26 the fact is 24 row groups at L against 1 at S. The deliberately mispartitioned comparison table is the learner's to build in the lesson. Installed and verified on DuckDB 2026-09-20 (academy-verify, all 13 tables)."
+          reason: "D5-M, installed and verified on PostgreSQL 16.2 2026-12-29: fact_order_line is 250,572 lines in 3,325 pages, its date column only loosely in order (correlation about 0.5). Partitioned by month, June 2024 reads 1 partition of 63 pages, but through dim_date all 60 (3,354 pages); a BRIN index on the date reads 392 buffers in load order and 130 once the table is clustered by date, which is sort order as data skipping. S is too small to show it (335 pages). The deliberately mispartitioned comparison table (by channel, where June reads all 4 partitions) is the learner's to build in the lesson."
         status: planned
       # THE SKILL: name the business's metrics ONCE, in one reviewed place, instead of
       # re-deriving them in every query. That is what a semantic layer is, and it is the same
@@ -537,28 +634,16 @@ series:
           source: northwind_co_files_s
           tables: ["order_lines/*.parquet (monthly)", "order_lines_daily/*.parquet"]
           fit: partial
-          reason: "D4 writes both file layouts the episode compares, and S has the same file counts as any scale: order_lines/ as 60 monthly Parquet files against order_lines_daily/ as 1,818 daily ones, the same 25,233 rows either way (exported on DuckDB 2026-09-26). db/docker-compose.yml already defines the MinIO service and the one-shot job that publishes an export to the bucket 'academy', with the s3:// and http:// URLs recorded in manifest.json. Partial because none of it has been run against object storage: cold cache against warm, and 60 files against 1,827, are still unmeasured."
+          reason: "D4 writes both file layouts the episode compares, and S has the same file counts as any scale: order_lines/ as 60 monthly Parquet files against order_lines_daily/ as 1,818 daily ones, the same 25,233 rows either way (exported with DuckDB 2026-09-26; 1,818 and not 1,827 because 9 calendar days have no orders, counted 2026-12-29). db/docker-compose.yml already defines the MinIO service and the one-shot job that publishes an export to the bucket 'academy', with the s3:// and http:// URLs recorded in manifest.json. Partial because none of it has been run against object storage: cold cache against warm, and 60 files against 1,818, are still unmeasured."
         status: planned
       # Boundary (2026-12-14): three courses meet the semantic layer, each from its own side. Here: what
       # it is and how a cube declares it. Transforming Data with dbt writes one metric as
       # code inside the dbt project; BI & Data Visualization is the business agreeing what
-      # the metric means. 22 next door compares where the definition can live.
-      - n: "20"
-        slug: olap-cubes
-        title: "The Semantic Layer — Dimensions, Measures and Hierarchies, Declared Once"
-        hands_on: ["koan:complete", "cube"]
-        core: true
-        data:
-          source: northwind_co_s
-          tables: ["Orders", "Order Details", "Customers", "Products", "Categories", "Employees"]
-          fit: good
-          reason: "A cube over the company's own tables covers all five DSL parts: joins (Orders to Customers, Order Details, Products, Categories), measures (revenue from UnitPrice x Quantity x (1 - Discount)), dimensions, segments relative to 2024-12-31, and hierarchies Country > City and Category > Product. S is enough; volume is not the point."
-        status: planned
-      # ADDED 2026-09-07. 20 defines what a semantic layer IS and 25 reads cubes somebody else
-      # built. Between those two sits a question neither answers and every team has to: WHERE
-      # DOES THE DEFINITION LIVE? This file's header already names Cube.dev, the dbt semantic
-      # layer and DataPallas as three implementations of one idea — that sentence deserves an
-      # episode rather than a parenthesis.
+      # the metric means.
+      # MERGED 2026-12-29 (owner: the semantic layer from four episodes to three) with "Kinds of
+      # Semantic Layer", which sat at 22. What a semantic layer IS and WHERE ITS DEFINITION LIVES are
+      # one lesson: the first half declares a cube, the second half asks where that declaration
+      # should sit. Then 25 reads cubes somebody else built, and 30 queries one.
       #
       # THE FOUR PLACES A METRIC DEFINITION CAN LIVE, and the honest trade for each:
       #   IN THE BI TOOL        a Looker model, a Power BI dataset, a Tableau data source.
@@ -595,15 +680,16 @@ series:
       # DO NOT TEACH MDX. It was in a title here until 2026-08-24 and was removed for the reason
       # that still holds: it is SSAS and Mondrian's query language, nothing in this stack uses
       # it, and none of the four options above speak it.
-      - n: "22"
-        slug: kinds-of-semantic-layer
-        title: "Kinds of Semantic Layer — In the BI Tool, Standalone, or in Your Project"
-        hands_on: ["koan:choose", "koan:capture"]
+      - n: "20"
+        slug: olap-cubes
+        title: "The Semantic Layer — Metrics Declared Once, and Where the Definition Should Live"
+        hands_on: ["koan:complete", "koan:choose", "cube"]
+        core: true
         data:
           source: northwind_co_s
-          tables: ["Order Details", "Orders.Status", "Invoices.Amount"]
+          tables: ["Orders", "Order Details", "Customers", "Products", "Categories", "Employees", "Orders.Status", "Invoices.Amount"]
           fit: good
-          reason: "The case for one definition is already in the data: 'revenue' as ordered (Order Details, every status), as net of cancelled orders (Orders.Status), and as invoiced (Invoices, only for recorded ship dates) are three different 2024 numbers. The same metric defined in a BI tool, a cube, dbt and a view can disagree on exactly these filters."
+          reason: "A cube over the company's own tables covers all five DSL parts: joins (Orders to Customers, Order Details, Products, Categories), measures (revenue from UnitPrice x Quantity x (1 - Discount)), dimensions, segments relative to 2024-12-31, and hierarchies Country > City and Category > Product. The case for one definition is already in the data: 'revenue' as ordered (Order Details, every status), as net of cancelled orders (Orders.Status), and as invoiced (Invoices, only for recorded ship dates) are three different 2024 numbers, and a metric defined in a BI tool, a cube, dbt and a view can disagree on exactly these filters. S is enough; volume is not the point."
         status: planned
       - n: "25"
         slug: the-northwind-cubes
@@ -613,7 +699,7 @@ series:
           source: [northwind_co_s, northwind_co_dw_s]
           tables: ["Customers", "Orders", "Order Details", "Products", "Categories", "Suppliers", "Employees", "EmployeeTerritories", "Territories", "Region", "fact_order_line"]
           fit: partial
-          reason: "The episode reads the academy copies of DataPallas's five sample cubes, which academy-cubes.groovy writes on Northwind Company into config/cubes: Sales (one row per order line), Inventory (one per product, with Categories and Suppliers) and Customers on Company S, HR on Employees x EmployeeTerritories x Territories x Region (populated there), Sales Warehouse on D5-S's fact_order_line and its six dimensions. config/samples-cubes is left untouched. Moved off the shipped samples on 2026-12-11 (owner): those sit on DataPallas's SQLite demo (7 orders, Territories, Region and EmployeeTerritories empty, so the HR hierarchy renders blank) and on a synthetic star that shares no keys with any orders, while the rest of this series runs on Company S and its star. Partial because no verified run of academy-cubes.groovy against an install is recorded, and because it cannot target ClickHouse — half of what this series runs on — so the cubes a learner reads here are DuckDB-backed whatever the rest of Series 2 does."
+          reason: "The episode reads the academy copies of DataPallas's five sample cubes, which academy-cubes.groovy writes on Northwind Company into config/cubes: Sales (one row per order line), Inventory (one per product, with Categories and Suppliers) and Customers on Company S, HR on Employees x EmployeeTerritories x Territories x Region (populated there), Sales Warehouse on D5-S's fact_order_line and its six dimensions. config/samples-cubes is left untouched. Moved off the shipped samples on 2026-12-11 (owner): those sit on DataPallas's SQLite demo (7 orders, Territories, Region and EmployeeTerritories empty, so the HR hierarchy renders blank) and on a synthetic star that shares no keys with any orders, while the rest of this series runs on Company S and its star. Partial because the cubes have never been loaded against an install, and checking them by hand SQL on PostgreSQL (2026-12-29) found why: five are written in a retired DSL syntax the parser no longer reads, the Warehouse cube has no primary key so UniqueCustomers counts customer versions (206 against 119 customers), and the Inventory segments compare a boolean with 0 and 1, which fails on PostgreSQL (with true and false they give 6 and 74 products). academy-cubes.groovy needs fixing before this episode is written."
         status: planned
       # WAS "MDX & Pivot Analysis" until 2026-08-24, and MDX was simply wrong: it is
       # Microsoft SSAS / Mondrian's query language, nothing here uses it, and no current
@@ -632,7 +718,7 @@ series:
           source: northwind_co_s
           tables: ["Orders.Freight", "Order Details", "Customers", "Products"]
           fit: good
-          reason: "The double count the generated SQL must be checked for is naturally present: Freight is stored once per order on Orders, so a cube that joins Order Details and sums Freight counts it once per line (orders average about 2.5 lines). The cube's answer and a hand-written query can be compared on 10,000 orders."
+          reason: "The double count the generated SQL must be checked for is naturally present: Freight is stored once per order on Orders, so a cube that joins Order Details and sums Freight counts it once per line: orders average about 2.5 lines, yet 2024 freight comes out 3.12 times too high (522,639.25 through the lines against 167,683.21 from Orders alone, PostgreSQL 2026-12-29). The cube's answer and a hand-written query can be compared on 10,000 orders."
         status: planned
       # Boundary (2026-12-14): Series 1 · 35 introduced summary tables and materialized views, rebuilt in
       # full. The new step here is keeping them current as new days arrive, and catching where an
@@ -646,31 +732,30 @@ series:
           source: [northwind_co_dw_s, northwind_co_changes_s]
           tables: ["fact_order_line", "dim_date", "D2 daily new orders and updates"]
           fit: good
-          reason: "Both halves exist and verify on DuckDB 2026-09-20 (academy-verify): D5-S, and D2's 6,142 events over 91 arrival days to apply on top of it — new orders, ship dates filled in, cancellations, 66 transactions arriving 1–5 days late and 9 delivered twice — so an insert-only incremental view visibly drifts from a full refresh. S is enough, since the koan counts rows scanned per refresh."
+          reason: "Both halves are installed and verified on PostgreSQL 16.2 2026-12-29: D5-S, and D2's 6,205 events over 91 arrival days to apply on top of it — new orders, ship dates filled in, cancellations, 64 transactions arriving 1–5 days late and 11 delivered twice — so an insert-only incremental view visibly drifts from a full refresh. S is enough, since the exercise counts rows scanned per refresh."
         status: planned
       # Boundary (2026-12-14): Data Modeling makes the DECISION (a wide table still needs
       # grain, additivity and history). Here it is MEASURED on the same data; give the decision in short
       # too, for a reader who has not taken that course.
       - n: "40"
         slug: star-vs-one-big-table
-        title: "Star vs One Big Table on Columnar Engines — Measured on the Same Data"
+        title: "Star vs One Big Table — Measured on the Same Data"
         hands_on: ["koan:count:scanned", "koan:choose"]
         data:
-          # If your laptop has trouble at L size, try our M variant instead (northwind_co_dw_m): it has 10x less data but is still larger than S.
-          source: northwind_co_dw_l
-          tables: ["fact_order_line", "dim_customer", "dim_product", "dim_date"]
+          source: northwind_co_dw_m
+          tables: ["fact_order_line", "fact_order_line_wide", "dim_customer", "dim_product", "dim_date"]
           fit: good
-          reason: "academy-northwind-co-dw-install builds D5-L from Company L: 2,508,372 order lines of 999,114 orders over 60 months (2020–2024), plus fact_order_line_wide (built at M and L, not at S), the same lines as one big table with every dimension copied in (the build checks it holds the same lines and revenue), for a fair scanned-row comparison. Installed and verified on DuckDB 2026-09-20 (academy-verify, all 13 tables)."
+          reason: "D5-M, installed and verified on PostgreSQL 16.2 2026-12-29, holds the same 250,572 lines both ways: fact_order_line with its dimensions, and fact_order_line_wide (built at M and L, not at S) with every dimension copied in, both summing to 149,298,883.01. 2024 by category gives the same eight totals from either; the star's query reads 3,489 buffers and the wide table's 7,056 (7,040 pages at about 218 bytes a line, against 3,325 at about 101), and a rename rewrites 28,973 wide rows against 97 dim_product rows and 1 dim_category row."
         status: planned
       - n: "45"
         slug: compression-and-encoding
         title: "Compression & Encoding — Why the Same Table Is Ten Times Smaller Here"
         hands_on: ["koan:count:scanned"]
         data:
-          source: [northwind_co_s, northwind_co_dw_s]
-          tables: ["Orders", "Order Details", "fact_order_line"]
-          fit: partial
-          reason: "Company S and D5-S both install and verify on DuckDB: 10,000 orders and 25,233 lines in Company S, 25,190 in the star, with low-cardinality values that compress well (3 order statuses, 4 channels, 4 shippers) and 60 months of dates. Partial because the episode compares what different engines do with those values and only DuckDB has been run: the scripts take PostgreSQL and ClickHouse, but neither has been installed, so DuckDB's numbers have nothing to sit beside."
+          source: [northwind_co_s, northwind_co_dw_s, northwind_co_dw_m]
+          tables: ["Orders", "Order Details", "fact_order_line", "fact_order_line_wide"]
+          fit: good
+          reason: "Company S and D5 are installed and verified on PostgreSQL 16.2 2026-12-29, the row store measured on its own tables, and the column side is a Parquet file of the same rows (written by DuckDB from PostgreSQL's \\copy, with PostgreSQL's types). Low-cardinality values compress hardest (Orders.Status 80,035 bytes to 578; 4 shippers in the fact 100,760 to 4,258), and whole tables shrink 6.7 to 13.3 times: Order Details 1,318,912 bytes to 109,033 (12.1 times, much of it row overhead), the S fact 2,744,320 to 362,211 (7.6), Orders 6.7, D5-M's wide table 57,671,680 to 4,337,244 (13.3). ClickHouse is not installed and is not needed for it."
         status: planned
 
       # SERIES 2 PROJECT, added 2026-08-24. The series had none: the core path
@@ -684,11 +769,10 @@ series:
         core: true
         tags: ["project"]
         data:
-          # If your laptop has trouble at L size, try our M variants instead (northwind_co_dw_m and northwind_co_files_m): they have 10x less data but are still larger than S.
-          source: [northwind_co_dw_l, northwind_co_files_l]
-          tables: ["fact_order_line", "dim_date", "order_lines/*.parquet"]
-          fit: partial
-          reason: "The project grades the skipping of S2 · 02 and S2 · 15, so it runs where there are row groups to skip: D5-L (2,508,372 lines of 999,114 orders over 60 months, verified on DuckDB 2026-09-20, 24 row groups) for partitioning, sorting and pre-aggregating the same question, and D4's L export for the file side (60 monthly Parquet files, a sorted and an unsorted single-file copy), so rows scanned before and after each change is a number the learner can quote. Partial because the export has never run at L; at M the pair reads 2 of 25 row groups against 25 of 25. Nothing new to plant beyond S2 · 02 and S2 · 15."
+          source: northwind_co_dw_m
+          tables: ["fact_order_line", "dim_date", "dim_product"]
+          fit: good
+          reason: "The project grades the skipping of S2 · 02 and S2 · 15 on one question, at M, the smallest scale where there is something to skip. On PostgreSQL, D5-M's fact_order_line is 250,572 lines in 3,325 pages; on a copy, one month read all 3,328 with no index, about 390 with a BRIN index and 785 from a table partitioned by year (measured 2026-12-29, as in S1 · 42), so 'about a tenth of the data' is a number the learner can quote; the learner's own copies reach further (June 2024 from 63 pages partitioned by month, 4 pages from a summary by month and category). PostgreSQL only: the Parquet side stays in S2 · 02. Nothing new to plant beyond S2 · 02 and S2 · 15."
         status: planned
   - slug: series3-advanced-warehousing
     title: Advanced Warehousing
@@ -697,15 +781,14 @@ series:
     episodes:
       - n: "00"
         slug: columnar-query-performance
-        title: "Query Performance on Columnar Engines — Reading the Plan Again"
+        title: "Query Performance at Warehouse Scale — Reading the Plan Again"
         hands_on: ["koan:count:scanned", "koan:diagnose"]
         core: true
         data:
-          # If your laptop has trouble at L size, try our M variant instead (northwind_co_dw_m): it has 10x less data but is still larger than S.
-          source: northwind_co_dw_l
+          source: [northwind_co_dw_s, northwind_co_dw_m]
           tables: ["fact_order_line", "dim_date", "dim_customer", "dim_product"]
           fit: good
-          reason: "academy-northwind-co-dw-install builds D5-L from Company L: 2,508,372 order lines of 999,114 orders over 60 months (2020–2024), 24 row groups, so plans show pruning as well as join order and rows read (the fact is 1 row group at S). Its star and one-big-table queries answer in 0.2 s on DuckDB (4 threads, 8 GB, 2026-09-26). Installed and verified on DuckDB 2026-09-20 (academy-verify, all 13 tables)."
+          reason: "D5 at S and M, both installed and verified on PostgreSQL 16.2 2026-12-29. At S a June 2024 range on fact_order_line is an Index Scan of 10 fact buffers, and the same filter wrapped in arithmetic (order_date_key / 100 = 202406) reads all 335 pages for the same 452 rows; at M (250,572 lines, 3,325 pages, no index on the fact by design) the plain range reads every page in a Parallel Seq Scan. So the plans show rows read, pruning and join order without L, which is not installed on PostgreSQL."
         status: planned
       # Boundary (2026-12-14): the third pass at pre-aggregation, each with its own step: Series 1 · 35
       # rebuilt a summary in full, 2 · 35 kept it current incrementally, and here ClickHouse aggregates
@@ -718,7 +801,7 @@ series:
           source: [northwind_co_dw_s, northwind_co_changes_s]
           tables: ["fact_order_line", "D2 daily inserts"]
           fit: MISSING
-          reason: "An aggregating materialized view computes at insert time, so it needs inserts after it exists: D2's days loaded into D5-S, including the 9 orders delivered twice, which a SummingMergeTree view counts twice. None of it depends on volume. D5-S and D2 are both built and verified on DuckDB, so the only thing still absent is the engine: ClickHouse has never been run, and this episode is about what ClickHouse does at insert time. This stays MISSING until D5-S is installed on ClickHouse and D2 applied there."
+          reason: "An aggregating materialized view computes at insert time, so it needs inserts after it exists: D2's days loaded into D5-S, including the 28 extra copies of order lines, over 11 orders, that D2 delivers more than once, which a SummingMergeTree view counts twice. None of it depends on volume. D5-S and D2 are both built and verified on PostgreSQL 16.2 2026-12-29, so the only thing still absent is the engine, which is this episode's subject: ClickHouse has never been run, and this episode is about what ClickHouse does at insert time. This stays MISSING until D5-S is installed on ClickHouse and D2 applied there."
         status: planned
       # SOURCE (kimball): Querying SLOWLY CHANGING DIMENSIONS correctly — the Type 2 as-of join his design implies.
       - n: "10"
@@ -734,17 +817,17 @@ series:
           source: northwind_co_dw_s
           tables: ["dim_customer", "dim_product", "fact_order_line", "CustomerChanges", "PriceChanges"]
           fit: good
-          reason: "academy-northwind-co-dw-install builds D5-S with dim_customer as SCD2 on Segment and City, from CustomerChanges (154 rows, dated in the order they chain), and dim_product as SCD2 on list price, from PriceChanges (255 rows). Segment carries the as-of question; no account-manager column is added, because Orders.EmployeeID already records each customer's rep and a second owner would contradict it. Measured on the verified S install: net sales by segment as of the order versus as of today are Restaurant 3.71M against 4.18M and Wholesale 5.90M against 5.45M, and 24% of net sales belong to customers whose segment has changed since. Installed and verified on DuckDB 2026-09-20 (academy-verify, all 12 tables)."
+          reason: "academy-northwind-co-dw-install builds D5-S with dim_customer as SCD2 on Segment and City, from CustomerChanges (154 rows, dated in the order they chain), and dim_product as SCD2 on list price, from PriceChanges (255 rows). Segment carries the as-of question; no account-manager column is added, because Orders.EmployeeID already records each customer's rep and a second owner would contradict it. Measured on the verified S install: net sales by segment as of the order versus as of today are Restaurant 3.71M against 4.18M and Wholesale 5.90M against 5.45M, and 24.2% of net sales are booked under a segment the customer no longer has (6,133 lines, 3,631,187.50; customers who ever changed segment hold 46.7%). Installed and verified on PostgreSQL 16.2 2026-12-29 (all 12 tables match _dataset_info)."
         status: planned
       - n: "15"
         slug: billions-of-rows
         title: "Billions of Rows — Partitions, Sharding & Distribution"
         hands_on: ["koan:count:scanned"]
         data:
-          source: northwind_co_dw_l
+          source: [northwind_co_dw_s, northwind_co_dw_m]
           tables: ["fact_order_line", "dim_customer", "dim_product", "dim_date"]
-          fit: MISSING
-          reason: "Partitions, sharding and distribution need a fact at about a billion rows; the design generates it inside ClickHouse at lesson time (not shipped), keyed to D5-L's dimensions so it still joins. D5-L is built and verified on DuckDB, but the rest is absent: ClickHouse has never been run, there is no deterministic generation SQL (numbers() with a fixed seed) and no two-shard setup. This stays MISSING until those exist."
+          fit: partial
+          reason: "On PostgreSQL alone the ideas are shown at a size a laptop holds: partitions and pruning on D5-S's fact_order_line, and distribution as hash buckets counted in SQL over D5-M's 250,572 lines, so a skewed shard key and a co-located join are numbers the learner can read. Measured on PostgreSQL 16.2 2026-12-29. Partial because no table holds billions of rows and no real cluster runs: what a distributed engine adds is named, not run. The earlier design, a billion-row fact generated inside ClickHouse on two shards, went with the PostgreSQL-only rule."
         status: planned
       # HAD NO COVER COMMENT AT ALL until 2026-09-07, which an audit caught while asking a
       # different question: the word appears in five curricula and the ARCHITECTURE is explained
@@ -853,7 +936,7 @@ series:
           source: northwind_co_changes_s
           tables: ["D2 JSONL event log", "fact_order_line"]
           fit: good
-          reason: "D2 is the replayable log this needs, and it verifies: 6,142 events over 91 arrival days as JSONL, each carrying an event_time and an arrival_time to the second, with 66 transactions arriving 1–5 days late, 104 a few minutes out of order, 9 delivered twice and an offset on every record to replay from. Run and verified on DuckDB 2026-09-20 (academy-verify). The generator is deterministic, so the rerun koan replays it twice and lands the same rows."
+          reason: "D2 is the replayable log this needs, and it verifies: 6,205 events over 91 arrival days as JSONL, each carrying an event_time and an arrival_time to the second, with 64 transactions arriving 1–5 days late, 103 a few minutes out of order, 11 delivered twice and an offset on every record to replay from. Run and verified on PostgreSQL 2026-12-29 (academy-verify). The generator is deterministic, so the rerun koan replays it twice and lands the same rows."
         status: planned
       - n: "30"
         slug: cost-storage-and-tiering
@@ -863,17 +946,17 @@ series:
           source: northwind_co_dw_s
           tables: ["fact_order_line", "dim_date"]
           fit: good
-          reason: "academy-northwind-co-dw-install builds D5-S from Company S: 25,190 order lines of 9,988 orders over 60 months (2020–2024), enough dated lines for hot and cold tiering, TTL expiry, partition movement and bytes per tier across several retention periods. Installed and verified on DuckDB 2026-09-20 (academy-verify, all 13 tables)."
+          reason: "academy-northwind-co-dw-install builds D5-S from Company S: 25,190 order lines of 9,988 orders over 60 months (2020–2024), enough dated lines for hot and cold tiering, TTL expiry, partition movement and bytes per tier across several retention periods. Installed and verified on PostgreSQL 16.2 2026-12-29 (all 12 tables match _dataset_info)."
         status: planned
       - n: "35"
         slug: benchmark-duckdb-vs-clickhouse
-        title: "Benchmark — The Same Star Schema on DuckDB vs ClickHouse"
+        title: "Benchmark — The Same Star Schema on PostgreSQL and on a Columnar Engine"
         hands_on: ["koan:count:scanned", "koan:equivalent"]
         data:
-          source: northwind_co_dw_l
+          source: northwind_co_dw_m
           tables: ["fact_order_line", "fact_order", "dim_customer", "dim_product", "dim_date"]
-          fit: MISSING
-          reason: "academy-northwind-co-dw-install builds D5-L from Company L: 2,508,372 order lines of 999,114 orders over 60 months, and it is installed and verified on DuckDB 2026-09-20. The other half of the comparison does not exist: the script takes ClickHouse but has never been run on it. This stays MISSING until D5-L is installed and verified on both, and the two return the same results — a benchmark between engines that disagree measures nothing."
+          fit: good
+          reason: "D5-M is installed and verified on PostgreSQL 16.2 2026-12-29, and the columnar side is DuckDB loaded from its export, because it needs no server (ClickHouse would do as well): 250,572 lines, 99,904 orders and 149,298,883.01 on both, and the eight category totals of 2024 EXCEPT each other both ways in 0 rows. A benchmark between engines that disagree measures nothing; these agree, so the work can be counted: PostgreSQL reads all 3,325 pages of whole rows, DuckDB 3 of 15 columns over its 3 row groups. Measured 2026-12-29 (DuckDB 1.4.5)."
         status: planned
       - n: "40"
         slug: warehouse-to-bi
@@ -883,17 +966,17 @@ series:
           source: northwind_co_dw_s
           tables: ["fact_order_line", "fact_sales_target", "dim_date", "dim_customer", "dim_product"]
           fit: good
-          reason: "academy-northwind-co-dw-install builds D5-S from Company S: one star for dashboards, cubes and extracts, with actual-versus-target from fact_sales_target and 8 target-only rows in January 2025 (budgeted, no sales yet). Installed and verified on DuckDB 2026-09-20 (academy-verify, all 12 tables)."
+          reason: "academy-northwind-co-dw-install builds D5-S from Company S: one star for dashboards, cubes and extracts, with actual-versus-target from fact_sales_target and 8 target-only rows in January 2025 (budgeted, no sales yet). Installed and verified on PostgreSQL 16.2 2026-12-29 (all 12 tables match _dataset_info)."
         status: planned
       - n: "45"
         slug: project-full-warehouse
-        title: "Project — The Whole Northwind Warehouse, on Two Engines, Reconciled"
+        title: "Project — The Whole Northwind Warehouse, Built, Loaded and Reconciled"
         hands_on: ["koan:author", "koan:equivalent"]
         core: true
         tags: ["project"]
         data:
           source: [northwind_co_s, northwind_co_dw_s, northwind_co_changes_s]
           tables: ["Orders", "Order Details", "Invoices", "CustomerChanges", "PriceChanges", "fact_order_line", "dim_customer"]
-          fit: MISSING
-          reason: "The project is the whole warehouse on DuckDB and ClickHouse, reconciled to the source: D5-S built on both with SCD2 dimensions, then D2's days applied and the two engines reconciled again. Three of the four pieces are ready and verified on DuckDB 2026-09-20 — Company S, D5-S with its SCD2 dimensions, and D2 (CustomerChanges now dated in the order they chain). The fourth is not: nothing has ever been installed on ClickHouse, and without a second engine there is nothing to reconcile against. This stays MISSING until the ClickHouse install path has been run."
+          fit: good
+          reason: "The project is the whole warehouse on PostgreSQL, reconciled to the source: D5-S built with SCD2 dimensions, then D2's days applied and reconciled again, against the source and against the log's own 90 daily control totals. Every piece is installed and verified on PostgreSQL 16.2 2026-12-29: Company S, D5-S with its SCD2 dimensions (all 12 tables match _dataset_info), and D2 (CustomerChanges dated in the order they chain). The second engine the old design reconciled against went with the PostgreSQL-only rule."
         status: planned

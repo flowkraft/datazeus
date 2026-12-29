@@ -15,52 +15,130 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_07/SchemaDriftKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comment above it: DETECT, CLASSIFY, RESPOND, and the trap)
+      datasets/scripts/academy-files-export.groovy   writes orders/ and its five layouts; manifest.json describes them
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
     Whatever the reader learns must still be true away from our tools.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  Parameterized & Reusable Jobs — One Script, Many Tables
-      THIS:    Schema Drift — When the Source Changes Shape and Every Row Still Loads
-      after:   Data Quality Gates — Nulls, Ranges and Referential Gaps, Before They Land
-    CORE.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
+    GOAL: check a source file's shape at the top of every run and fail before a row lands; tell the
+    four kinds of drift apart (new, renamed, retyped, reordered) and give each its own response;
+    and read by name, never by position.
+    TEACHES, in this order:
+      - DETECT: the expected shape is written down (names, order, types), and the incoming header
+        is compared to it before anything loads. Shape first, values second (the next episode).
+      - CLASSIFY: a NEW column is usually safe to ignore, until it is the one carrying the money; a
+        RENAMED one is a missing column plus a new one; a RETYPED one is the worst because it often
+        still parses; a REORDERED one is harmless by name and fatal by position.
+      - RESPOND: fail loudly, quarantine the file, or absorb with a log line, chosen per class.
+        "Absorb everything" is how a pipeline rots quietly.
+      - The trap: reading by position works for years, then a column lands in the middle, every
+        value moves one place, every row loads, nothing errors and every number is wrong.
+    CORE: the most common way a pipeline breaks overnight, and nothing in the rows is wrong.
+    BUILDS ON: ETL Fundamentals' first pipeline (these same daily CSVs, loaded when they had one shape),
+    its sources and sinks episode (the one-line header check on a workbook, made a discipline here),
+    and its staging episode (an all-text landing table accepts anything, which is the danger here).
+    LEAVES OUT: whether the values are sane (data quality gates, the next episode); the same idea
+    pointed at your consumers (the data contracts episode in Loading at Production Volume);
+    schema registries for event feeds (named only).
 
-    ── WHAT THIS LESSON SHOULD COVER (from curriculum.yaml) ────────────────
-     ADDED 2026-09-02, and it closes the gap a working engineer hits most often. A coverage
-     audit found ZERO mentions of schema drift anywhere in the academy, and it was not in the
-     excludes either — the silence read as forgotten rather than decided.
-     THE FAILURE IS THE MOST COMMON WAY A PIPELINE BREAKS OVERNIGHT, and none of it is the
-     data's fault: the source added a column, renamed one, changed a type, reordered the
-     CSV, or a vendor "improved" their export. Nothing in the rows is wrong. The SHAPE moved.
-     IT SITS BEFORE 10 DELIBERATELY: shape, then values. This episode asks "does the source
-     still look like what I agreed to read?"; 10 then asks "are the values in it sane?".
-     Checking values first is how you get a green quality gate on a column that is no longer
-     the column you think it is.
-     WHAT IT OWES:
-       DETECT      compare the incoming header or catalog against the shape you expect, at
-                   the top of the run, and fail before a single row lands. Series 1 · 10
-                   already does the spreadsheet version of this in one line; here it becomes
-                   the discipline.
-       CLASSIFY    not every drift is equal, and treating them alike is the mistake:
-                     a NEW column        usually additive and safe to ignore — until it is
-                                         the one carrying the money
-                     a RENAMED column    silently becomes a missing column plus a new one
-                     a RETYPED column    the worst, because it often still parses
-                     a REORDERED column  harmless if you read by name, fatal by position
-       RESPOND     fail loudly, quarantine, or absorb — and say which is right for each of
-                   the four. "Absorb everything" is how a pipeline rots quietly.
-     THE TRAP WORTH THE EPISODE: reading by POSITION rather than by NAME. It works for years
-     and then a source inserts a column in the middle and every value shifts one to the left.
-     Every row loads. Nothing errors. Every number is wrong.
-     SEAM: Series 3 · 35 (data contracts) is the same idea pointed DOWNSTREAM — what your
-     consumers may rely on. This is upstream: what you may rely on from your sources.
+    THE PLAN:
+      1. The feed: one CSV of orders a day, orders_2024-12-02.csv to orders_2024-12-31.csv, 30
+         files, 247 orders, 3 to 14 a day. For ten days it has one header (13 columns) and the job
+         that reads it never fails. Then the vendor "improves" the export four times.
+      2. DETECT, before a row lands. The expected header is v1's 13 names in order. PostgreSQL's
+         COPY ... HEADER MATCH does the check in the load itself: the 2024-12-02 file loads (COPY
+         10); the 2024-12-12 file stops with "wrong number of fields in header line: got 14,
+         expected 13". Any loader without such an option does the same by reading the first line
+         and comparing the lists. Then show the same file loaded with HEADER true: "extra data
+         after last expected column". Same file, two errors; only the first says what moved.
+      3. CLASSIFY, one file each:
+         NEW (2024-12-12, Channel added last). By name it is ignored safely. Over the month Channel
+         holds Web 70, Phone 48, Sales rep 37, EDI 21, and 71 NULLs for the days before it
+         existed. The sales team will ask for it; absorbing it unannounced is how they never hear.
+         RENAMED (2024-12-19, ShipVia becomes ShipperID). Read with the old name, the 118 orders
+         from that day on have no shipper; loaded by name over the month, ShipVia holds 129 values
+         and ShipperID 118. One column went missing and another appeared; nothing failed.
+         RETYPED (2024-12-25, Freight sent as "12,34" with a decimal comma, quoted). It loads as
+         text. Strip the comma to make it a number and December's freight becomes 454,609.65;
+         converted properly it is 17,272.20 (60 rows carry the comma). Loaded straight into a
+         typed table, COPY stops on the first one: 'invalid input syntax for type numeric:
+         "323,44"' (order 9939, line 2 of the 2024-12-25 file). The all-text staging table of
+         ETL Fundamentals is what lets it through quietly.
+         REORDERED (2024-12-28, Channel moves to third, after CustomerID). By name: harmless. By
+         position into the old 14 names: all 33 rows load, EmployeeID holds 'EDI' and 'Phone',
+         OrderDate holds '9', Freight holds the shipper ids (they add to 47, the real freight is
+         2,169.62), ShipName holds '58,14', Status holds 'Belgium'. PostgreSQL COPY ... HEADER true
+         into the all-text staging table: COPY 8 for 2024-12-28, order 9966 with EmployeeID 'EDI'.
+         HEADER MATCH stops it: 'column name mismatch in header line field 3: got "Channel",
+         expected "EmployeeID"'.
+      4. What is NOT drift: DeliveryNotes carries a comma on 2 rows, so a quoted field turns up on
+         days with no layout change; a CSV reader handles it, a split-on-comma reader does not.
+         Volumes swinging from 3 to 14 orders a day are not drift either.
+      5. RESPOND, per class, written into the job as a rule with a log line:
+         NEW: absorb, log it, tell the owner of the target. RENAMED: fail until a dated mapping
+         ShipVia -> ShipperID is added on purpose. RETYPED: fail or quarantine the file; never
+         coerce silently. REORDERED: absorb, because the job reads by name; a positional reader
+         must fail here, and that is the argument for reading by name everywhere.
+      6. Read by name, always: each file is loaded with its own header as the column list
+         (\copy orders_stage ("OrderID", "CustomerID", ...) ... HEADER MATCH), and the header
+         check is the gate for each day. Run the whole month through the gated job: 10
+         files pass as v1, the others stop or pass by the rule of their class, and the log says
+         which.
+      7. Tools, named and not taught: Delta Lake and Apache Iceberg expose "schema evolution" as a
+         setting and dbt has on_schema_change; each became usual because it turns this RESPOND
+         decision into one switch. A schema registry does DETECT for event feeds. The switch does
+         not decide which class you are looking at; that is this episode.
+      8. One line forward: the data contracts episode is the same promise, made to your consumers.
+
+    THE DATA — WHICH, AND HOW. D4-S (northwind_co_files_s), written by academy-files-export when
+    DataPallas installs the datasets: orders/orders_YYYY-MM-DD.csv, plus manifest.json, whose
+    daily_orders.layouts names each version. Loaded with psql's \copy into all-text staging
+    tables in PostgreSQL, the way ETL Fundamentals lands files.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S; the D4 files loaded with \copy):
+      - 30 files, 247 orders, 3 to 14 a day. Layouts by first file: v1 2024-12-02 (71 rows over 10
+        files), v2 2024-12-12 ADDED Channel last (58 rows), v3 2024-12-19 RENAMED ShipVia to
+        ShipperID (58), v4 2024-12-25 RETYPED Freight with a decimal comma (27), v5 2024-12-28
+        REORDERED Channel to third (33). The headers agree with the curriculum's days 11, 18, 24, 27.
+      - Loaded by name over the month: ShipVia 129, ShipperID 118, Channel 176 (71 NULL).
+      - Freight with a comma: 60 rows; DeliveryNotes with a comma: 2 rows.
+      - Freight for the month: 17,272.20 converted, 454,609.65 with the comma stripped.
+      - v5 read by position under the v4 names: 33 rows, values as in step 3; real v5 freight 2,169.62.
+      - The PostgreSQL errors and the COPY 10 / COPY 8 results in steps 2 and 3, verbatim.
+      - Not measured: the curriculum's 65 to 98 orders a day at M (D4 at M is not installed).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Columns matched by position, not by name — 295,420 views over 6 questions.
+          "How to copy from CSV file to PostgreSQL table with headers in CSV file?" (238,001)
+          "How does Pandas to_sql determine what dataframe column is placed into what database field?" (22,802)
+          "Postgres CSV COPY from/import is not respecting CSV headers" (12,352)
+          "Spark Delta Table Add new columns in middle Schema Evolution" (3,835)
+        HERE: step 3, REORDERED: Status 'Belgium'. COPY's HEADER true skips the header, it does not
+        match it; HEADER MATCH does.
+      - The source changed and the job did not notice — 25,664 views over 4 questions.
+          "CDC table not working after adding new columns to the source table" (14,254)
+          "PySpark- How to handle source data schema change" (5,157)
+          "Detect new column in source not mapped to destination and fail in SSIS" (3,444)
+          "How to handle schema changes in source systems when running an ETL?" (2,809)
+        HERE: steps 2 and 5, the header check and one rule per class.
+      Left out: checking the values inside a column that kept its shape (the data quality gates episode).
+
+    YOUR TURN (in PostgreSQL with psql's \copy, on the installed daily order files; expected
+    results measured):
+      1. Load orders_2024-12-12.csv into a 13-column text table with HEADER MATCH. Expect 'wrong
+         number of fields in header line: got 14, expected 13'.
+      2. Load orders_2024-12-28.csv by position (HEADER true) into a table with the 2024-12-25
+         columns, then by name (its own header as the column list). Expect order 9966 with Status
+         'Belgium' the first time and 'Open' the second, and the four files from 2024-12-28 to add
+         to 2,169.62 of freight by name.
+      3. Load the whole month by name into one text table. Expect 247 rows, ShipVia filled on 129
+         and ShipperID on 118, Channel NULL on 71.
+      4. In that table, count the Freight values with a comma and sum Freight both ways. Expect 60;
+         17,272.20 converted; 454,609.65 with the comma stripped.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:diagnose
@@ -82,7 +160,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

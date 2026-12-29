@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series1/_25/TransformWithSqlKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-install.groovy   the payload defects and the planted Customers spellings
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +25,93 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · ETL Fundamentals (beginner) — "build a pipeline that loads data and is safe to run twice"
-      before:  Staging — Land Raw Before You Transform Anything
-      THIS:    Transform with SQL — SELECT-Driven Reshaping
-      after:   Idempotency — Re-Runnable Loads with TRUNCATE+INSERT and MERGE
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: write the SELECT that turns staged rows into the target's shape (one payload into many
+    order lines, many spellings into one), load it with INSERT ... SELECT, and prove the result equals
+    the answer the ERP already holds.
+    TEACHES, in this order: a transform is a SELECT from staging whose output has the target's shape,
+    and it is finished when it reconciles; reshaping: one JSON payload becomes several rows; cleaning:
+    normalise to ONE canonical value per real-world thing, chosen on purpose, not by a function that
+    looks right (initcap); normalising a format (phones) needs a rule for the values that lack a part;
+    comparing two sources needs both sides cleaned the same way; INSERT ... SELECT is the load.
+    CORE: yes. Every later episode's T is this one, bigger.
+    BUILDS ON: the staging episode (the staged payloads), the types episode (the comma and the ->>
+    rules), the profiling episode (its list: City in 58 spellings of 45, Phone in 13 shapes); Learn
+    SQL's JSON episode for the functions themselves.
+    LEAVES OUT: re-running the load without duplicates (the idempotency episode, next); one customer
+    under two keys (Series 2's deduplication episode); the T kept as version-controlled, tested models
+    (Transforming Data with dbt); where the T should run (Series 3's ETL vs ELT episode).
+
+    THE PLAN:
+      1. Start from the target. Order Details' shape: OrderID, ProductID, UnitPrice, Quantity,
+         Discount. Write that column list first; the SELECT exists to fill it.
+      2. Reshape. From the staged payloads that parse (2,763), unnest items with
+         jsonb_array_elements: sku "P0029" becomes ProductID 29, qty through ->> and an int cast, the
+         price with its decimal comma turned into a point, discount as numeric. Order 1514 comes out
+         as (1514, 29, 15.01, 38, 0.1). 6,898 lines, value 4,109,593.57; EXCEPT against Order Details:
+         0 rows. The two payloads that do not parse stay in staging (the row counts episode counts
+         them).
+      3. One spelling per city. Customers.City holds 58 spellings of 45 cities. The tempting fix,
+         initcap(trim(City)), turns "Rio de Janeiro" into "Rio De Janeiro" for 4 customers: it
+         invents a new spelling. Instead: key each value by lower(trim(City)) and map the key to one
+         canonical spelling (here, the commonest trimmed one: "Aarhus" over "AARHUS", "Munich" over
+         "munich"). 45 cities, 13 customers changed, Rio de Janeiro untouched. The mapping is a small
+         table the load joins to, which a person can read and correct.
+      4. One format per phone. 13 shapes ("912 7153", "+52-8378571", "(39) 568-1775",
+         "00353.298.2088" ...). The rule, in order: keep the digits; a leading 00 is the international
+         prefix; a 7-digit number has no country code, so it takes its country's code from the other
+         customers of that country (28 numbers). Result: 120 distinct numbers in one form, "+" and the
+         digits (ALPI3 "912 7153" becomes +349127153, MEADO "00353.298.2088" +3532982088), 3 shapes left
+         only because codes are 1 to 3 digits long. 20 country codes, none missing.
+      5. Compare across sources. The payload's ship_to city against Orders.ShipCity: 2,618 orders
+         compared, 2,430 equal, 188 differ, every one of them by stray spaces on the ERP side (order
+         1514: 'Tampere '). TRIM both sides: 0 differences. A comparison is a transform too.
+      6. Load it. INSERT INTO the target (column list) SELECT ... from staging. Because it reads the
+         staged copy, running the SELECT again reads the same rows; making the LOAD safe to repeat is
+         the idempotency episode's job.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s), installed by DataPallas: WebOrders.Payload (as
+    staged in the staging episode), Order Details and Orders as the answer, Customers.City and
+    Customers.Phone with their planted spellings. The target tables are the learner's own.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Payload lines: 6,898 from 2,763 parsable payloads (6 have empty items lists), value
+        4,109,593.57; 0 lines not in Order Details on (OrderID, ProductID, UnitPrice, Quantity,
+        Discount).
+      - City: 58 distinct; 45 after the lower(trim) key and the commonest-spelling map; 13 customers
+        changed (7 stray spaces, 4 upper case, 2 lower case); initcap changes Rio de Janeiro on 4.
+      - Phone: 13 shapes before; after: 120 distinct numbers, 28 given their country's code, 20 codes,
+        0 without a code, 3 shapes.
+      - ship_to city against ShipCity: 2,618 compared (orders with a ship_to object), 2,430 equal, 188
+        spaces only (188 ShipCity values carry them), 0 after TRIM.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Copying rows from one table into another with a query — 357,939 views over 2 questions.
+          "How do I copy data from one table to another in postgres using copy command" (235,050)
+          "sqlite insert into table select * from" (122,889)
+        HERE: step 6. No file in between: INSERT ... SELECT, with the column list written out.
+      - Cleaning strings: keeping parts, dropping characters — 181,105 views over 2.
+          "How To Remove non-alpha numeric, or non-numeric characters with Hive REGEXP_EXTRACT()
+           Function" (92,884)
+          "SSIS How to get part of a string by separator" (88,221)
+        HERE: step 4 (digits only, then the rule for what is missing) and step 2 ("P0029" to 29).
+      - JSON into table rows — 69,045 views over 2.
+          "AWS Glue: How to handle nested JSON with varying schemas" (40,525)
+          "Converting Json to SQL table" (28,520)
+        HERE: step 2, one payload into several lines, reconciled to Order Details.
+      Left out: upserts (the idempotency episode); duplicate customers (Series 2's deduplication).
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), each with the result to expect:
+      1. Write the SELECT from the staged payloads to order lines: 6,898 lines, 4,109,593.57, and
+         EXCEPT against Order Details returns 0 rows. Order 1514 comes out as (1514, 29, 15.01, 38, 0.1).
+      2. Build the city map from the lower(trim(City)) key: 45 cities, 13 customers changed, the 4 in
+         Rio de Janeiro untouched; initcap(trim(City)) would have changed those 4.
+      3. Normalise the phones with the rule of step 4: 28 numbers given their country's code, 120
+         distinct numbers, 3 shapes left, 0 without a code.
+      4. Compare crm_customers.city with the canonical Customers city for the 116 accounts that carry
+         an erp_account: 115 agree; CRM-000075 (ZENI2) says Milan where Customers says Rome. Say which
+         source the load should believe, and why that is Series 2's deduplication question (ZENI2 is
+         one of the four doubled keys).
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:complete
@@ -58,7 +133,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

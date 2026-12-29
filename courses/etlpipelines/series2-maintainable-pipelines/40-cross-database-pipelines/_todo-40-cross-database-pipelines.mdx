@@ -1,5 +1,5 @@
 ---
-title: "Cross-Database Pipelines — Northwind PostgreSQL → ClickHouse"
+title: "Cross-Database Pipelines — Moving Northwind Company Between Two Databases"
 description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
 topic: "learn-etl-pipelines"
 tags: []
@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_40/CrossDatabasePipelinesKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-install.groovy   section 7: _dataset_info and the canonical checksum
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,21 +25,114 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  Load Order — Dimensions First, Then Facts, and What Breaks Otherwise
-      THIS:    Cross-Database Pipelines — Northwind PostgreSQL → ClickHouse
-      after:   Orchestration & DAGs — Dependencies, Not a Pile of Cron Entries
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    ENGINE NOTE: this brief is written for PostgreSQL only (the owner's engine rule of 2026-12-29).
+    The entry used to name ClickHouse as the target; it was the target, not the subject, and every
+    seam it listed is reproduced and measured below between two PostgreSQL connections.
+    GOAL: move tables from one database into another that shares no transaction and no JOIN with
+    it, map every column's type on purpose, keep NULLs as NULLs, and prove the copy is the same
+    with counts, money totals and a checksum both sides compute.
+    TEACHES, in this order:
+      - Two connections, two databases: the pipeline reads from one and writes to the other. Nothing
+        spans both, so a failure halfway leaves the target half-loaded unless each table is loaded
+        whole or not at all.
+      - Type mapping is a decision per column. Money stays exact decimal; a floating-point target
+        keeps every single value and still gets the totals wrong.
+      - NULL is a value with a meaning. A target that refuses it tempts you to write '' or 0, and
+        "no region" silently stops existing.
+      - The proof: row counts, money totals computed in the target's own types, and a checksum of
+        a canonical form of every row, computed on both sides. Each catches what the others miss.
+    Not core (the curriculum has no `core` on it).
+    BUILDS ON: the schema drift episode (read by name, HEADER MATCH), the parameterised-jobs
+    episode (one job, many tables, names mapped in configuration), ETL Fundamentals' row counts and
+    logging episode (the count is the first proof, not the only one).
+    LEAVES OUT: which warehouse engine to choose and how it stores data (Data Warehousing, as the
+    track's excludes say); where the connection's credentials live (Data Ops); bulk-load throughput
+    (the bulk loading episode in Loading at Production Volume).
+
+    THE PLAN:
+      1. The ask: every night, copy Company S's Orders and Order Details from the company's
+         database into the warehouse database. They are separate databases: no query can read both.
+      2. Move it: COPY ... TO STDOUT on the source connection, COPY ... FROM STDIN on the target,
+         CSV with a header, loaded by name with HEADER MATCH (the schema drift episode). 10,000 and
+         25,233 rows. The count matches, which proves only the count.
+      3. The canonical checksum, the one _dataset_info already carries: every column, names sorted
+         case-insensitively; NULL as <NULL>; numbers without trailing zeros; timestamps as
+         yyyy-MM-dd HH:mm:ss; rows sorted; SHA-256 of the lines. Written as one SQL query it
+         reproduces _dataset_info on the source (Orders a38b5f6b23ea4a39..., Order Details
+         2023007a2bf1f97a..., Customers 6702af46481b03f7..., Products 3583f9b5695fd22d...) and
+         gives the same values on the target copy. Same query, both sides, compare two strings.
+      4. The target someone else typed, money as floating point. Freight as real: each of the
+         10,000 values reads back equal to the source and the checksum still matches; SUM(Freight)
+         on the target says 693,051.6 against 693,052.88. UnitPrice and Discount as double
+         precision: 0 values differ, the checksum matches, revenue is 15,017,031.153499914
+         against 15,017,031.1535. The checksum compares values; the total compares arithmetic.
+         The proof needs both.
+      5. The target that refuses NULL: ShipRegion declared NOT NULL, as many warehouse schemas do.
+         COPY stops at line 3, order 2 (FJOR4): 'null value in column "ShipRegion" ... violates
+         not-null constraint'. The tempting fix (FORCE_NOT_NULL, an empty string for an empty
+         field) loads all 10,000; 7,423 orders now carry '' and none has "no region"; the
+         checksum changes (81b6e3bf67c77bf7). The source has 0 empty strings in ShipRegion, so here
+         '' could be mapped back; in general it cannot. The right answer is a nullable column or
+         an explicit, documented "unknown" value, decided with the target's owner.
+      6. Names: "Order Details" has a space and the target may call it order_details, with
+         snake_case columns. The mapping lives in the job's configuration. The checksum selects
+         the target's columns under the source's names, because renaming changes the sort order
+         of the canonical row and with it the hash.
+      7. Failure halfway: Orders loaded, Order Details failed. The target now has 10,000 orders and
+         no lines. Load each table into a staging table, prove it (step 3 to 5), then swap it in
+         within one transaction on the target; the source is only ever read.
+      8. Tools, named and not taught: postgres_fdw and dblink let one PostgreSQL database read
+         another as if it were local, which is why they are the first answer to "copy a table to
+         another database"; pg_dump and pg_restore move whole tables between PostgreSQL servers;
+         managed connectors (Airbyte, Fivetran) became usual because they keep a type map for
+         hundreds of source and target pairs. None of them proves the copy for you.
+      9. One line: when the target is a different engine, the type map grows and the proof stays
+         the same.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s: Orders, Order Details, Customers, Products,
+    _dataset_info), installed by DataPallas, is the source. The target is a second database the
+    learner owns; the measurement below used a second psql connection writing into a scratch
+    schema of the same server, which exercises the same COPY out and COPY in.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - COPY out and in: 10,000 and 25,233 rows. The canonical checksum query reproduces
+        _dataset_info for Orders, Order Details, Customers and Products, and matches on the copies.
+      - Freight as real: 0 values differ, checksum equal, SUM 693,051.6 (exact 693,052.88).
+      - UnitPrice and Discount as double precision: 0 differ, checksum equal, revenue
+        15,017,031.153499914 (exact 15,017,031.1535).
+      - ShipRegion NOT NULL: COPY fails at line 3 (order 2); with FORCE_NOT_NULL, 7,423 empty
+        strings, checksum 81b6e3bf67c77bf7; source empty strings in ShipRegion: 0.
+      - Not measured: a run between two separate databases or servers (no second database was
+        available to measure on); transfer time.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Copying a table from one PostgreSQL database to another — 589,244 views over 5 questions.
+          "Copy a table from one database to another in Postgres" (485,534)
+          "PostgreSQL copy/transfer data from one database to another" (46,568)
+          "How to copy table from server to another in PostgreSQL?" (33,219)
+          "Copying a table (and all of its data) from one server to another?" (14,777)
+        HERE: step 2 for the move, steps 3 to 5 for the part the answers leave out: the proof.
+      - Values that do not fit the target's type — 271,356 views over 2 questions.
+          "SSIS cannot convert because a potential loss of data" (138,337)
+          "SSIS - the value cannot be converted because of a potential loss of data" (133,019)
+        HERE: step 4, the loss that raises no error at all.
+      Left out: import questions specific to one warehouse engine (Data Warehousing).
+
+    YOUR TURN (in PostgreSQL, CloudBeaver or psql, on the installed Company S; expected results
+    measured; the copies go into your own schema or a second database):
+      1. Write the canonical checksum query of step 3 for Orders. Expect it to begin
+         a38b5f6b23ea4a39, as _dataset_info's does.
+      2. Copy Orders with \copy out and \copy in, into a table with Freight declared real. Expect
+         0 values different after casting back, the same checksum, and SUM(Freight) 693,051.6
+         against 693,052.88.
+      3. Copy it again into a table with ShipRegion NOT NULL. Expect the load to stop at order 2
+         (FJOR4); with FORCE_NOT_NULL, expect 7,423 empty strings and checksum 81b6e3bf67c77bf7.
+      4. Count the Customers rows a NOT NULL Region would refuse. Expect 105 of 120.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:equivalent
-      clickhouse
+      cloudbeaver
       koan file: tests/src/koans/groovy/datazeus/etlpipelines/series2/_40/CrossDatabasePipelinesKoans.groovy
    ========================================================================== */}
 
@@ -58,7 +151,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

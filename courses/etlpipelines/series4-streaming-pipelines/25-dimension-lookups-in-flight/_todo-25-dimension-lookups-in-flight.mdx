@@ -15,8 +15,8 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series4/_25/DimensionLookupsInFlightKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+      datasets/scripts/academy-northwind-co-changes.groovy   D2: section 3, customer changes, price changes, the as-of plants
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,31 +25,103 @@ published: false
     engines (Kafka, Flink, Beam) have courses of their own. If this episode starts
     teaching one of them, it has stopped being about pipeline correctness.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Streaming Pipelines (advanced) — "the same correctness, when the data never ends"
-      before:  The Fact That Arrived Before Its Dimension — Load Order You Do Not Control
-      THIS:    Dimension Lookups in Flight — Joining to a Table That Is Changing Under You
-      after:   Idempotent Sinks — Why Exactly-Once Stops at the Edge of the Stream
-    CORE.
-
-    ── THE SERIES RULE: NAME YOUR COUNTERPART ──────────────────────────────
-    Every episode here is a Series 1 or 2 episode ASKED AGAIN for data that never ends,
-    and the contrast IS the lesson — "you know this for batch; here is what changes".
-    The counterpart is named in the coverage notes below. An episode that cannot name
-    one does not belong in this series.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
+    GOAL: enrich each event with the version of the customer or product that was true at the event's
+    own time, and name the staleness that a processing-time lookup or a cached lookup buys instead.
+    TEACHES, in this order: (1) a batch lookup joins against a dimension standing still; a stream joins
+    against one that changes while you read it, so "which version of the customer" has a timestamp in
+    it. (2) Three times you could look up at: when the event arrives, when a cache was last refreshed,
+    or the event's own time; only the last answers "what was true when the order was keyed". (3) The
+    as-of (versioned, temporal) join: keep each version with the time it became true and pick the one
+    in force at event time. (4) Where the versions live: broadcast to every worker when the dimension
+    is small, or an external lookup with a cache, and the staleness that cache costs. (5) A dimension
+    change can itself arrive late, so the as-of join needs a watermark on that side too.
+    CORE / Not core: Not core (the series is the 0% of the header's curve).
+    BUILDS ON: COUNTERPART, the surrogate keys & dimension lookups episode (natural key in, warehouse
+    key out, against a still table); the SCD Type 2 loads episode, whose versions with valid_from are
+    exactly what an as-of join reads; the event-time episode; the fact-before-dimension episode (there
+    the customer was missing, here it is present and changing).
+    LEAVES OUT: designing and loading the Type 2 dimension (Data Modeling, slowly changing dimensions;
+    the SCD Type 2 loads episode); an engine's temporal-join syntax and lookup-cache settings (Apache
+    Flink, Streaming Joins); broadcast joins as an execution strategy (Apache Spark, Join Strategies).
 
-    ── WHAT THIS LESSON SHOULD COVER (from curriculum.yaml) ────────────────
-     COUNTERPART: Series 2 · 30, Surrogate Keys & Dimension Lookups.
-     COVER: a batch lookup joins against a dimension that is standing still. A streaming
-     lookup joins against one that is CHANGING WHILE YOU READ IT, so "which version of the
-     customer" is a question with a timestamp in it. Temporal and versioned-table joins,
-     broadcast state for a small dimension, and an external lookup with a cache plus the
-     staleness that cache buys.
-     SEAM: Data Modeling owns SCD Type 2 and 3 · 10 loads one in batch. This is READING one
-     correctly as of an event's own time.
+    THE PLAN:
+      1. Open on the batch version: the nightly job looks up each order's customer in a table that
+         does not move while the job runs. Then the stream, Wednesday 2025-02-12 at 10:05:29: GOLD4
+         (54 orders this quarter) moves from Wholesale to Restaurant. Its order 10312 (2,912.81) was
+         keyed the day before, 2025-02-11 15:40, and arrives 2025-02-13 09:12:04, after the change.
+      2. Three lookups for GOLD4's three orders of that week:
+         10312 keyed 02-11 15:40, arrives 02-13 09:12; 10313 keyed and arrived 02-11 16:20;
+         10319 keyed and arrived 02-12 15:39.
+         At arrival time: Restaurant, Wholesale, Restaurant; 10312 is wrong.
+         From a cache loaded at 02:00 each night: Restaurant, Wholesale, Wholesale; 10312 and 10319
+         are wrong.
+         As of event time: Wholesale, Wholesale, Restaurant; all three right.
+         A batch re-join to today's customer table, for contrast, puts all 54 of GOLD4's orders under
+         Restaurant, 30 of them keyed while it was Wholesale: the Type 1 answer, a different question.
+      3. The as-of join itself: Customers versions keyed by CustomerID with valid_from = the change's
+         event_time, and for each order the latest version with valid_from <= the order's event_time.
+         Note that the timestamp used is the change's event time, not when the change arrived.
+      4. The price, Wednesday 2025-02-19 09:10: product 77 goes from 9.62 to 10.39. Order 10364 for
+         VALL1, keyed 2025-02-18 16:20, arrives 2025-02-20 08:47:31 with 68 units of 77 at its own
+         UnitPrice 9.62. Enriching the line with the list price at arrival gives 10.39 and 706.52
+         against the line's 654.16, 52.36 too much. Because each line carries the price it was sold
+         at, the learner can check every lookup against it.
+      5. The cache, priced. A list loaded at 02:00 is wrong all day after a change: on 2025-02-19 three
+         lines of product 77 arrive after 09:10 (orders 10366, 10369, 10371) and the cache says 9.62
+         where the lines say 10.39, 201.85 understated; and 10319 goes to Wholesale for one afternoon.
+         Over the whole quarter those are the only lookups a nightly cache gets wrong, because the
+         changes are few; say so, and say that a cache's staleness is its refresh interval times the
+         rate of change.
+      6. Where the versions live: the whole dimension here is small (Customers 120 in D1 plus 4 new,
+         9 changes; 80 products, 14 price changes), so every worker can hold all versions (broadcast
+         state). A large dimension goes behind an external lookup with a cache, and step 5 is its cost.
+      7. The late dimension change: product 49's price change, keyed 2025-03-24 13:51, arrives
+         2025-03-27 17:06. An as-of join that has already emitted lines in between used the old
+         price; here no line for product 49 falls in that gap. The fix is the same watermark idea,
+         applied to the dimension side.
+      8. One line on the tools: Flink's temporal join against a versioned table and its lookup join
+         with a cache are the two usual shapes because they are exactly steps 3 and 5; the choice
+         between them is the one this lesson prices.
+
+    THE DATA — WHICH, AND HOW. D2, northwind_co_changes_s.event_log: Customers updates (with before
+    and after), Products updates, Orders creates and their Order Details; northwind_co_s.Customers and
+    Products (D1) for the versions in force on 2025-01-01. Planted in _plants: as-of-segment (tx 1099),
+    as-of-segment-order (tx 1088, order 10312), as-of-price (tx 1274), as-of-price-order (tx 1270,
+    order 10364).
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Customers updates in the quarter: 9, of which Segment changes 5 (ALPI1 01-23, ZENI3 01-29, GOLD4
+        02-12, WILLO 02-12, BALT4 03-16); Products price changes 14.
+      - GOLD4 change event_time 2025-02-12 10:05:00, arrival 10:05:29 (arrival day 43); GOLD4 orders
+        created in the log 54, keyed before the change 30. D1 Products: 80.
+      - Orders whose customer's segment changed between keying and arrival: 1 (10312). Lines whose
+        product price changed between keying and arrival: 1 (10364, product 77).
+      - Wrong from a 02:00 nightly cache, over the quarter: 1 order (10319, 1,899.64) and 3 lines
+        (10366 106 units, 10369 107 units at 10%, 10371 63 units at 5%; 201.85).
+      - Product 49: 11.20 to 11.60, event_time 2025-03-24 13:51, arrival 2025-03-27 17:06; no line for
+        product 49 keyed in between.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Joining a stream to a "static" table that is not static — 15,397 views over 3 questions.
+          "Spark structured streaming - join static dataset with streaming dataset" (11,748)
+          "Structured streaming with periodically updated static dataset" (2,960)
+          "Combining/Updating Cassandra Queried data to Structured Streaming receieved from Kafka" (689)
+        HERE: step 5, the cache wrong for one afternoon.
+      - Which version of the dimension a fact should get — 14,200 views over 3 questions.
+          "Fact table updates with slowly changing dimension" (6,132)
+          "Data warehouse type 2 scd Employee dimension and HR Facts (Kimball's)" (5,538)
+          "How to look up technical key of dimension using its natural key?" (2,530)
+        HERE: steps 2 and 3, 10312 as of 2025-02-11 15:40.
+
+    YOUR TURN, on PostgreSQL, each with the result to check against:
+      1. Enrich order 10364's line for product 77 with the list price at ARRIVAL. Expected: 10.39, a
+         line value of 706.52 against its own 654.16.
+      2. February's revenue for the Restaurant segment includes an order GOLD4 keyed while it was still
+         Wholesale. Find it. Expected: 10312, 2,912.81, arriving 23 h 06 min after the segment change
+         arrived.
+      3. Replace the as-of join with a cache loaded at 02:00 every night and count what it gets wrong
+         over the whole log. Expected: 1 order (10319) and 3 lines of product 77 on 2025-02-19, 201.85.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:predict
@@ -73,7 +145,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

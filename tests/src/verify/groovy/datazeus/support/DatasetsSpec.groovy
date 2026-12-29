@@ -30,32 +30,27 @@ import java.nio.file.StandardCopyOption
  * through a series".
  *
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  WHICH ENGINES EACH SERIES RUNS ON — decided 2026-09-19, with reasons    ║
+ * ║  WHICH ENGINES THE COURSES RUN ON — decided 2026-12-29 (owner)           ║
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
- * Two pairs, and each series runs on one of them, never on all three engines:
- *
- *   EVERYDAY    DuckDB + PostgreSQL   every series not named below.
- *   ANALYTICS   DuckDB + ClickHouse   Data Warehousing Series 2 and 3, dbt Series 3.
- *
- * THE REASONING. DuckDB is to analytics what SQLite is to ordinary databases: in-process, one
- * file, no server. ClickHouse is to analytics what PostgreSQL is to ordinary databases: the
- * server that teams actually run. So DuckDB sits in both pairs (it is what a learner opens with
- * no setup), and the second engine is the server that matches what the series teaches:
- *   - A series about transactions, keys, constraints, UPDATE and MERGE needs PostgreSQL.
- *     ClickHouse has no transactions and no enforced keys, and its UPDATE is a background
- *     mutation, so those lessons would teach its exceptions instead of the rule.
- *   - A series about columnar storage at scale needs ClickHouse. Only a columnar SERVER has
- *     MergeTree parts and merges, ReplacingMergeTree, materialized views that compute at insert
- *     time, sharding, and dbt-clickhouse's insert_overwrite. DuckDB alone teaches the columnar
- *     concepts, but "analytics on a file" is not what a team runs in production. PostgreSQL there
- *     is a row store, and it would teach the wrong costs.
- *   - Never all three in one series: a learner sets up two engines per series, not three, and
- *     the lessons compare like with like.
- * PostgreSQL may still appear in an analytics series, and ClickHouse in an everyday one, for a
- * ROLE rather than as the engine the series runs on. Examples: the row-store baseline in a size
- * comparison, the operational source a warehouse reads from, or the target an ETL pipeline
- * loads. Each such episode is listed in ENGINE_EPISODES, with its role.
+ * PostgreSQL ONLY, in every course except Learn SQL. Owner: "in all other courses we are
+ * PostgreSQL only - no double engine anymore - Yes, we try to write ANSI because it is a good
+ * practice but we do not write maintain or worry about DuckDB there (unless it is an episode
+ * specific about Duckdb)". Asked about the columnar series (Data Warehousing Series 2-3, dbt
+ * Series 3), the owner answered "PostgreSQL alone" for them too.
+ *   - Learn SQL, all four series: PostgreSQL and DuckDB side by side (Series 4: any engine).
+ *   - Every other series: PostgreSQL. DuckDB or ClickHouse only in an episode that presents it,
+ *     or where it is the best tool for the job (a Parquet reader, say); NEVER as a second
+ *     database engine beside PostgreSQL, the way Learn SQL uses DuckDB.
+ * This REPLACES the 2026-09-19 decision of two pairs (everyday DuckDB + PostgreSQL, analytics
+ * DuckDB + ClickHouse). What the checks below enforce today, while the curricula catch up:
+ *   - PostgreSQL may be named everywhere (the three columnar series included);
+ *   - ClickHouse only in the three columnar series, which are still being rewritten, or in an
+ *     ENGINE_EPISODES episode, with its role;
+ *   - DuckDB is not policed yet: about a hundred episode reasons outside Learn SQL still say
+ *     where a figure was first measured ("verified on DuckDB"), and each is re-measured on
+ *     PostgreSQL when its episode is written. When none is left, police DuckDB like ClickHouse
+ *     and empty ANALYTICS_SERIES.
  * The seed scripts follow this: the Northwind Company scripts the analytics series need
  * (install, changes, raw-install, dw-install, verify, uninstall) accept CLICKHOUSE, and the ones
  * only everyday series use (library, crm-export) do not. They moved into THIS repo on 2026-09-20
@@ -84,7 +79,7 @@ class DatasetsSpec extends Specification {
     // ════════════════════════════════════════════════════════════════════════════════════════
 
     // dataquality, datagovernance and dataplatform joined 2026-12-11. They run on Northwind Company
-    // and the everyday pair, and quote the change log's figures, so every check here holds them too.
+    // and PostgreSQL, and quote the change log's figures, so every check here holds them too.
     static final List<String> TRACKS = ["learnsql", "datamodeling", "datawarehousing", "etlpipelines", "dbt",
                                         "dataquality", "datagovernance", "dataplatform"]
 
@@ -163,33 +158,32 @@ class DatasetsSpec extends Specification {
 
     // ── Engines (the second decision in the header above) ──────────────────────────────────────
 
+    // CHANGED 2026-12-29 (owner): PostgreSQL only outside Learn SQL; see the header. "analytics"
+    // now only means the three columnar series still being rewritten for PostgreSQL.
     static final Map<String, List<String>> PAIRS = [
         everyday : ["duckdb", "postgres"],
-        analytics: ["duckdb", "clickhouse"],
+        analytics: ["duckdb", "clickhouse", "postgres"],
     ]
 
     static final String EVERYDAY_WHY =
-        "Everyday series run on DuckDB + PostgreSQL. What they teach (keys, constraints, transactions, " +
-        "UPDATE, MERGE, isolation) is how a row store behaves. ClickHouse has no transactions, does not " +
-        "enforce keys, and runs UPDATE as a background mutation, so the lesson would teach its exceptions " +
-        "instead of the rule. ClickHouse belongs to Data Warehousing Series 2–3 and dbt Series 3."
+        "Every course except Learn SQL runs on PostgreSQL alone (owner, 2026-12-29: \"PostgreSQL only - " +
+        "no double engine anymore\"). ClickHouse appears only in an episode about it, listed in " +
+        "ENGINE_EPISODES with that role."
 
-    /** Series that run on DuckDB + ClickHouse. Every series not listed here or in ANY_ENGINE_SERIES is everyday. */
+    /**
+     * The columnar series, still being rewritten for PostgreSQL alone (owner, 2026-12-29). Until
+     * they are, ClickHouse may be named in them. Empty this map when it is not any more.
+     */
     static final Map<String, String> ANALYTICS_SERIES = [
         "datawarehousing/series2":
-            "Data Warehousing Series 2 is columnar engines and cubes. DuckDB shows the columnar ideas with " +
-            "no server (column projection, row groups, Parquet). ClickHouse is the columnar SERVER a team " +
-            "runs: MergeTree parts, merges, ORDER BY as the index, and materialized views. PostgreSQL is a " +
-            "row store and would teach the wrong costs.",
+            "Moving to PostgreSQL alone (owner, 2026-12-29). Until its episodes are rewritten, ClickHouse " +
+            "may still be named in it; delete this entry when they are.",
         "datawarehousing/series3":
-            "Data Warehousing Series 3 is warehousing at scale: aggregating materialized views, projections, " +
-            "partitions, sharding, and the DuckDB-vs-ClickHouse benchmark. These are the ClickHouse server's " +
-            "features, measured against DuckDB, the engine that needs no server.",
+            "Moving to PostgreSQL alone (owner, 2026-12-29). Until its episodes are rewritten, ClickHouse " +
+            "may still be named in it; delete this entry when they are.",
         "dbt/series3":
-            "dbt Series 3 takes the Series 1–2 project (built on DuckDB) and points it at ClickHouse: " +
-            "materializations on MergeTree, insert_overwrite instead of UPDATE, and ReplacingMergeTree " +
-            "instead of snapshots. 'The same project on a server-side columnar warehouse' is the point. " +
-            "dbt on PostgreSQL would be another row-store target, and it belongs in Series 1–2 if anywhere.",
+            "Moving to PostgreSQL alone (owner, 2026-12-29). Until its episodes are rewritten, ClickHouse " +
+            "may still be named in it; delete this entry when they are.",
     ]
 
     /** Series whose subject IS comparing engines: any engine goes. */
@@ -205,21 +199,9 @@ class DatasetsSpec extends Specification {
      * holds live exceptions.
      */
     static final Map<String, Map> ENGINE_EPISODES = [
-        "datawarehousing/series2 · 45": [engine: "postgres", why:
-            "PostgreSQL is the ROW-STORE BASELINE in the size and compression comparison: the same rows on a " +
-            "row store, DuckDB and ClickHouse. It is measured, not taught on."],
-        "datawarehousing/series3 · 22": [engine: "postgres", why:
-            "PostgreSQL is the OPERATIONAL SOURCE that the warehouse federates or copies from ('federate the " +
-            "small, copy the large'). The warehouse side is DuckDB."],
-        "etlpipelines/series2 · 40": [engine: "clickhouse", why:
-            "ClickHouse is the pipeline's TARGET: Northwind Company goes from PostgreSQL to ClickHouse, and " +
-            "the type seams (Nullable, Decimal, a table name with a space) are the lesson."],
-        "etlpipelines/series3 · 05": [engine: "clickhouse", why:
-            "ClickHouse is one of the two TARGETS the star schema is loaded into (DuckDB and ClickHouse), and " +
-            "the load is the lesson."],
         "etlpipelines/series3 · 30": [engine: "clickhouse", why:
             "ClickHouse is a CONTRAST in 'the vendor differences that break it': its ReplacingMergeTree dedups " +
-            "only eventually, beside PostgreSQL's MERGE error. The MERGE itself runs on DuckDB + PostgreSQL."],
+            "only eventually, beside PostgreSQL's MERGE error. The MERGE itself runs on PostgreSQL."],
     ]
 
     /** How an episode's title, hands_on and data.reason name an engine. DuckDB is in both pairs, so it is never policed. */

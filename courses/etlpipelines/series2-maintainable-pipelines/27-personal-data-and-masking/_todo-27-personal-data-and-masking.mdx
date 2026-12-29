@@ -15,8 +15,9 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series2/_27/PersonalDataAndMaskingKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comment above it: FIND IT, three options, consistency, the warning)
+      datasets/scripts/academy-northwind-co-install.groovy   DeliveryNotes, ClientIP, CustomerChanges
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,18 +26,123 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · Pipelines You Can Maintain (intermediate) — "handle bad rows, late data and failures without hand-fixing"
-      before:  Deduplication & Conformance — One Customer, One Row
-      THIS:    Late & Out-of-Order Data — Rows That Arrive After You Reported
-      after:   Errors, Retries & Dead Letters — Fail Without Losing Rows
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: answer "can I copy production onto my laptop to debug this?" properly: list which columns
+    hold personal data (including the ones people miss), choose between masking, synthetic rows and
+    a subset, and build a mask that is the same every run and keeps every join working.
+    TEACHES, in this order:
+      - FIND IT: which columns are personal is a decision, written down, not a guess. Names,
+        emails, phones, addresses, and the ones people miss: free-text notes, IP addresses, a
+        history table that keeps old values, and a JSON payload that repeats the customer.
+      - Three options and when each is right: MASK (same shape, fake values), SYNTHESISE
+        (generated rows, no real person involved), SUBSET (fewer real rows, still real: usually
+        the wrong answer, and the lesson says so).
+      - The hard part: the mask must be consistent or the joins break. A deterministic mask keyed
+        on the value (with a secret key kept outside the copy, so nobody can rebuild it by
+        hashing every likely value) gives the same output everywhere; a random one per row
+        destroys every foreign key and the data still looks fine.
+      - Set-based: one statement per table, not one per row.
+      - The honest warning: a masked copy of production is still a copy. Fewer rules apply, not none.
+    Not core (the curriculum has no `core` on it), and it sits after the bad-data run on purpose,
+    as the comment above it says.
+    BUILDS ON: the testing episode (a fixture sometimes needs real shapes, and this is where a safe
+    copy comes from), the errors and dead letters episode (a dead-letter table keeps whole
+    payloads, customer included), ETL Fundamentals' staging episode (raw copies multiply personal data).
+    LEAVES OUT: classifying data as personal in the model (Data Modeling, where the classification
+    is made; here it is used); who may read which rows (Data Ops and BI's row-level security
+    episodes); legal advice. GDPR and CCPA are named as the reason the question exists; the reader
+    is pointed at whoever owns compliance where they work.
+
+    THE PLAN:
+      1. The question, on a real row: an order fails to load and the bug is in the delivery note.
+         Order 105 (VALL1) says "Please call ahead: Vera Nakamura, (49) 654-5792." That row, on a
+         laptop, is the problem.
+      2. FIND IT, from the catalog and then from the values. Columns by name: Customers
+         (ContactName, Address, City, PostalCode, Phone, Fax, Email), Employees (FirstName,
+         LastName, BirthDate, Address, HomePhone, Extension, Notes, Email), Suppliers (ContactName,
+         Address, Phone, Fax, Email), Orders (ShipName, ShipAddress, DeliveryNotes), WebOrders
+         (Payload, ClientIP), CustomerChanges (OldValue, NewValue). Then the values decide: Customers
+         has ContactName, Phone, Email and Address on 120 of 120 and Fax on 0; Employees has
+         BirthDate and HomePhone on all 29; Shippers.Phone is a company switchboard (a decision:
+         not personal, written down).
+      3. The ones people miss, with counts:
+         free text: Orders.DeliveryNotes has 526 notes, 212 of them carry a name or a phone
+         ("call ahead" 54, "ask for" 58, "phone" 55, "if late tell" 45); Employees.Notes is NULL on
+         27 of 29, and employees 28 and 29 say "Interim: reporting line to be confirmed" (free
+         text that is about a person, without a name in it).
+         IP addresses: WebOrders.ClientIP on all 2,765 web orders, 559 distinct.
+         History: CustomerChanges holds ContactName changes on 43 rows (YARR3 on 2020-07-20: Sven
+         Nakamura to Rosa Schmidt): masking Customers and copying CustomerChanges leaks the names.
+         JSON: every one of the 2,765 payloads carries "customer".
+      4. The three options on this data. SUBSET (one month of orders) still contains Vera
+         Nakamura; say so and move on. SYNTHESISE fits a test fixture (the testing episode's
+         seven payloads could be generated). MASK fits "debug with production's shape".
+      5. The mask that breaks everything quietly: a random value per row for CustomerID in
+         Customers and, separately, in Orders. Every row still looks like an order; the Orders to
+         Customers join returns 0 of 10,000.
+      6. The deterministic mask: the same function of the value (a keyed hash; cut shorter, it must
+         be checked again for collisions) in every table: Customers, Orders, WebOrders' payload "customer", CustomerChanges.
+         120 customers give 120 distinct masks (no collisions), the join returns 10,000 of 10,000,
+         and the 119 customers with orders keep their order counts.
+      7. Rerun it: mask the copy again tomorrow and compare. 0 rows differ, which is what lets a
+         bug report from Tuesday's copy be found again in Wednesday's.
+      8. Free text cannot be masked column by column: DeliveryNotes is replaced (or emptied) as a
+         whole, and the 212 notes with a name or phone are the test that the rule worked.
+      9. Set-based: the masking job sends one statement per table that holds personal data or the
+         customer key (6 tables), not a statement per row.
+     10. The warning, plainly: the masked copy still has real order dates, amounts and cities; with
+         enough of them a customer can be recognised. Fewer rules apply, not none.
+     11. Tools, named and not taught: PostgreSQL Anonymizer is the usual route on PostgreSQL
+         because the masking rules are declared on the columns, inside the database; Faker is the
+         usual library for synthetic names and addresses because it covers most locales; SQL
+         Server's dynamic data masking hides values from a reader but does not make a safe copy.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s), installed by DataPallas: Customers,
+    Employees, Suppliers, Orders (DeliveryNotes, ShipAddress), WebOrders (Payload, ClientIP),
+    CustomerChanges. The masked copy goes into the learner's own scratch schema.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S):
+      - Customers: ContactName, Phone, Email, Address on 120 of 120; Fax 0.
+      - Employees: BirthDate and HomePhone on 29 of 29; Email 2; Notes NULL on 27 (28 and 29 as above).
+      - Suppliers: 20, each with contact name, phone and email.
+      - DeliveryNotes: 526 notes, 212 with a name or phone; orders 105 (VALL1), 160 (OLIVE) and 710
+        (IBER3) are examples.
+      - WebOrders: 2,765 rows, 559 distinct ClientIP; "customer" in all 2,765 payloads.
+      - CustomerChanges: Segment 69, City 42, ContactName 43 rows.
+      - Deterministic mask: 120 distinct, join 10,000 of 10,000, rerun 0 differences. Random mask:
+        join 0. Customers with orders: 119.
+      - Tables holding personal data or CustomerID: 6 (Customers, Employees, Suppliers, Orders,
+        WebOrders, CustomerChanges); Shippers.Phone left out by decision.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - How to mask a database at all — 32,598 views over 5 questions.
+          "Data masking for data in AWS RDS" (10,391)
+          "Oracle data masking" (9,210)
+          "mysql data masking" (6,447)
+          "Data masking using PostgreSQL at Amazon RDS, how to?" (3,752)
+        HERE: steps 6 and 9; one statement per table, the same function everywhere.
+      - Personal data in places nobody listed — 53,983 views over 4 questions.
+          "Anonymize IP logging in nginx?" (18,796)
+          "JSON PII data masking in Java" (16,535)
+          "Anonymize specific columns with pii in pandas dataframe python" (11,650)
+          "How to get sed to anonymize all e-mail addresses in file" (7,002)
+        HERE: step 3; ClientIP, the payload's "customer", DeliveryNotes, CustomerChanges.
+      - Masking that breaks the relations between tables — 3,208 views over 2 questions.
+          "Anonymize pandas name column with random 'nicknames'" (1,744)
+          "How to anonymize new log records without breaking relations between old and new data?" (1,464)
+        HERE: steps 5 to 7; 0 of 10,000 against 10,000 of 10,000, and 0 differences on rerun.
+      Left out: "SQL Always Encrypted vs SQL Dynamic Data Masking" (4,030): access control, not a
+      safe copy (Data Ops).
+
+    YOUR TURN (in PostgreSQL, CloudBeaver or psql, on the installed Company S; expected results
+    measured; the masked copies go into your own schema):
+      1. Count the delivery notes, and those matching "call ahead", "ask for", "phone" or "if late
+         tell". Expect 526 notes, 212 matching (54, 58, 55, 45).
+      2. Mask CustomerID with a random value per row in Customers and Orders separately, then join.
+         Expect 0 of 10,000 orders to find their customer.
+      3. Mask it with md5 of a secret of your own plus the value, cut to five characters, in both
+         tables. Expect 120 distinct masks and 10,000 of 10,000 orders joining.
+      4. Mask again into a second copy and compare the two with EXCEPT. Expect 0 rows.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:diagnose
@@ -60,7 +166,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

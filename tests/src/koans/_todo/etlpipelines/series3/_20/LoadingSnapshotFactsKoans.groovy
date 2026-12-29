@@ -1,26 +1,26 @@
-package datazeus.datawarehousing.series1._30
+package datazeus.etlpipelines.series3._20
 
 import datazeus._internal.KoanBase
 import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Data Warehousing · Series 1 · 30
+ * ║  KOANS — ETL & Data Pipelines · Series 3 · 20
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
- * ROLLUP, CUBE & GROUPING SETS — Subtotals the Standard Way
+ * Loading Snapshot Facts — Month-End Stock Appended, the Order Pipeline Updated in Place
  *
  * TODO — NOT A KOAN YET. Lives under src/koans/_todo/, which maven does not compile and zeus
  * does not see, so it cannot mislead anyone into thinking the exercise exists. MOVE IT into
- * src/koans/groovy/datazeus/datawarehousing/series1/_30/ when it is real.
+ * src/koans/groovy/datazeus/etlpipelines/series3/_20/ when it is real.
  *
- *     zeus.bat koans datawarehousing series1 _30     (Windows)
- *     ./zeus.sh koans datawarehousing series1 _30    (macOS/Linux)
+ *     zeus.bat koans etlpipelines series3 _20     (Windows)
+ *     ./zeus.sh koans etlpipelines series3 _20    (macOS/Linux)
  *
  * ── READ THESE FIRST ────────────────────────────────────────────────────
  *   _internal/KoanBase.groovy       the ___ blank and the assertion helpers
  *   _internal/JvmKoanBase.groovy    process and counter helpers
- *   courses/datawarehousing/curriculum.yaml   the track's decisions
+ *   courses/etlpipelines/curriculum.yaml   the track's decisions
  *
  * ── THE RULES ───────────────────────────────────────────────────────────
  *  1. THE BLANK IS A DATA DECISION, NEVER A SYNTAX FACT. If a blank can be answered by
@@ -31,10 +31,9 @@ import spock.lang.Stepwise
  *  4. Use the SAME Northwind numbers every other track uses wherever the topic allows it.
  *
  * ── WHAT THIS EPISODE'S RUNGS OBLIGE YOU TO WRITE ───────────────────────
- *   PREDICT — state the answer BEFORE running it. The blank is a number or a row
- *     count the reader should be able to reason out; being wrong is the lesson.
- *   COMPLETE — the shape is given, one meaningful token is blank. Never blank a
- *     keyword they could look up; blank the thing they have to understand.
+ *   AUTHOR — no scaffolding. They write the whole thing, graded on the result.
+ *   RERUN — run it twice and assert the SECOND run changed nothing. This is the
+ *     whole point: a single run cannot tell a correct load from a duplicating one.
  *
  * ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
  * GOAL: TODO — one sentence.
@@ -42,7 +41,7 @@ import spock.lang.Stepwise
  * plausibly wrong. This is the only part of this file a machine could not write for you.
  */
 @Stepwise
-class RollupCubeGroupingSetsKoans extends KoanBase {
+class LoadingSnapshotFactsKoans extends KoanBase {
 
     // TODO: koans, one per idea in the lesson, in the lesson's order.
 }

@@ -8,7 +8,7 @@ import spock.lang.Stepwise
  * ║  KOANS — Data Warehousing · Series 3 · 35
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
- * Benchmark — The Same Star Schema on DuckDB vs ClickHouse
+ * Benchmark — The Same Star Schema on PostgreSQL and on a Columnar Engine
  *
  * TODO — NOT A KOAN YET. Lives under src/koans/_todo/, which maven does not compile and zeus
  * does not see, so it cannot mislead anyone into thinking the exercise exists. MOVE IT into

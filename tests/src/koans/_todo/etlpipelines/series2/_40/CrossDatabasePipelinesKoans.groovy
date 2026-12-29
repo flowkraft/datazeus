@@ -8,7 +8,7 @@ import spock.lang.Stepwise
  * ║  KOANS — ETL & Data Pipelines · Series 2 · 40
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
- * Cross-Database Pipelines — Northwind PostgreSQL → ClickHouse
+ * Cross-Database Pipelines — Moving Northwind Company Between Two Databases
  *
  * TODO — NOT A KOAN YET. Lives under src/koans/_todo/, which maven does not compile and zeus
  * does not see, so it cannot mislead anyone into thinking the exercise exists. MOVE IT into
@@ -33,7 +33,7 @@ import spock.lang.Stepwise
  * ── WHAT THIS EPISODE'S RUNGS OBLIGE YOU TO WRITE ───────────────────────
  *   EQUIVALENT — two queries/models must return the SAME result set. Assert the
  *     ROWS, never the text of the SQL — that is what makes it gradeable at all.
- *   SURFACE `clickhouse` — ClickHouse, for anything that needs scale
+ *   SURFACE `cloudbeaver` — the SQL editor DataPallas ships
  *
  * ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
  * GOAL: TODO — one sentence.

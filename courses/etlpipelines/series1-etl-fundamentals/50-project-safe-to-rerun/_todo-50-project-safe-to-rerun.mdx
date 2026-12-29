@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/etlpipelines/series1/_50/ProjectSafeToRerunKoans.groovy
+      courses/etlpipelines/curriculum.yaml   the track's decisions, in its header, and this episode's entry
+                                             (the comment above it: SERIES 1 PROJECT)
+      datasets/scripts/academy-northwind-co-raw-install.groovy   D6, the reference the project's output must equal
+      datasets/scripts/academy-files-export.groovy               orders/, days 2024-12-02 to 2024-12-11
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,20 +27,81 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    ETL & Data Pipelines · ETL Fundamentals (beginner) — "build a pipeline that loads data and is safe to run twice"
-      before:  From Script to Scheduled Job — Hand a Pipeline to the Scheduler
-      THIS:    Project — A Load That Is Safe to Run Twice
-      after:   (last in the series)
-    CORE — on the shortest path to being productive. Someone will read only
-    the core episodes, so this one has to stand alone.
-    THIS IS THE SERIES PROJECT — not a new subject. Everything in the series,
-    applied once, graded by a number the reader can check by hand.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: build one load from three kinds of source (the database, the daily files, the CRM export)
+    that stages, transforms, logs and reconciles, then run it a second time and prove nothing moved.
+    TEACHES, in this order: nothing new; the series, put together and judged by its result. Stage
+    each source raw, with where-and-when columns; transform from staging; log every run; reconcile to
+    an independent reference; run it again and show that the log, the reconcile and a fingerprint did
+    not change.
+    CORE: yes. The series' artefact, and the only place a second run is the whole point.
+    BUILDS ON: every episode of this series, by subject: the first pipeline (the CSV days), staging
+    (land raw), types (the CRM kept as text, cast later), transform (the web order lines), idempotency
+    (replace the batch, a MERGE that says 0), row counts (the log row), the scheduled job (one
+    command).
+    LEAVES OUT: the days whose layout changes, 2024-12-12 onward (Series 2's schema drift episode);
+    the CRM's duplicate accounts (Series 2's deduplication episode); a warehouse schema (Data
+    Warehousing).
+
+    THE PLAN:
+      1. The brief the learner gets, in one paragraph: every night land Company S's Orders, Order
+         Details, Customers and WebOrders, the ERP's daily order files and the CRM export; build the
+         web order lines; log the run; prove the landed tables equal the academy's raw copy (D6) and
+         the lines equal Order Details. Then run it again.
+      2. Stage the database tables in D6's own shape (every column text, plus _op, _offset, _batch_id,
+         _source_file, _loaded_at; CREATE TABLE ... (LIKE northwind_co_raw_s."Orders") gives it):
+         Orders 10,000, Order Details 25,233, Customers 120, WebOrders 2,765, batch 'snapshot'. Each
+         batch is replaced, not added: delete the batch and insert it, in the run's transaction.
+      3. Stage the files: orders_2024-12-02.csv to orders_2024-12-11.csv, 71 rows, 4,764.40 of freight,
+         every OrderID found in Orders, 9817's note in one field. Stage the CRM export: 135 rows.
+      4. Transform: the web order lines from the staged payloads, MERGEd on (OrderID, ProductID):
+         "MERGE 6898", value 4,109,593.57, 0 lines that Order Details does not hold.
+      5. Log the run: one row with the count of every target. First run: 10,000 / 25,233 / 120 / 2,765
+         / 71 / 135 / 6,898.
+      6. Reconcile to the reference. Each staged table against D6's snapshot rows on the source
+         columns, EXCEPT both ways: 0 and 0 for Orders, Order Details, Customers and WebOrders. And a
+         fingerprint anyone can recompute: md5 of the Orders rows as text, ordered by OrderID:
+         3b9ca929ed3d6fd163aa1b67fd1e99fe on the learner's table and on D6's snapshot rows.
+      7. Run it again. "MERGE 0" for the lines; the second log row equal to the first, number for
+         number; EXCEPT still 0; the fingerprint unchanged; every staged row now carries the second
+         run's _loaded_at (1 distinct value): the batches were replaced, not added. The series'
+         promise, kept, in four lines of output.
+      8. Hand it on: the whole run is one command with one parameter, ready for the scheduler (the
+         scheduled-job episode); Series 2 starts from this load and makes it maintainable.
+
+    THE DATA — WHICH, AND HOW. D1-S (northwind_co_s), D3-S (crm_export_s.crm_customers), D4-S
+    (northwind_co_files_s/orders/, the lesson's setup step) and D6 (northwind_co_raw_s, the
+    reference), all installed by DataPallas. Nothing new is planted: the project meets the earlier
+    episodes' defects again (the payloads, the comma note, the CRM's spellings left as text). D6's own
+    _dataset_info checksums cover the copy through the day it was installed to (through day 90 here:
+    Orders 11,347 rows, change rows included), so the project compares with D6's snapshot rows, by
+    EXCEPT and by its own fingerprint, rather than with that figure.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, scale S), the whole load run twice:
+      - Log, first and second run: Orders 10,000, Order Details 25,233, Customers 120, WebOrders 2,765,
+        CSV rows 71, CRM 135, web lines 6,898. Equal.
+      - MERGE of the web lines: 6898, then 0. Lines missing from Order Details: 0; value 4,109,593.57.
+      - EXCEPT against D6 snapshot rows, both ways, all four tables: 0. Orders fingerprint
+        3b9ca929ed3d6fd163aa1b67fd1e99fe on both sides.
+      - CSV days 1 to 10: 71 rows, 71 OrderIDs, freight 4,764.40, 0 not in Orders.
+      - After the second run: 1 distinct _loaded_at in the staged Orders.
+      - PostgreSQL 16's MERGE has no RETURNING; the count comes from its command tag.
+      - Change log files 2025-01-01 to 2025-01-03: 46, 90 and 109 lines (245).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29). Nothing new belongs here: the project
+    meets the confusions of the staging, idempotency and row counts episodes again ("What is a staging
+    table?", "Insert, on duplicate update in PostgreSQL?", "Get count of records affected by INSERT or
+    UPDATE in PostgreSQL"), and the lesson points back to them rather than repeating them.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql), each with the result to expect:
+      1. Build the load and run it once. Expect the log row 10,000 / 25,233 / 120 / 2,765 / 71 / 135 /
+         6,898, "MERGE 6898" for the lines, and freight 4,764.40 in the staged files.
+      2. Reconcile it: EXCEPT against D6's snapshot rows, both ways, for the four database tables:
+         0 rows each; the Orders fingerprint 3b9ca929ed3d6fd163aa1b67fd1e99fe.
+      3. Run it again. Expect a second log row equal to the first, "MERGE 0", the same fingerprint,
+         and 1 distinct _loaded_at in the staged Orders.
+      4. Add the change log as a fourth source through the scheduled-job episode's command, days
+         2025-01-01 to 2025-01-03: 245 lines. Run the whole load twice more: still 245, and every other
+         count unchanged.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:author
@@ -61,7 +124,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with its expected result. */}
 
 TODO
 

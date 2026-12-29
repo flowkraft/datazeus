@@ -1,5 +1,5 @@
 ---
-title: "Star vs One Big Table on Columnar Engines — Measured on the Same Data"
+title: "Star vs One Big Table — Measured on the Same Data"
 description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
 topic: "learn-data-warehousing"
 tags: []
@@ -15,8 +15,10 @@ published: false
     when it becomes real.
 
     READ FIRST
-      courses/datawarehousing/curriculum.yaml   the track's decisions, in its header
-      tests/src/koans/groovy/datazeus/datawarehousing/series2/_40/StarVsOneBigTableKoans.groovy
+      courses/datawarehousing/curriculum.yaml   the track's decisions, and the boundary comment ABOVE this
+                                                episode (Data Modeling decides; here it is measured)
+      datasets/scripts/academy-northwind-co-dw-install.groovy   fact_order_line_wide (built at M and L, not
+                                                at S), and the check that it holds the same lines and revenue
 
     ── THE RULE THAT OUTRANKS EVERYTHING ELSE HERE ─────────────────────────
     This track teaches a SKILL and DEMONSTRATES it in a tool. Never the reverse.
@@ -25,17 +27,109 @@ published: false
     episode is only true inside DataPallas, it is product documentation and
     belongs in content/docs, not here.
 
-    ── WHERE THIS SITS ─────────────────────────────────────────────────────
-    Data Warehousing · Columnar Engines & Cubes (intermediate) — "make queries fast with columnar engines and cubes"
-      before:  Materialized Views & Incremental Aggregation — Compute Once, Read Often
-      THIS:    Star vs One Big Table on Columnar Engines — Measured on the Same Data
-      after:   Compression & Encoding — Why the Same Table Is Ten Times Smaller Here
-    NOT core — worth learning, blocks nobody.
-
     ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
-    GOAL: TODO — one sentence, the thing they can do afterwards that they could not before.
-    DECISION: TODO — why this episode exists at all, and why HERE rather than earlier or
-    later. If you cannot answer that, the episode probably should not exist.
+    GOAL: measure, on the same lines, what a star and one big table cost to read and what they cost
+    to change, and decide between them from those numbers rather than from folklore.
+    TEACHES, in this order: the two layouts hold the same lines and give the same answer; on a row
+    store the wide table is read whole, every copied dimension column included, so it costs about
+    twice the star; on a column store that changes, in one line: a query reads only the columns it
+    names and a repeated category name compresses to almost nothing, so the width mostly
+    disappears and the join is saved; what the wide table costs on any engine: a renamed category is
+    rewritten on every line, and history is frozen at the time of sale; the decision in short
+    (grain, additivity and history still apply to a wide table), for a reader who has not taken
+    Data Modeling.
+    Not core: worth learning, blocks nobody.
+    BUILDS ON: the columnar storage episode (a row store reads whole rows; projection on a column
+    store); the compression and encoding ideas of the Parquet episode (dictionary); Series 1's star
+    from the query side; the reading-cubes episode's customer versions (a dimension that keeps
+    history).
+    LEAVES OUT: designing the model, grain and SCD type (Data Modeling's dimensional series);
+    querying history correctly (Series 3, slowly changing dimensions in the warehouse); engine
+    against engine (Series 3, the benchmark).
+
+    THE PLAN
+      1. The question: net sales by product category for 2024. Two tables with the same 250,572
+         lines of Company M: the star (fact_order_line with dim_product, dim_date) and
+         fact_order_line_wide (every dimension copied onto each line). Both give the same eight
+         rows (Meat/Poultry 5,307,512.27, Condiments 5,287,465.84, Seafood 5,276,212.69, ...) over
+         59,724 lines; both total 149,298,883.01. The install checks that equality.
+      2. Counted on PostgreSQL, EXPLAIN (ANALYZE, BUFFERS): the star reads 3,489 buffers (fact
+         3,325, dim_date 90, dim_product 36, the rest small); the wide table 7,056 (its 7,040
+         pages). A line is 100.8 bytes in the fact and 218.4 in the wide table, and a row store
+         reads whole lines: the star costs half, join included.
+      3. Where the wide table's bytes go: 23 columns against 15, the dimension text (company_name,
+         customer_city, customer_region, customer_country, segment, product_name, category_name,
+         supplier_name, employee_name, shipper_name) copied onto 250,572 lines. The join it saves
+         costs the star 164 buffers beyond the fact (dim_date 90, dim_product 36, the rest small).
+      4. On a column store, one line and no more: the query would read three columns of the wide
+         table, the repeated names dictionary-encoded down to a few bytes a line, so the width
+         that costs PostgreSQL 3,715 extra pages mostly vanishes and the wide table can come out
+         ahead. The columnar storage and compression episodes show the mechanism; this episode
+         does not measure it.
+      5. What the wide table costs on any engine. Marketing renames Beverages: 28,973 wide rows to
+         rewrite, against 97 rows of dim_product that carry the name (and 1 in dim_category) in
+         the star. Finance asks for sales by the customer's current segment: the wide table holds
+         the segment at the time of sale (Restaurant 45,177,952.90, Retail 60,868,634.45,
+         Wholesale 43,252,295.66); the star answers that and also the current one through
+         is_current (47,655,354.74, 54,683,956.96, 46,959,571.31). The wide table needs a rebuild
+         to answer the second.
+      6. The decision in short: a wide table is a serving layer, good when the dimensions rarely
+         change and one question pattern dominates, and cheaper on a column store than on a row
+         store; keep the star underneath when dimensions change, when "as of today" questions
+         matter, or when several facts share dimensions. Grain and additivity do not go away in
+         a wide table. Data Modeling makes the decision properly; this episode gives its numbers.
+      7. Mainstream, a line each: BigQuery's and ClickHouse's documentation lean towards wide or
+         nested tables because a join costs more there than a repeated column; dbt projects often
+         publish a wide mart on top of a star. Named, not taught.
+
+    THE DATA — WHICH, AND HOW. Runs on PostgreSQL. D5-M, northwind_co_dw_m in the PostgreSQL
+    install: fact_order_line, fact_order_line_wide, dim_product, dim_customer, dim_date. The wide
+    table exists at M and L only; L is not needed.
+    Measured 2026-12-29 on PostgreSQL 16.2 (academy install, D5-M):
+      - Both tables: 250,572 lines, 149,298,883.01; 2024: 59,724 lines. 2024 by category: Beverages
+        4,114,767.14, Condiments 5,287,465.84, Confections 2,952,214.12, Dairy Products
+        3,681,572.89, Grains/Cereals 4,522,066.29, Meat/Poultry 5,307,512.27, Produce
+        4,559,860.73, Seafood 5,276,212.69.
+      - fact 3,325 pages (27,238,400 bytes), 100.8 bytes a line; wide 7,040 pages (57,671,680),
+        218.4. Query buffers: star 3,489, wide 7,056.
+      - Dimensions at M: dim_customer 3,989 rows, dim_product 806, dim_date 2,194.
+      - Rename: 28,973 wide rows against 97 dim_product rows + 1 dim_category row.
+      - Segment as of the sale against current, as in step 5. Channels on the lines: Sales rep
+        93,606, Web 68,772, Phone 62,808, EDI 25,386.
+      - Not measured: the column-store side (step 4 is said, not counted); L; elapsed time.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Star or flat table, and does the engine change the answer — 36,328 views over 4
+        questions.
+          "Data Warehousing - Star Schema vs Flat Table" (17,245)
+          "OBT (One Big Table) vs Star Schema for Data Warehousing" (8,536)
+          "Redshift Performance of Flat Tables Vs Dimension and Facts" (7,869)
+          "Dimensional modeling on columnar databases" (2,678)
+        HERE: step 2 counts it on a row store (3,489 against 7,056); step 4 says in one line why a
+        column store narrows the gap.
+      - Denormalize for read speed, or keep dimensions — 50,383 views over 3 questions.
+          "Should OLAP databases be denormalized for read performance?" (25,821)
+          "Is a star schema a denormalized schema?" (14,756)
+          "Why we use Dimensional Model over Denormalized relational Model?" (9,806)
+        HERE: steps 5 and 6, the rename and the current segment.
+      Left out: choosing an SCD type (Data Modeling); PostgreSQL as an OLAP engine (48,874 on
+      "Postgresql for OLAP"): Series 1's PostgreSQL as a warehouse episode; joins on ClickHouse
+      (16,984): the ClickHouse episode.
+
+    YOUR TURN, in PostgreSQL (CloudBeaver or psql) on D5-M; each task gives the result to expect,
+    so the learner checks themselves:
+      1. Net sales by category for 2024 on both layouts, under EXPLAIN (ANALYZE, BUFFERS): the
+         star reads 3,489 buffers, the wide table 7,056. The same eight rows each time,
+         Meat/Poultry 5,307,512.27 first, over 59,724 lines.
+      2. In copies in the learner's own schema, rename Beverages inside a transaction and read the
+         row count each UPDATE reports: 28,973 rows of the wide table, against 97 rows of
+         dim_product and 1 of dim_category. Roll both back.
+      3. Sales by the customer's current segment, from the star through is_current: Restaurant
+         47,655,354.74, Retail 54,683,956.96, Wholesale 46,959,571.31. The wide table gives the
+         segment at the time of sale (Restaurant 45,177,952.90) and has no way to the current one
+         without a rebuild. Then one sentence: which layout a monthly rename and "as of today"
+         questions favour.
 
     ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
       koan:count:scanned
@@ -58,7 +152,7 @@ TODO
 
 ## TODO — see it for yourself
 
-{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+{/* BEAT 3 — NON-NEGOTIABLE. The YOUR TURN tasks above, each with the result to expect. */}
 
 TODO
 
