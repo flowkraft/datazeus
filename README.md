@@ -41,7 +41,7 @@ green when you get it right.
 | **Data Model Patterns** · *Planned* <!-- https://datapallas.com/academy/learn-data-model-patterns --> | The patterns under almost every business schema — Party and roles, effective dating, order to cash |
 | **Schema Teardowns** · *Planned* <!-- https://datapallas.com/academy/learn-schema-teardowns --> | Read the schemas real teams actually shipped, and judge them against the patterns |
 | **ETL & Data Pipelines** · *Planned* <!-- https://datapallas.com/academy/learn-etl-pipelines --> | Get data from where it is to where it is useful — repeatedly, without losing or duplicating a row |
-| **Analytics Engineering with dbt** · *Planned* <!-- https://datapallas.com/academy/learn-dbt --> | Turn a folder of ad-hoc SELECTs into a version-controlled, tested, documented project |
+| **Transforming Data with dbt (Analytics Engineering)** · *Planned* <!-- https://datapallas.com/academy/learn-dbt --> | Turn a folder of ad-hoc SELECTs into a version-controlled, tested, documented project |
 | **Data Warehousing** · *Planned* <!-- https://datapallas.com/academy/learn-data-warehousing --> | Build the place the questions get answered fast — star schemas, columnar engines, cubes |
 | **Data Ops** · *Planned* <!-- https://datapallas.com/academy/learn-data-ops --> | Keep it running — the terminal, PostgreSQL in production, and the job that dies at 3 a.m. |
 | **BI & Data Visualization** · *Planned* <!-- https://datapallas.com/academy/learn-bi --> | Pick the right chart, agree what a metric means, and build a dashboard people act on |

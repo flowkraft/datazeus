@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 1 · 00
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 1 · 00
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * What dbt Is and Is Not — The T in ELT, as a Real Project

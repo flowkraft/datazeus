@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 2 · 20
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 2 · 20
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Snapshots — SCD Type 2 History Without Writing the Merge

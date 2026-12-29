@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 1 · 30
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 1 · 30
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * The Staging Layer — Clean Raw Northwind Once, Reuse It Everywhere

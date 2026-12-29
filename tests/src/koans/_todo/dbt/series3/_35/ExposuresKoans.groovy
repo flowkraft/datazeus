@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 3 · 35
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 3 · 35
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Exposures — Lineage All the Way to the Dashboard

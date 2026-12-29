@@ -1,0 +1,564 @@
+# The ordered episode list for Data Quality & Observability. Field docs live in
+# courses/learnsql/curriculum.yaml. `short` is omitted until an episode has a video.
+#
+# The job this track teaches: find out that the data is wrong before the person reading the
+# dashboard does — then find where it went wrong, stop it spreading, fix it, tell the people who
+# read the wrong number, and make sure the same thing cannot happen quietly again.
+#
+# ============================================================================
+# WHY THIS TRACK EXISTS, AND WHY IT IS NOT THE THREE COURSES BESIDE IT
+# ============================================================================
+# "THE DASHBOARD IS WRONG" IS THE MESSAGE A DATA TEAM GETS MOST OFTEN, and almost every time,
+# every job behind that dashboard succeeded. A green job proves the code ran. It says nothing
+# about the rows.
+#
+# THE PIECES ARE TAUGHT ELSEWHERE, EACH FROM INSIDE ONE TOOL:
+#   ETL & DATA PIPELINES            a gate inside one load: reject the bad row before it lands
+#                                   (Series 2), and one episode in Series 3 that introduces
+#                                   contracts, lineage and observability from the loader's side.
+#   TRANSFORMING DATA WITH DBT (ANALYTICS ENGINEERING)  tests attached to models, and source
+#                                   freshness (Series 2).
+#   DATA OPS                        watching the JOB and the MACHINE: did it run, did it fail, is
+#                                   the disk full, who gets paged (Series 3).
+# NONE OF THEM WATCHES THE DATA ITSELF, DAY AFTER DAY, across all of those steps. This track
+# does: the same tables, checked every day against what they should look like, against their own
+# history, and against what the sending system says it sent.
+#
+# ============================================================================
+# THE THING THAT MAKES DATA QUALITY HARD, SAID ONCE AT THE TOP
+# ============================================================================
+# IT IS NOT WRITING A CHECK. Every check is a query that returns the bad rows, and Learn SQL has
+# already taught the reader to write it.
+#
+# IT IS THAT A CHECK CAN FAIL IN TWO WAYS, and the second one is what kills monitoring in real
+# teams. It can MISS the bad day. Or it can FIRE ON A GOOD DAY — and a check that fires every
+# quiet Sunday is muted within a month. A muted check is worse than no check, because everyone
+# still believes something is watching.
+#
+# SO EVERY CHECK IN THIS TRACK IS TESTED TWICE, against the 90 days of the Northwind Company
+# change log: it must fire on the day an incident was planted, and stay quiet on the ordinary
+# days around it, including the days with late and duplicated deliveries that are normal for
+# that feed. That replay is this track's characteristic exercise, and it is what separates this
+# course from a list of check types.
+#
+# ============================================================================
+# THE DATA — real incidents, planted on purpose, on days we know
+# ============================================================================
+#   NORTHWIND COMPANY S (northwind_co_s), 2020–2024. One incident is already in its history:
+#     for 26 weeks from 2024-03-04, a fifth of Speedy Express ship dates were never recorded, so
+#     177 orders say Shipped, have no ShippedDate and were never invoiced. Learn SQL Series 2
+#     finds it by querying, months later. This track asks which check would have caught it in
+#     its first week.
+#   THE CHANGE LOG (northwind_co_changes_s): the next 90 days, January to March 2025, applied
+#     one arrival day at a time to the raw copy (northwind_co_raw_s, through
+#     academy-northwind-co-raw-install.groovy with THROUGH_DAY=N). Its _plants table lists every
+#     planted incident and the day it arrives: day 45's bad load, day 52's unparseable line, day
+#     58's reject burst, day 60's redelivery, the WebOrders feed stopping after day 70, and a
+#     control total the source sends every night. Around them, the normal noise a good check
+#     must NOT report: transactions that arrive a few days late, and a few sent twice.
+#   THE CRM EXPORT (crm_export_s): a second system's copy of the customers, the case for a
+#     contract — "active" written four ways, twelve customers exported twice.
+#   THE FILE FEED (northwind_co_files_s): 30 daily order CSVs whose layout changes four times
+#     without warning — the upstream change nobody announced.
+# ENGINES: the everyday pair, DuckDB and PostgreSQL. Every check here is plain SQL and runs on
+# both; the 90-day replay runs on DuckDB.
+#
+# ============================================================================
+# SKILL FIRST, TOOL SECOND — and which tools get named
+# ============================================================================
+# The checks are written as plain SQL, stored as rows, scheduled in Rundeck and shown on a
+# DataPallas canvas. The open-source tools that do this for a living — dbt tests, Great
+# Expectations, Soda Core — all run the same kind of query underneath, and Series 1 · 50
+# names them and shows it. Commercial observability products are not taught:
+# what they sell is the replay, the baseline and the alert routing this track builds by hand,
+# and a reader who has built them can judge any product in an afternoon.
+#
+# ============================================================================
+# THE SHAPE OF AN EPISODE — four beats, every time
+# ============================================================================
+#   1. THE MESSAGE    the complaint as it arrives: "web revenue has been flat for three weeks",
+#                     "finance's March total does not match yours". Never a definition.
+#   2. THE CHECK      the query that would have caught it, and the reasoning about what normal
+#                     looks like for this table.
+#   3. THE REPLAY     the check run over the 90 days: the day it fires and the days it stays
+#                     quiet. NON-NEGOTIABLE — a check that has not been replayed is a guess.
+#   4. WHAT IT COSTS  what the check still misses, what it costs to run, and who is told when it
+#                     fires.
+#
+# ============================================================================
+# THE RULES THIS TRACK ENFORCES, COLLECTED SO NO EPISODE FORGETS ONE
+# ============================================================================
+#   A CHECK RETURNS THE BAD ROWS, NOT A YES OR NO. "3 rows failed" starts the investigation; the
+#     3 rows are where it starts. Series 1 · 05.
+#   A RULE THAT SPANS COLUMNS OR TABLES IS STILL A CHECK, and usually the one that matters.
+#     Series 1 · 10.
+#   A THRESHOLD COMES FROM THE DATA'S OWN HISTORY, never from a round number somebody liked.
+#     Series 1 · 25.
+#   EVERY CHECK IS REPLAYED ON GOOD DAYS TOO, and its false alarms are counted. Series 1 · 35.
+#   EVERY CHECK HAS AN OWNER AND A SEVERITY before it goes live: who is told, and whether the
+#     load stops. Series 1 · 50.
+#   A FIX INCLUDES TELLING THE PEOPLE WHO ALREADY READ THE WRONG NUMBER. Series 1 · 55.
+#   BAD ROWS ARE KEPT, NEVER DELETED: they are the evidence. Quarantine them.
+# ANY EPISODE THAT APPEARS TO BREAK ONE OF THESE IS EITHER WRONG OR IS DELIBERATELY SHOWING THE
+# NAIVE VERSION BEFORE FIXING IT, AND MUST SAY WHICH.
+
+course: learn-data-quality
+track: dataquality
+title: "Data Quality & Observability"
+
+prerequisites:
+  - course: learn-sql
+    needs: "Series 2"
+    why: >-
+      Every check in this track is a query that returns the bad rows, and the baselines that
+      decide what normal looks like are window functions over a table's own history — a moving
+      average, the same weekday in earlier weeks. Learn SQL Series 2 teaches both, on the same
+      Northwind Company rows this track checks.
+  - course: learn-etl-pipelines
+    needs: "Series 1"
+    why: >-
+      You need to have built a load before you can watch one: staging, incremental loads with a
+      watermark, and row counts that prove a load did what it claimed. This track checks the
+      tables those loads produce and assumes you know how they got there.
+
+excludes:
+  - topic: "Writing the gate into a load — rejecting a row, quarantine tables, dead letters, retries"
+    where: "covered in ETL & Data Pipelines, Series 2. This track decides WHICH checks exist, what normal looks like and what happens when one fires; that course builds the gate inside the load"
+  - topic: "dbt's test syntax, dbt source freshness and dbt model contracts"
+    where: "covered in Transforming Data with dbt (Analytics Engineering), Series 2. The checks here are plain SQL so they run anywhere, dbt included"
+  - topic: "Monitoring the job and the machine — did it run, disk space, PostgreSQL health, paging and on-call rotas"
+    where: "covered in Data Ops, Series 3. This track watches the rows those jobs produce, which is what is still wrong after every job turned green"
+  - topic: "Catalogs, full lineage and who owns which dataset"
+    where: "covered in Data Governance, Security & Privacy, Series 1. In this course, Series 1 · 55 uses just enough lineage to find who read the bad rows"
+  - topic: "Statistical and machine-learning anomaly detection"
+    where: "not covered, deliberately. The baselines here are a moving average and the same weekday's history, which catch the incidents a data team actually has; a model nobody can explain at 3 a.m. is a second problem"
+  - topic: "Choosing a commercial data observability product"
+    where: "not covered. In this course, Series 1 · 50 names the open-source tools and shows they run the same kind of query; a reader who has built the replay can judge any product on their own"
+
+series:
+  - slug: series1-data-you-can-trust
+    title: Data You Can Trust — Checks, Monitors, Contracts and Incidents
+    tagline: "every job ran green and the number is wrong: catch it before the reader does"
+    level: intermediate
+    episodes:
+      # COVER: the six ways a number goes wrong while every job behind it succeeds, each one
+      # shown on a REAL row of Northwind Company, never on a made-up example:
+      #   MISSING        rows or values that should be there and are not (the Speedy Express
+      #                  orders with no ShippedDate).
+      #   DUPLICATED     the same thing twice (day 45's repeated OrderID).
+      #   INVALID        a value that breaks a rule of its own column (a negative Quantity, a
+      #                  status typed 'shipped ' by hand).
+      #   INCONSISTENT   two places that disagree (Status says Shipped, ShippedDate says nothing,
+      #                  and there is no invoice).
+      #   LATE           correct data that has not arrived (the WebOrders feed after day 70).
+      #   INACCURATE     well-formed and wrong — the hardest, because no rule on one table can
+      #                  catch it. It needs a second source: the courier's own confirmations.
+      # THEN THE DISTINCTION THE WHOLE TRACK STANDS ON: the health of the JOB and the health of
+      # the DATA are two different questions. Show a run log that is all green beside the 177
+      # orders it never invoiced.
+      # Say plainly that these six are a teaching list, not a standard: other books cut it into
+      # four or eight. The point is that each kind needs a different check.
+      # AND THE PROMISE OF THE TRACK, said here first: every check built in this course is
+      # replayed against 90 days where the incidents are known, and is judged on both counts —
+      # did it catch the bad day, and did it stay quiet on the good ones.
+      - n: "00"
+        slug: what-wrong-data-looks-like
+        title: "Wrong Data — Six Ways a Number Breaks While Every Job Reports Success"
+        hands_on: ["koan:diagnose", "koan:choose"]
+        core: true
+        status: planned
+        tags: ["foundational", "moses-downtime"]
+        credits:
+          - source: moses-downtime
+            concept: "The five pillars of data observability — freshness, volume, schema, distribution and lineage — which this track's monitoring episodes follow in that order"
+        data:
+          source: [northwind_co_s, northwind_co_changes_s]
+          tables: ["Orders.Status", "Orders.ShippedDate", "Invoices", "CourierConfirmations", "event_log"]
+          fit: good
+          reason: >-
+            One real row for each kind of wrong data. In Company S, 188 orders say Shipped and
+            have no ShippedDate; 177 of them are Speedy Express orders from the 26 weeks starting
+            2024-03-04, never invoiced (€256,895 of goods), which is missing, inconsistent and
+            costly at once. D2's day 45 adds a repeated OrderID, a negative Quantity and a status
+            typed 'shipped ', and its WebOrders feed stops after day 70. Inaccurate is the kind
+            no single-table rule catches; CourierConfirmations is the second source that shows
+            those orders did leave. Company S figures measured on DuckDB 2026-12-11; D2 built and
+            verified on DuckDB 2026-09-20.
+      # COVER: the one pattern underneath every data-testing tool: A QUERY THAT RETURNS THE ROWS
+      # THAT BREAK THE RULE. Zero rows is a pass. Anything else is a failure AND the start of the
+      # investigation, which is why the rows are kept and not reduced to a yes or no.
+      # THE FIVE STANDARD CHECKS, each written once in SQL: not null, unique, accepted values,
+      # relationships (every CustomerID on an order exists in Customers) and range (Quantity
+      # above zero). Then THE RESULTS TABLE every later episode writes to: check name, table,
+      # run time, rows failed, a sample of the failing keys. A check whose results are not stored
+      # cannot be replayed, trended or measured, and Series 1 · 35 and · 60 need all three.
+      # WHERE A CHECK RUNS DECIDES WHAT IT MEANS: a unique check on the raw copy fires on every
+      # duplicate delivery that staging removes as a matter of course. Run it on the raw copy
+      # and it is noise; run it after staging and it is a real incident. Show both.
+      - n: "05"
+        slug: checks-as-queries
+        title: "Checks as Queries — Write the Query That Returns the Bad Rows, Then Run It Every Day"
+        hands_on: ["koan:author", "koan:complete", "cloudbeaver"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_raw_s, northwind_co_changes_s]
+          tables: ["Orders", "Order Details", "Customers", "Orders._loaded_at"]
+          fit: good
+          reason: >-
+            The first checks need rows that fail for a known reason, surrounded by rows that pass.
+            D2's day 45, landed through the raw copy, has a second Orders row for OrderID 10330,
+            a negative Quantity on order 10334, order 10338 for CustomerID ALPIX, which does not
+            exist, and a status typed 'shipped '; each one is caught by one of the five standard
+            checks. The legitimate noise around them decides where each check runs: with 66
+            transactions arriving 1 to 5 days late and 9 sent twice, a unique check on the raw
+            copy fires on duplicates that staging removes anyway. Built and verified on DuckDB
+            2026-09-20.
+      # COVER: the checks that matter most are the ones no column-level test can express,
+      # because the rule lives ACROSS columns or tables. THE CASE: "an order marked Shipped has a
+      # ShippedDate, and an order with a ShippedDate has an invoice." A not-null test on
+      # ShippedDate is useless here — most of the undated orders are rightly undated (Open,
+      # Cancelled) — and the rule that would have caught Speedy Express joins three columns and
+      # one table.
+      # THE REPLAY OVER HISTORY, which is the payoff: count the violations per week across five
+      # years. Before March 2024 the rule breaks about once every five months, a real but rare
+      # slip; from the week of 2024-03-04 it breaks about seven times a week. A weekly check
+      # would have fired in the first week of the outage instead of finance noticing months
+      # later. Then THE ACCURACY STEP: CourierConfirmations says those orders were delivered, so
+      # the check can tell "not recorded" from "not shipped" — the difference between a data
+      # incident and a lost parcel.
+      - n: "10"
+        slug: business-rules-as-checks
+        title: "Business Rules as Checks — Shipped Means It Has a Ship Date, and 188 Orders Say Otherwise"
+        hands_on: ["koan:diagnose", "koan:reconcile"]
+        core: true
+        status: planned
+        data:
+          source: northwind_co_s
+          tables: ["Orders.Status", "Orders.ShippedDate", "Orders.ShipVia", "Invoices", "CourierConfirmations"]
+          fit: good
+          reason: >-
+            The rule "Shipped means it has a ShippedDate" can be replayed over five years. Before
+            2024-03-04 it breaks 10 times in just over four years; in the 26 weeks from 2024-03-04
+            it breaks 177 times, all Speedy Express, about seven a week, so a weekly count jumps in
+            the outage's first week. A not-null check on ShippedDate cannot do this: it sees the
+            188 Shipped orders with no date together with the 280 that are rightly undated (105
+            Open, 175 Cancelled). Measured on DuckDB 2026-12-11; Company S is identical on
+            PostgreSQL.
+      # COVER: completeness against the SOURCE, which is the only completeness that means
+      # anything. The source system sends its own daily count — orders, order lines and amount
+      # keyed that day — and the check is whether what landed agrees.
+      # THE CATCH, and it is the lesson: on a normal day they DO NOT agree at first. Late
+      # transactions make a day short until they arrive; deliveries sent twice make it long until
+      # staging removes them. So the reconciliation needs a SETTLING WINDOW (reconcile day N on
+      # day N+5), and the real difference — day 45's repeated OrderID, which the source never
+      # counted — is the one that is still there after the window closes.
+      # Name the general pattern: control totals are how finance has always checked a batch, and
+      # they work for any feed whose sender can be asked to count.
+      - n: "15"
+        slug: reconciling-to-the-source
+        title: "Reconciling to the Source — Control Totals, and Proving Nothing Was Lost on the Way"
+        hands_on: ["koan:reconcile", "koan:diagnose"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_raw_s, northwind_co_changes_s]
+          tables: ["event_log", "Orders", "Order Details", "Orders._loaded_at"]
+          fit: good
+          reason: >-
+            The source sends its own count: the log carries 90 daily control totals (orders, order
+            lines and amount keyed that day, sent at 02:00 for the day before). Landed rows agree
+            with them except where they should not yet, which is the lesson: 66 transactions
+            arriving 1 to 5 days late make a day short until they land, and 9 sent twice make it
+            long until staging removes them. Day 45's repeated OrderID, which the source never
+            counted, is the difference that remains after the settling window. Built and
+            verified on DuckDB 2026-09-20.
+      # COVER: freshness — is this table up to date — and the trap that makes the naive check
+      # useless: A TABLE CAN BE CURRENT WHILE ONE OF ITS FEEDS HAS STOPPED. After day 70 the
+      # WebOrders feed sends nothing, while Orders keeps arriving, including orders whose Channel
+      # is Web. "Newest row in Orders" stays green for twenty days.
+      # THE THREE MEASURES and when each one lies: newest LOAD time (proves the loader ran),
+      # newest EVENT time (proves the source is still producing), and newest row PER FEED or
+      # per channel (the one that catches this case).
+      # THE EXPECTED GAP comes from the table's own history, not from a number someone picked:
+      # a feed that normally sends every hour and a feed that sends once a night need different
+      # limits, and Series 1 · 25 is where that history becomes a threshold.
+      - n: "20"
+        slug: freshness
+        title: "Freshness — a Table Can Be Up to Date While One of Its Feeds Has Stopped"
+        hands_on: ["koan:diagnose", "koan:complete"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_raw_s, northwind_co_changes_s]
+          tables: ["Orders._loaded_at", "WebOrders", "Orders.Channel", "Orders"]
+          fit: good
+          reason: >-
+            Landed through day 90, the last Orders row is current while the last WebOrders row is
+            twenty days old, because D2 stops the WebOrders feed after day 70 and Orders keep
+            arriving, including orders whose Channel is Web. A freshness check on Orders alone
+            stays green, which is the lesson: freshness per feed, not per table. The same build
+            that Transforming Data with dbt (Analytics Engineering), Series 2 uses for source freshness, verified on
+            DuckDB 2026-09-20.
+      # COVER: volume — too few rows or too many — and WHY A FIXED THRESHOLD FAILS BOTH WAYS. Set
+      # it tight and it fires on every quiet day; set it loose and it misses a feed that halved.
+      # THE BASELINE FROM HISTORY: the same weekday over the last few weeks, or a moving average
+      # with a band, written as a window function. Say plainly what each one assumes.
+      # THE HONEST PART ABOUT SIZE: at Company S a day has between 1 and 15 orders, so a drop in
+      # ORDERS by half hides in ordinary variation. Pick the signal that is big enough to measure
+      # — the change log's daily event count — and say why. That is a real decision a data team
+      # makes, not a limitation of the course.
+      # THE TWO PLANTED ANOMALIES: the reject burst on day 58 and the redelivery on day 60, one
+      # extra traffic of the wrong kind, the other extra traffic of the right kind delivered again.
+      - n: "25"
+        slug: volume
+        title: "Volume — Too Few Rows, Too Many Rows, and a Threshold Learned From History"
+        hands_on: ["koan:predict", "koan:diagnose"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_changes_s, northwind_co_s]
+          tables: ["event_log", "Orders.OrderDate"]
+          fit: partial
+          reason: >-
+            Company S is too quiet for a volume lesson on orders alone: in 2024 a day has 1 to 15
+            orders (6.6 on average) and no weekday pattern worth modelling, so a halving hides in
+            ordinary variation. The log's event volume is the usable signal at S: the 20-record
+            reject burst on day 58 and the redelivery of offsets 4197–4212 on day 60 are the
+            anomalies to find, against an ordinary day's share of the 6,142 events over 91 arrival
+            days (about 68 a day). Waiting: the same lesson on D2 at scale M, about ten times the
+            volume, where a weekday baseline is stable enough to show; not yet verified at M.
+      # COVER: the incident every row count misses. The file feed renames ShipVia to ShipperID on
+      # day 18; a loader that maps columns by name loads every row, the row count is normal, and
+      # ShipVia is empty from that day on. ONLY A CHECK ON THE COLUMN'S CONTENTS SEES IT.
+      # THE PROFILE: per column, per day — share of nulls, number of distinct values, minimum and
+      # maximum, the mix of values (how many orders per Status). Stored as rows, so a jump is a
+      # query: "null share of ShipVia went from 0% to 100% on day 18".
+      # AND THE SECOND CASE, a new value in a column with a fixed set: the status typed 'shipped '
+      # appears once, which is a distribution change of one row — say why accepted-values catches
+      # it and a null-share monitor does not, so the reader sees the checks are a set.
+      - n: "30"
+        slug: distribution-checks
+        title: "Distribution Checks — When a Column's Null Share or Value Mix Moves Overnight"
+        hands_on: ["koan:predict", "koan:complete"]
+        status: planned
+        data:
+          source: northwind_co_files_s
+          tables: ["orders_YYYY-MM-DD.csv"]
+          fit: good
+          reason: >-
+            The 30 daily order CSVs change layout without warning on day 11 (Channel added), day
+            18 (ShipVia renamed to ShipperID), day 24 (Freight retyped with a decimal comma) and
+            day 27 (Channel moved). A loader that maps columns by name can load day 18 onwards with
+            an empty ShipVia and normal row counts, so only a null-share check on that column sees
+            it. Exported on DuckDB 2026-09-20; manifest.json names each layout and its first day.
+      # COVER: the episode that makes this track different from a catalogue of check types.
+      # TAKE EVERY CHECK BUILT SO FAR AND REPLAY IT over the 90 days, day by day, and write down
+      # where it fired. Then score it on both counts:
+      #   MISSED      a planted incident it did not catch, or caught days late.
+      #   FALSE ALARM a day it fired with nothing wrong — usually a late or duplicated delivery,
+      #               which are normal for this feed and are in the log on purpose.
+      # Say in plain words what each costs: a miss is a wrong number in front of a manager; a
+      # false alarm teaches the team to ignore the channel, which turns the next real alert into
+      # a miss as well.
+      # THEN TUNE, AND RE-REPLAY: widen a band, add the settling window, move a check after
+      # staging — and show the score change. The replay is cheap enough to run on every change to
+      # a check, and that is the habit to leave with.
+      - n: "35"
+        slug: testing-the-checks
+        title: "Testing the Checks — Fire on the Bad Day, Stay Quiet on the Other Days"
+        hands_on: ["koan:predict", "koan:capture"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_raw_s, northwind_co_changes_s]
+          tables: ["event_log", "Orders", "Orders._loaded_at", "WebOrders"]
+          fit: good
+          reason: >-
+            A replay needs incidents on known days and ordinary days around them, and D2 is exactly
+            that: day 45's bad load, day 52's unparseable line, day 58's 20-record reject burst,
+            day 60's redelivery and the WebOrders feed stopping after day 70, among ordinary days
+            that still carry 66 transactions arriving 1 to 5 days late and 9 sent twice, the noise
+            a good check must not report. Landed one day at a time with THROUGH_DAY. Built and
+            verified on DuckDB 2026-09-20.
+      # COVER: a data contract — what the team that SENDS the data promises, written down where
+      # a machine can check it. The parts, each with a Northwind case:
+      #   THE SHAPE     columns, types, which may be empty (WebOrders.Payload sends unit_price as
+      #                 text with a decimal comma 282 times).
+      #   THE MEANING   what each field means, in words (is "active" a customer who bought this
+      #                 year, or one who has not been deleted?).
+      #   THE VALUES    allowed values and the key that must be unique (the CRM writes "active"
+      #                 four ways and exports twelve customers twice).
+      #   THE SERVICE   when it arrives and roughly how much — the freshness and volume promises
+      #                 of Series 1 · 20 and · 25, now agreed with the sender instead of guessed.
+      #   THE OWNER     a person on the sending team, and a version number.
+      # WHERE IT IS CHECKED: AT THE DOOR, on arrival, before anything is built on it. Rows that
+      # break it are quarantined and the SENDER is told — the point of a contract is that the
+      # team who can fix the cause is the one who hears about it.
+      # Be fair about the limits: a contract is an agreement between people, and the file is only
+      # its checkable half.
+      - n: "40"
+        slug: data-contracts
+        title: "Data Contracts — What the Sending Team Promises, Written Down and Checked on Arrival"
+        hands_on: ["koan:author", "koan:diagnose"]
+        core: true
+        status: planned
+        tags: ["jones-contracts"]
+        credits:
+          - source: jones-contracts
+            concept: "The data contract as an agreed, versioned interface owned by the team that produces the data, checked where the data arrives"
+        data:
+          source: [crm_export_s, northwind_co_s]
+          tables: ["crm_customers", "crm_customers.active", "WebOrders.Payload", "Customers"]
+          fit: good
+          reason: >-
+            Two feeds that already break a contract nobody wrote. The CRM export (135 rows,
+            verified on DuckDB 2026-09-20) writes active as Y/N, yes/no, 1/0 or true/false, and
+            exports 12 customers a second time under another spelling; Company S's
+            WebOrders.Payload sends 282 unit prices as text with a decimal comma ('19,96'). Each is
+            a clause a contract would state — allowed values, a unique key, a number type — and a
+            check at the door would reject. Payload figure measured on DuckDB 2026-12-11.
+      # COVER: contracts change, and the skill is telling a SAFE change from a BREAKING one
+      # before it ships. The file feed already has all four kinds, on known days:
+      #   ADDED COLUMN (day 11)     safe for a consumer that reads by name.
+      #   RENAMED COLUMN (day 18)   breaking: every consumer of the old name gets nothing.
+      #   RETYPED COLUMN (day 24)   breaking, and quietly: "12,50" is a number to a person.
+      #   MOVED COLUMN (day 27)     safe by name, breaking by position — so it depends on the
+      #                             consumer, which is the reason a contract names how it is read.
+      # THEN THE PROCESS that makes a breaking change safe: a new version beside the old one, a
+      # date the old one stops, and a list of consumers who must move — which is where the
+      # reader meets the question Data Governance answers properly: who reads this?
+      - n: "45"
+        slug: changing-a-contract
+        title: "Changing a Contract — Safe and Breaking Changes, Versions, and Who Must Agree"
+        hands_on: ["koan:choose", "koan:predict"]
+        status: planned
+        data:
+          source: northwind_co_files_s
+          tables: ["orders_YYYY-MM-DD.csv", "manifest.json"]
+          fit: good
+          reason: >-
+            The four layout changes are the four kinds of contract change, already in one feed: a
+            column added on day 11 and moved on day 27 are safe for a consumer that reads by name;
+            a rename on day 18 and a retype on day 24 break it. manifest.json's
+            daily_orders.layouts names each version and its first day, which is what a versioned
+            contract looks like on disk. Exported on DuckDB 2026-09-20.
+      # COVER: before a check goes live it needs two answers, and most teams skip both.
+      # SEVERITY — what happens when it fires:
+      #   STOP      the load halts before anything is published (an order for a customer that
+      #             does not exist would put revenue against nobody).
+      #   WARN      the load goes on, someone looks today (a status typed by hand).
+      #   RECORD    no message, only a row in the results table, for trends.
+      # OWNER — who is told, and it is often NOT the data team: the WebOrders feed stopping is a
+      # problem for the team that runs the web shop.
+      # THEN WHERE CHECKS RUN AND WHAT THEY COST: at the door, between layers, on the final table
+      # a dashboard reads. Each place catches different things at a different price; a check on
+      # a large table every five minutes is a cost line.
+      # AND THE TOOLS, NAMED ONCE: dbt tests, Great Expectations and Soda Core all run a query
+      # that returns bad rows and store the result. Show one check in two of them beside the
+      # plain SQL it becomes.
+      - n: "50"
+        slug: severity-and-ownership
+        title: "Severity and Owners — Stop the Load, Warn Someone, or Only Record It"
+        hands_on: ["koan:choose", "koan:complete"]
+        status: planned
+        data:
+          source: [northwind_co_raw_s, northwind_co_changes_s]
+          tables: ["Orders", "Order Details", "WebOrders", "Orders._loaded_at"]
+          fit: good
+          reason: >-
+            D2 gives one incident for each severity. Day 45's order for CustomerID ALPIX, which
+            does not exist, should stop the load before revenue is published; the status typed
+            'shipped ' should warn and be cleaned; the WebOrders feed stopping after day 70 should
+            reach the team that runs the web shop, not only the data team. Built and verified on
+            DuckDB 2026-09-20.
+      # COVER: a data incident, start to finish, on day 45 — the part of data work nobody
+      # practises until it happens at the worst moment.
+      #   FIND IT      the check fires; read its sample rows, not just its count.
+      #   HOW FAR      which tables and reports read the bad rows since they landed. Order 10330
+      #                appears twice, so every report that joins orders to their lines counts its
+      #                revenue twice and gives a copy to another customer.
+      #   STOP IT      quarantine the rows, hold the next load if the check is a STOP.
+      #   FIX IT       correct the data and RE-RUN the affected days — the re-run must change
+      #                nothing the second time, which is why idempotent loads were a prerequisite.
+      #   TELL PEOPLE  the managers who read the inflated revenue on those days. A fix nobody hears
+      #                about leaves the wrong number in somebody's slide deck.
+      #   WRITE IT UP  what happened, which check was missing or late, what changes. Blameless:
+      #                the question is what let it through, not who.
+      - n: "55"
+        slug: data-incident
+        title: "A Data Incident, Start to Finish — Find It, Stop It Spreading, Fix It, Tell the Readers"
+        hands_on: ["koan:diagnose", "koan:rerun", "koan:capture"]
+        core: true
+        status: planned
+        tags: ["google-sre"]
+        credits:
+          - source: google-sre
+            concept: "The blameless postmortem: what let the failure through, not who caused it"
+        data:
+          source: [northwind_co_raw_s, northwind_co_changes_s, northwind_co_dw_s]
+          tables: ["Orders", "Order Details", "fact_order_line", "Orders._loaded_at"]
+          fit: partial
+          reason: >-
+            The incident is D2's day 45 and it is built: the repeated OrderID 10330 counts that
+            order's lines twice in anything that joins orders to their lines, and order 10338 for
+            CustomerID ALPIX drops out of any report that inner-joins Customers. Partial: the star
+            is built from Company S as of 2024-12-31, and the days of D2 reach fact_order_line only
+            through the learner's own load, so there is no reference build yet showing which days
+            of the star carried the bad rows before the fix.
+      # COVER: how good is the monitoring, measured instead of felt. For every planted incident
+      # in the replay, two times: WHEN IT STARTED (from _plants) and WHEN A CHECK FIRED (from the
+      # results table). The difference is TIME TO DETECT; from the alert to the fixed data is
+      # TIME TO FIX. Their sum over a quarter is the time the data was wrong while people read it.
+      # A PER-TABLE TARGET instead of "zero incidents", which nobody meets and everybody games:
+      # "orders: wrong for at most one day a quarter". Show the scorecard on a canvas, by table
+      # and by month.
+      # Say the warning: a quality score that goes up because checks were muted is worse than no
+      # score. The false-alarm count from Series 1 · 35 sits beside it for exactly that reason.
+      - n: "60"
+        slug: measuring-quality
+        title: "Measuring Quality Over Time — Time to Detect, Time to Fix, and How Long the Data Was Wrong"
+        hands_on: ["koan:capture", "canvas"]
+        status: planned
+        tags: ["moses-downtime"]
+        credits:
+          - source: moses-downtime
+            concept: "Data downtime: the time data is wrong, missing or late while people use it, measured as time to detect plus time to fix"
+        data:
+          source: [northwind_co_raw_s, northwind_co_changes_s]
+          tables: ["event_log", "_plants"]
+          fit: good
+          reason: >-
+            Time to detect needs to know when each incident really started, and D2 writes that
+            down: its _plants table gives each planted incident, the lesson that needs it and the
+            day it arrives, so the learner's own results table can be scored against it, check by
+            check. Built and verified on DuckDB 2026-09-20.
+      # COVER: everything in the series, put on one schedule and replayed. The learner delivers:
+      #   - the standard checks and the cross-table rules on orders, lines and invoices;
+      #   - a reconciliation against the source's daily control totals, with a settling window;
+      #   - freshness per feed and a volume baseline from history;
+      #   - a null-share and value-mix profile on the file feed;
+      #   - a contract for the CRM export, checked at the door;
+      #   - a severity and an owner on every check;
+      #   - a nightly Rundeck job that runs it all and writes the results table.
+      # THE GRADE IS THE REPLAY, days 1 to 90: every planted incident caught on its own day, the
+      # late and duplicated deliveries not reported as incidents, and an incident note for day 45
+      # that names the affected reports and the people told.
+      - n: "65"
+        slug: project-northwind-under-watch
+        title: "Project — Put Northwind Company Under Watch and Replay 90 Days of Incidents"
+        hands_on: ["koan:author", "koan:rerun", "rundeck"]
+        core: true
+        status: planned
+        tags: ["project"]
+        data:
+          source: [northwind_co_raw_s, northwind_co_changes_s, crm_export_s, northwind_co_files_s]
+          tables: ["Orders", "Order Details", "WebOrders", "crm_customers", "orders_YYYY-MM-DD.csv", "event_log"]
+          fit: good
+          reason: >-
+            Everything the series used, replayed together: D2 applied to the raw copy one arrival
+            day at a time (THROUGH_DAY 1 to 90), the CRM export behind a contract, the daily files
+            behind a column profile. The grade is the replay: every planted incident caught on its
+            own day, and the 66 transactions arriving 1 to 5 days late and 9 sent twice not
+            reported as incidents. All four datasets built and verified on DuckDB 2026-09-20; the
+            replay runs on DuckDB.

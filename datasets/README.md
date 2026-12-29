@@ -16,7 +16,7 @@ workspace. If you change a rule here, update that sheet too, and the other way r
 
 ## Tier 1 — Northwind, and don't duplicate it
 
-Learn SQL, Data Modeling, Java & Groovy and Python all use the same Northwind. That is
+Learn SQL, Java & Groovy and Python all use the same Northwind. That is
 deliberate and it is worth protecting: a learner who found 11 German customers with `WHERE`
 should find 11 with a DataFrame filter, and 11 with `Collectors.groupingBy`. Same numbers,
 different tool — which is the whole argument for the tracks being siblings.
@@ -47,7 +47,9 @@ Know its limits before you build a lesson on it:
   random dataset for DataPallas's pivot demos. It is **not** built from the order tables and does
   not reconcile with them. Never use it as a reference answer.
 
-Used by: Learn SQL Series 1 and 4 · Data Modeling Series 1 · Python for Data · Java & Groovy.
+Used by: Learn SQL Series 1 and 4 · Python for Data · Java & Groovy. Data Modeling Series 3 · 25
+and · 30 judge its separate star only. (Data Modeling Series 1 moved to Northwind Company S on
+2026-12-11.)
 
 ### Northwind Company (`northwind_co_*`) — scale S BUILT (v1, 2026-09-17); M and L built on DuckDB (2026-09-19)
 
@@ -79,8 +81,8 @@ Derived from it, also planned: a 90-day change feed, a second source system (a C
 exports (CSV feeds, an Excel workbook, Parquet), a star schema **built from** the company's
 orders, and a landed all-text copy for dbt.
 
-Used by: Learn SQL Series 2 and 3 · Data Modeling Series 3 · Data Warehousing · ETL & Data
-Pipelines · Analytics Engineering with dbt.
+Used by: Learn SQL Series 2 and 3 · Data Modeling Series 1 and 3 · Data Warehousing · ETL & Data
+Pipelines · Transforming Data with dbt (Analytics Engineering).
 
 **Scale S, as built:** Region 4 · Territories 30 · Categories 8 · Suppliers 20 · Products 80 ·
 PriceChanges 255 · Shippers 4 · Employees 29 · EmployeeTerritories 45 · Customers 120 · CustomerChanges 154 ·

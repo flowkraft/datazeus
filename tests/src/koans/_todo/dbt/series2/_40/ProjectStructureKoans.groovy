@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 2 · 40
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 2 · 40
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Project Structure — staging / intermediate / marts, and Why the Split Holds

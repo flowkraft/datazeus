@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 3 · 00
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 3 · 00
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Moving to a Columnar Engine — The Same dbt Project, Pointed at ClickHouse

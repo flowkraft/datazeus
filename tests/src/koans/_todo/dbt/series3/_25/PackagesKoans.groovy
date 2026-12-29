@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 3 · 25
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 3 · 25
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Packages — Reuse Community Code (dbt_utils, codegen)

@@ -1,0 +1,519 @@
+# The ordered episode list for Build Your Own: Data Platform. Field docs live in
+# courses/learnsql/curriculum.yaml. `short` is omitted until an episode has a video.
+#
+# The job this track teaches: wire the data courses together into one platform that runs every
+# night without you — ingestion, a raw layer on files, a warehouse, dbt, quality checks, access
+# rules and dashboards, orchestrated and monitored — and prove, every morning, that the number on
+# the dashboard agrees with the source system it came from.
+#
+# ============================================================================
+# WHY THIS TRACK EXISTS, AND WHY IT IS NOT THE COURSES IT USES
+# ============================================================================
+# EACH PIPELINE COURSE TEACHES ONE STAGE WELL, WITH THAT STAGE'S OWN EXERCISE:
+#   ETL & DATA PIPELINES              getting data in, safely and repeatably.
+#   DATA WAREHOUSING                  storing it for analytics.
+#   TRANSFORMING DATA WITH DBT (ANALYTICS ENGINEERING)  turning it into models a team can maintain.
+#   DATA QUALITY & OBSERVABILITY      knowing when it is wrong.
+#   DATA GOVERNANCE, SECURITY & PRIVACY  knowing who may see it and when it must go.
+#   DATA OPS                          running the machines and the schedule.
+#   BI & DATA VISUALIZATION           showing it to people.
+# NOTHING MAKES YOU JOIN THEM, AND THE JOINTS ARE WHERE REAL PLATFORMS FAIL: a dbt model that
+# reads a table the loader has not finished; a quality check whose result nobody reads; a backfill
+# the dashboard's cache never sees; a deletion that reaches the warehouse but not the files under
+# it. This track is the joints.
+#
+# THE "BUILD YOUR OWN" FORMAT, as in ERP & CRM and Algotrading: one running system, built from an
+# empty folder, that a reader can show to someone. Those two build an application; this one builds
+# the plumbing underneath a data team, which is the system a data engineer is actually hired to
+# own.
+#
+# IT IS ALSO THE DATA ENGINEERING SYSTEM DESIGN INTERVIEW. "Design a pipeline that gets orders
+# from the shop database into a daily revenue dashboard" is the most common form of that
+# interview, and this track answers it by building it. Series 1 · 05 opens with the interview's
+# first questions; Series 1 · 65 is the interview itself, answered with the platform the reader
+# built.
+#
+# ============================================================================
+# THE THING THAT MAKES A PLATFORM HARD, SAID ONCE AT THE TOP
+# ============================================================================
+# IT IS NOT ANY ONE STAGE. Every stage here has a course behind it, and the reader has taken it.
+#
+# IT IS THAT THE STAGES MUST AGREE, EVERY NIGHT, WITHOUT ANYONE WATCHING. The revenue on the
+# dashboard must reconcile with the source system through every hop — files, raw layer, staging,
+# marts, cube — and when it does not, the platform must say WHICH hop broke, before anyone opens
+# the dashboard. And a night's run must be safe to run again, because one day it will be.
+#
+# SO EVERY EPISODE ENDS ON TWO CHECKS: an end-to-end reconciliation (`koan:reconcile`) from the
+# source to the stage just built, and a second run of the night that changes nothing
+# (`koan:rerun`). Those two are this track's characteristic exercise.
+#
+# ============================================================================
+# THE SCOPE, DECIDED BEFORE A LINE WAS WRITTEN
+# ============================================================================
+# YOU ARE NOT BUILDING A CLOUD DATA PLATFORM PRODUCT, AND THE FIRST EPISODE MUST SAY SO. The big
+# hosted platforms are the work of thousands of engineers.
+#
+# WHAT WE BUILD IS THE PLATFORM A TEAM OF ONE TO FIVE ACTUALLY RUNS: four sources (the company's
+# PostgreSQL database, its change log, a CRM export, a folder of daily files), a raw layer of
+# Parquet files that is never overwritten, a DuckDB warehouse over it, dbt for the models,
+# quality checks between the layers, access rules, cubes and dashboards in DataPallas, one
+# nightly run in Rundeck, and the monitoring that says when it broke.
+#
+# WHAT WE DELIBERATELY LEAVE OUT, named in Series 1 · 60 so it is a decision rather than an
+# omission: streaming, Spark clusters, Kubernetes, a server-side columnar warehouse, a feature
+# store for machine learning, and multi-team self-service. EACH OF THOSE HAS A SIGNAL that says a
+# team needs it, and the honest lesson is knowing the signal, not adopting the tool early.
+#
+# ENGINES: the everyday pair. PostgreSQL is the operational source; DuckDB is the warehouse,
+# reading the Parquet raw layer directly. Moving to a server-side warehouse is named as the
+# next step in Series 1 · 20, and taught in Data Warehousing.
+#
+# ============================================================================
+# THE SHAPE OF AN EPISODE — four beats, every time
+# ============================================================================
+#   1. THE REQUIREMENT  what the business needs from this stage, in numbers where possible: by
+#                       07:00, at most a day late, 10,000 orders today and ten times that later.
+#   2. THE DESIGN       the choice for this stage and the alternatives rejected, with the reason —
+#                       which is also how the reader will answer it in an interview.
+#   3. THE BUILD        it running in the platform, wired to the stage before it. The proof.
+#   4. THE TWO CHECKS   the reconciliation from the source to this stage, and the second run that
+#                       changes nothing.
+#
+# ============================================================================
+# THE RULES THIS PLATFORM ENFORCES, COLLECTED SO NO EPISODE FORGETS ONE
+# ============================================================================
+#   WHAT ARRIVED IS NEVER OVERWRITTEN. The raw layer is append-only, so any day can be rebuilt.
+#     Series 1 · 15.
+#   EVERY NIGHT IS SAFE TO RUN TWICE. Series 1 · 30.
+#   A STAGE STARTS ONLY WHEN THE STAGE BEFORE IT HAS FINISHED AND PASSED ITS CHECKS. Series 1 · 35.
+#   ONE DEFINITION OF EACH NUMBER, in one place, used by every dashboard. Series 1 · 25.
+#   PERSONAL DATA IS DECIDED ON AT THE DOOR, not cleaned up in the marts. Series 1 · 45.
+#   THE PLATFORM REPORTS ITS OWN FAILURES before a reader finds them. Series 1 · 50.
+# ANY EPISODE THAT APPEARS TO BREAK ONE OF THESE IS EITHER WRONG OR IS DELIBERATELY SHOWING THE
+# NAIVE VERSION BEFORE FIXING IT, AND MUST SAY WHICH.
+
+course: learn-build-data-platform
+track: dataplatform
+title: "Build Your Own: Data Platform"
+
+prerequisites:
+  - course: learn-etl-pipelines
+    needs: "Series 1 and Series 2"
+    why: >-
+      Ingestion here assumes idempotent and incremental loads, staging, and loads that survive
+      bad rows and late data. This track wires them to everything else; it does not teach them.
+  - course: learn-dbt
+    needs: "Series 1 and Series 2"
+    why: >-
+      The transformation layer is a dbt project with staging, marts, tests and incremental
+      models. The episodes here decide where that project sits in the platform and what it waits
+      for, not how to write a model.
+  - course: learn-data-warehousing
+    needs: "Series 1"
+    why: >-
+      The marts are a star schema with facts at a stated grain and conformed dimensions, and the
+      dashboards query it. You need to know why that shape, because this track only chooses where
+      it is stored.
+  - course: learn-data-quality
+    needs: "Series 1"
+    why: >-
+      The checks between the layers are the ones that course builds and replays. Here they are
+      placed in the nightly run and given the power to stop it.
+  - course: learn-data-governance
+    needs: "Series 1"
+    why: >-
+      The platform holds personal data in its raw layer, its warehouse and its dashboards. You
+      need the inventory, the labels and the deletion across copies from that course, because
+      here they have to work across all the layers at once.
+  - course: learn-data-ops
+    needs: "Series 1 and Series 3"
+    why: >-
+      The platform runs on a Linux box, in Docker, on a schedule, with logs, alerts and a
+      runbook. Series 1 is the box and the shell; Series 3 is keeping a scheduled system
+      reliable.
+
+excludes:
+  - topic: "How to write a load, a dbt model, a star schema, a quality check or an access rule"
+    where: "covered in ETL & Data Pipelines, Transforming Data with dbt (Analytics Engineering), Data Warehousing, Data Quality & Observability and Data Governance, Security & Privacy. This track decides how they fit together and what each one waits for"
+  - topic: "Designing a dashboard people act on"
+    where: "covered in BI & Data Visualization. In this course, Series 1 · 40 serves one cube and one dashboard, to prove the platform reaches the reader"
+  - topic: "Streaming pipelines, Kafka and Flink"
+    where: "covered in ETL & Data Pipelines, Series 4, Apache Kafka and Apache Flink. In this course, Series 1 · 60 names the signal that says a platform needs them"
+  - topic: "Server-side columnar warehouses, clusters and sharding"
+    where: "covered in Data Warehousing, Series 2 and Series 3. In this course, Series 1 · 20 names when one DuckDB file stops being enough"
+  - topic: "Open table formats on the lake — Iceberg snapshots, time travel and compaction"
+    where: "covered in Apache Iceberg & Table Formats. In this course, Series 1 · 15 keeps plain Parquet files and says when a table format earns its place"
+  - topic: "Workflow orchestrators in depth — Airflow DAGs, sensors, executors"
+    where: "covered in Apache Airflow. In this course, Series 1 · 30 runs the night in Rundeck, which DataPallas already ships, and shows what an orchestrator adds"
+  - topic: "Infrastructure as code, Kubernetes and cloud provisioning"
+    where: "covered in Terraform & Pulumi and Kubernetes for Data Workloads. This platform runs on one Linux box with Docker, which is where most small teams start"
+
+series:
+  - slug: series1-the-whole-platform
+    title: One Platform, Source to Dashboard — Ingest, Store, Model, Check, Serve
+    tagline: "every pipeline course, wired into one system that runs each night without you"
+    level: advanced
+    episodes:
+      # COVER: what a data platform is, stripped of vendor language: THE PARTS EVERY ONE HAS —
+      # sources, ingestion, storage, transformation, serving — and what runs underneath all of
+      # them: orchestration, quality, security, and the people who own each part.
+      # DRAW NORTHWIND COMPANY'S PLATFORM ON SCREEN, the one this course builds, box by box, with
+      # the course behind each box. Then the scope, said out loud: YOU ARE NOT BUILDING A CLOUD
+      # PLATFORM PRODUCT; you are building what a team of one to five runs, and here is the list
+      # of what is left out and why (Series 1 · 60 returns to it).
+      # AND THE SENTENCE THE TRACK HANGS ON: the hard part is not any stage, it is that the stages
+      # must agree every night. Show it with two numbers that should match and could drift: the
+      # source's 2024 order total and the dashboard's.
+      - n: "00"
+        slug: what-a-data-platform-is
+        title: "A Data Platform — the Parts Every One Has, and the Small One You Are Actually Building"
+        hands_on: ["koan:choose", "eyes"]
+        core: true
+        status: planned
+        tags: ["foundational", "reis-housley"]
+        credits:
+          - source: reis-housley
+            concept: "The data engineering lifecycle (generation, storage, ingestion, transformation, serving) and the undercurrents beneath it (security, data management, orchestration and the rest)"
+        data:
+          source: [northwind_co_s, northwind_co_changes_s, crm_export_s, northwind_co_files_s]
+          tables: ["Orders", "Order Details", "event_log", "crm_customers", "orders_YYYY-MM-DD.csv"]
+          fit: good
+          reason: >-
+            The four sources the platform ingests are all built: Company S (10,000 orders, 2020 to
+            2024) as the operational database, the change log of the next 90 days, the CRM export
+            and the daily order files. Change log, CRM export and files verified on DuckDB
+            2026-09-20; Company S identical on PostgreSQL and DuckDB.
+      # COVER: requirements first — the opening of every system design conversation, and the step
+      # most builds skip. The questions, each answered for Northwind Company IN NUMBERS:
+      #   WHO READS WHAT    the sales manager's daily revenue, finance's monthly close, the web
+      #                     team's channel report.
+      #   HOW FRESH         "yesterday's orders by 07:00" — a daily batch, not a stream.
+      #   HOW BIG           10,000 orders at S, 100,000 at M, a million at L; rows a day; bytes a
+      #                     year. Work it out on screen from the datasets.
+      #   HOW WRONG, HOW LATE   what may be late, and by how much, before someone must be told.
+      #   WHAT IS PERSONAL  which sources carry personal data, so storage is decided with it in mind.
+      # THEN TURN THEM INTO A DESIGN BRIEF of one page that the rest of the series is checked
+      # against. Say plainly that in an interview this page is most of the grade.
+      - n: "05"
+        slug: requirements-first
+        title: "Requirements First — Who Reads What, How Fresh, How Big, and What Is Personal"
+        hands_on: ["koan:choose", "koan:predict"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_s, northwind_co_m, northwind_co_l]
+          tables: ["Orders", "Order Details", "Customers"]
+          fit: good
+          reason: >-
+            Sizing is worked from real rows at three scales of one company: 10,000 orders and
+            25,233 lines at S, 100,000 orders at M and a million at L, with S verified on
+            PostgreSQL and DuckDB and M and L built on DuckDB, so "ten times bigger next year" is a
+            measurement rather than a guess. Customers, Employees and the delivery notes carry the
+            personal data the design must plan for.
+      # COVER: ingestion — four sources, four different ways in, ONE landing rule:
+      #   THE DATABASE      Company S on PostgreSQL: a full copy first, then incremental by
+      #                     UpdatedAt with a watermark.
+      #   THE CHANGE LOG    the next 90 days as events, applied one arrival day at a time.
+      #   THE EXPORT        the CRM's customers, a full file each time, compared with yesterday's.
+      #   THE FILES         a folder of daily CSVs whose layout changes four times.
+      # THE LANDING RULE: everything lands as it arrived, with three columns added — when it was
+      # loaded, from which source, in which batch — and nothing is fixed on the way in.
+      # BUY OR BUILD, said honestly: ingestion tools (dlt, Airbyte and similar) exist to do this
+      # for hundreds of sources. Name the point where one would replace the reader's scripts.
+      - n: "10"
+        slug: ingestion
+        title: "Ingestion — Four Sources, Four Ways In, and One Rule for How Everything Lands"
+        hands_on: ["koan:author", "koan:rerun"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_s, northwind_co_changes_s, crm_export_s, northwind_co_files_s]
+          tables: ["Orders.UpdatedAt", "event_log", "crm_customers", "orders_YYYY-MM-DD.csv"]
+          fit: good
+          reason: >-
+            Four real sources with four real difficulties: Company S has UpdatedAt for incremental
+            loads, the change log arrives day by day with late and repeated deliveries, the CRM
+            export (135 rows) has its own keys and spellings, and the daily files change layout on
+            days 11, 18, 24 and 27. All verified on DuckDB 2026-09-20; Company S also on
+            PostgreSQL.
+      # COVER: the raw layer on files — the decision that makes every later mistake recoverable.
+      # PARQUET FILES, laid out by source and ARRIVAL DAY, never overwritten: a bad night is
+      # rebuilt from what arrived, because what arrived is still there.
+      # THE LAYOUT DECISION: partition by the day the data ARRIVED, not the day it describes, and
+      # why — a late order lands in today's folder and is still found.
+      # WHERE IT LIVES: a folder on the box, or S3-compatible object storage, and what changes
+      # between them (nothing in the queries, everything in cost and durability).
+      # AND WHERE THE SIMPLE VERSION RUNS OUT: rewriting history in plain files is a file
+      # operation with no undo. Open table formats exist for exactly that; Apache Iceberg is
+      # named here as the next step, not used.
+      - n: "15"
+        slug: the-raw-layer
+        title: "The Raw Layer on Files — Parquet by Arrival Day, Never Overwritten, Always Rebuildable"
+        hands_on: ["koan:choose", "koan:count:scanned"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_changes_s, northwind_co_files_s, northwind_co_m]
+          tables: ["event_log", "orders_YYYY-MM-DD.csv", "Order Details"]
+          fit: partial
+          reason: >-
+            The arrival-day layout has real late rows to prove itself on: 66 transactions arriving
+            1 to 5 days late in the change log land in a later day's folder and must still be
+            found. The file export already writes M's order lines as 60 monthly Parquet files.
+            Partial: Parquet partitioned by arrival day is the learner's own output, so there is no
+            reference layout to compare against yet.
+      # COVER: the warehouse — DuckDB reading the raw Parquet directly, and the decision of what
+      # to COPY into the database and what to leave as files.
+      # WHAT DUCKDB GIVES A SMALL TEAM: no server, one file, columnar, reads Parquet where it lies.
+      # MEASURE IT: rows and bytes read for the dashboard's queries over files and over tables.
+      # AND THE HONEST LIMIT, which is this episode's real lesson: one writer at a time, one
+      # machine. Name the signals — several teams writing, queries from many users at once, data
+      # past what one machine holds — that say it is time for a server-side warehouse, and point
+      # at Data Warehousing for it. A design that names its limit is a better interview answer
+      # than one that claims none.
+      - n: "20"
+        slug: the-warehouse
+        title: "The Warehouse — DuckDB Over the Raw Layer, and the Signals That Say You Have Outgrown It"
+        hands_on: ["koan:choose", "koan:count:scanned", "duckdb"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_m, northwind_co_files_m]
+          tables: ["Order Details", "Orders"]
+          fit: partial
+          reason: >-
+            Reading files against reading tables is only worth measuring at some size, so the
+            episode uses M: 100,000 orders, its order lines also exported as monthly Parquet. M is
+            built on DuckDB. Partial: the comparison itself has no verified run yet.
+      # COVER: the transformation layer as a dbt project inside the platform: staging over the
+      # raw layer, marts for the dashboards, tests between them. The course for writing models is
+      # dbt's; THE DECISIONS HERE ARE PLATFORM DECISIONS:
+      #   WHAT IT READS     raw Parquet through DuckDB, declared as sources with freshness.
+      #   WHERE IT WRITES   the warehouse file, in its own schemas, never into raw.
+      #   ONE DEFINITION    revenue, orders and customers defined once in the marts, so the cube,
+      #                     the dashboard and the finance export cannot disagree.
+      # THE CHECK: the mart's 2024 revenue reconciles with the source system's, to the cent.
+      - n: "25"
+        slug: transform-with-dbt
+        title: "Transform With dbt — Staging Over the Raw Layer, Marts for Readers, One Revenue Number"
+        hands_on: ["koan:author", "koan:reconcile", "dbt"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_raw_s, northwind_co_s]
+          tables: ["Orders", "Order Details", "Customers", "Products"]
+          fit: good
+          reason: >-
+            The raw copy is the landed text copy dbt's staging expects, and the marts reconcile
+            against Company S, whose 10,000 orders and 25,233 lines are verified on PostgreSQL and
+            DuckDB. Raw copy verified on DuckDB 2026-09-20 (academy-verify, all its tables).
+      # COVER: one nightly run, in the right order, safe to run twice.
+      # THE DEPENDENCY CHAIN, drawn and then built in Rundeck: ingest the four sources → check at
+      # the door → dbt build → checks on the marts → refresh the cubes → deliver. What waits for
+      # what, and why "wait for the file" is different from "run at 02:00".
+      # RETRIES, AND WHAT MAY BE RETRIED: an ingestion step yes, a step that sent an e-mail no.
+      # CATCH-UP: the box was down for two nights — the run for each missing day, in order, and
+      # never two at once.
+      # THE PROOF: run the night twice and nothing changes; run day 44, 45, 46 in order and the
+      # platform ends where a single run through day 46 ends.
+      # Name the orchestrators (Airflow, Dagster) and what they add over a scheduler: the graph
+      # as code, backfills, a history of every run.
+      - n: "30"
+        slug: the-nightly-run
+        title: "The Nightly Run — Every Stage in Order, Waiting for the One Before, Safe to Run Twice"
+        hands_on: ["koan:rerun", "koan:process:tool", "rundeck"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_raw_s, northwind_co_changes_s]
+          tables: ["event_log", "Orders._loaded_at", "Orders"]
+          fit: good
+          reason: >-
+            The change log gives the night a real reason to run: 6,142 events over 91 arrival days,
+            applied to the raw copy one day at a time with THROUGH_DAY, and the raw install only
+            applies the days not yet applied, so running a night twice is testable. Verified on
+            DuckDB 2026-09-20.
+      # COVER: the quality checks from Data Quality & Observability, placed in the run and given
+      # power. At the door: the contract on the CRM export, the schema of the daily files. After
+      # staging: unique keys, relationships. On the marts: the reconciliation with the source.
+      # WHICH CHECKS STOP THE NIGHT, which only warn — decided per check, and the rule that a STOP
+      # holds back the dashboard refresh but not the raw landing, so nothing that arrived is lost.
+      # THE PROOF: replay day 45 through the whole platform. The bad load lands in raw, is
+      # stopped after staging, the dashboard keeps yesterday's numbers with a visible note, and
+      # the morning report names the check and the rows.
+      - n: "35"
+        slug: quality-in-the-run
+        title: "Quality in the Run — Which Checks Stop the Night, and Which Only Warn"
+        hands_on: ["koan:diagnose", "koan:choose"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_raw_s, northwind_co_changes_s, crm_export_s]
+          tables: ["Orders", "Order Details", "crm_customers", "Orders._loaded_at"]
+          fit: good
+          reason: >-
+            Day 45 is the incident the platform must stop: a second Orders row for OrderID 10330,
+            a negative Quantity on order 10334, order 10338 for CustomerID ALPIX and a status
+            typed 'shipped '. Around it, 66 transactions arriving 1 to 5 days late and 9 sent twice
+            must pass without stopping anything. Verified on DuckDB 2026-09-20.
+      # COVER: serving — the cube and the dashboard on top of the marts, in DataPallas, and the
+      # joints that break here:
+      #   THE CACHE         a cube's pre-aggregates are a copy; after a backfill they are stale
+      #                     until refreshed, so the refresh is a step in the night, not a setting.
+      #   THE SAME NUMBER   the dashboard's revenue is the mart's revenue, reconciled.
+      #   DELIVERY          the morning e-mail goes out only after the night's checks passed.
+      # Designing a good dashboard is BI & Data Visualization's subject; this episode serves one,
+      # to prove the platform reaches the reader.
+      - n: "40"
+        slug: serving-cubes-and-dashboards
+        title: "Serving — a Cube and a Dashboard on the Marts, and the Refresh That Must Follow Every Backfill"
+        hands_on: ["koan:reconcile", "cube", "canvas"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_dw_s, northwind_co_s]
+          tables: ["fact_order_line", "dim_product", "dim_customer", "dim_date"]
+          fit: partial
+          reason: >-
+            The academy cubes (academy-cubes.groovy) already describe Northwind Company, one of
+            them on its star, and the star reconciles with the source (25,190 lines of the 9,988
+            orders loaded by the 2024-12-31 cutoff). Partial: the cubes have no verified run yet,
+            and here the cube must sit on the learner's own marts and be refreshed after a
+            backfill.
+      # COVER: personal data across the layers — the joint where governance meets immutable
+      # files.
+      # THE CONFLICT, stated plainly: the raw layer is never overwritten (Series 1 · 15), and a
+      # person may ask to be deleted (Data Governance). Both rules are right.
+      # THE DESIGNS AND THEIR COSTS: keep personal columns out of the raw files and in one small
+      # table that CAN be deleted from; encrypt them with a key per person and delete the key; or
+      # rewrite the affected files, with a log of every rewrite. Build the first, explain the
+      # other two.
+      # THEN ACCESS BY LAYER: raw for the loading jobs only, marts for analysts, masked views
+      # where a role needs the customer and not the contact.
+      # THE PROOF: one deletion request carried through files, warehouse, cube and dashboard.
+      - n: "45"
+        slug: personal-data-across-layers
+        title: "Personal Data Across the Layers — Immutable Files, a Deletion Request, and How Both Rules Hold"
+        hands_on: ["koan:choose", "koan:reconcile"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_s, northwind_co_raw_s, northwind_co_dw_s]
+          tables: ["Customers", "Orders.DeliveryNotes", "WebOrders.ClientIP", "dim_customer"]
+          fit: good
+          reason: >-
+            The personal data that has to be designed around is in Company S on purpose: contact
+            names, phones and e-mails on all 120 customers, 212 delivery notes with a name or phone
+            number, and a client IP on all 2,765 web orders, carried into the raw copy and, for the
+            contact name, into the star's dim_customer. Measured on DuckDB 2026-12-11; raw copy and
+            star verified on DuckDB 2026-09-20.
+      # COVER: running it — the platform reports its own failures before a reader finds them.
+      #   THE MORNING REPORT    one message: what ran, how long, what each check said, what is
+      #                         late. Silence is not a report; a missing message is an alert.
+      #   ALERTS                a failed stage, a STOP check, a source that sent nothing.
+      #   COST                  disk for the raw layer per month, the run's time per stage, and the
+      #                         stage that grows fastest as the data grows.
+      #   THE RUNBOOK           for the night it fails: where to look, how to re-run one day, who
+      #                         to tell. Written before it is needed and tested once.
+      - n: "50"
+        slug: running-it
+        title: "Running It — the Morning Report, Alerts, Cost, and a Runbook for the Night It Fails"
+        hands_on: ["koan:capture", "koan:diagnose"]
+        status: planned
+        data:
+          source: [northwind_co_raw_s, northwind_co_changes_s]
+          tables: ["event_log", "Orders._loaded_at", "WebOrders"]
+          fit: good
+          reason: >-
+            The log supplies the failures the morning report must name: the WebOrders feed stops
+            after day 70 while Orders keep arriving, an unparseable line arrives on day 52, and a
+            20-record reject burst arrives on day 58. Verified on DuckDB 2026-09-20.
+      # COVER: changing a platform that people rely on, three times:
+      #   A BACKFILL          reprocess March after a fix, without the dashboard showing a
+      #                       half-rebuilt month on the way.
+      #   A NEW COLUMN        a source adds one; it flows to the mart without breaking the cube.
+      #   A MODEL REWRITE     replace a mart's SQL with a better version; prove the new one returns
+      #                       the same rows before switching (`koan:equivalent`).
+      # The rule underneath all three: build the new beside the old, check it, then switch.
+      - n: "55"
+        slug: changing-a-running-platform
+        title: "Changing a Running Platform — a Backfill, a New Column and a Model Rewrite Nobody Notices"
+        hands_on: ["koan:rerun", "koan:equivalent"]
+        status: planned
+        data:
+          source: [northwind_co_raw_s, northwind_co_changes_s, northwind_co_files_s]
+          tables: ["Orders", "Order Details", "orders_YYYY-MM-DD.csv"]
+          fit: good
+          reason: >-
+            Each change has real data behind it: the file feed adds a column on day 11, the raw
+            copy can be rebuilt through any day for a backfill, and the marts give a model to
+            rewrite and compare row for row. Verified on DuckDB 2026-09-20.
+      # COVER: what was left out, and THE SIGNAL THAT SAYS A TEAM NEEDS EACH ONE:
+      #   STREAMING           someone acts on the data within minutes, not the next morning.
+      #   SPARK               one machine cannot hold or process the data in the time available.
+      #   A COLUMNAR SERVER   many users querying at once, or several teams writing.
+      #   KUBERNETES          many services to run, and a team to run Kubernetes itself.
+      #   A FEATURE STORE     several machine-learning models sharing features online and offline.
+      #   SELF-SERVICE        more teams asking for data than the data team can serve.
+      # For each, the cost of adopting it early, said in money and in people. This is the episode
+      # an interviewer is testing for when they ask "why not Spark?".
+      - n: "60"
+        slug: what-you-left-out
+        title: "What You Left Out — Streaming, Spark, Kubernetes, and the Signal That Says You Need Each"
+        hands_on: ["koan:choose", "koan:predict"]
+        status: planned
+        data:
+          source: [northwind_co_l, northwind_co_changes_s]
+          tables: ["Orders", "Order Details", "event_log"]
+          fit: good
+          reason: >-
+            The signals are argued from measured sizes rather than slogans: Company L is a million
+            orders, built on DuckDB in about two minutes in 250 MB, which is still one machine's
+            work; the change log averages about 68 events a day at S, which no one needs to act on
+            within minutes. Both built on DuckDB.
+      # COVER: the data engineering system design interview, done properly once.
+      # THE FORMAT: 45 minutes, a vague prompt, a whiteboard. What is being graded: asking the
+      # requirement questions of Series 1 · 05 first, putting numbers on them, choosing stages
+      # and saying why, naming failure modes and what the design does about each, and knowing the
+      # limits of your own design.
+      # WORKED IN FULL with the platform the reader built: "orders from the shop database to a
+      # daily revenue dashboard". Then two more prompts answered more briefly — events from a web
+      # shop counted within minutes, and a finance reconciliation that must be exact — each
+      # showing which parts of the platform change and which do not.
+      - n: "65"
+        slug: system-design-interview
+        title: "The System Design Interview — Designing a Data Platform Out Loud, With the One You Built"
+        hands_on: ["koan:choose", "koan:capture"]
+        status: planned
+        data:
+          source: none
+          fit: good
+          reason: >-
+            An interview is answered on a whiteboard, not on data. The figures quoted are the ones
+            measured in the earlier episodes of this series.
+      # COVER: the whole platform, run for 90 days and handed over. The learner delivers:
+      #   - the four sources ingested into an append-only raw layer;
+      #   - the warehouse and the dbt project, one revenue definition;
+      #   - checks at the door, after staging and on the marts, each with its severity;
+      #   - access by layer and one deletion request carried through every layer;
+      #   - a cube and a dashboard, refreshed only after the checks pass;
+      #   - the nightly run in Rundeck, the morning report, and a runbook.
+      # THE GRADE: replay days 1 to 90 night by night. Every morning the dashboard's revenue
+      # reconciles with the source's; day 45 is stopped and named; a second run of any night
+      # changes nothing; and a rebuild of the whole raw layer from what arrived gives the same
+      # marts.
+      - n: "70"
+        slug: project-the-whole-platform
+        title: "Project — The Whole Platform, Run for 90 Days and Reconciled From Source to Dashboard"
+        hands_on: ["koan:reconcile", "koan:rerun", "koan:author", "rundeck"]
+        core: true
+        status: planned
+        tags: ["project"]
+        data:
+          source: [northwind_co_s, northwind_co_changes_s, crm_export_s, northwind_co_files_s, northwind_co_raw_s]
+          tables: ["Orders", "Order Details", "event_log", "crm_customers", "orders_YYYY-MM-DD.csv"]
+          fit: good
+          reason: >-
+            Everything the series used, run together for the 6,142 events over 91 arrival days of
+            the change log, with day 45's bad load as the night that must be stopped and named. All
+            sources built and verified on DuckDB 2026-09-20; Company S also on PostgreSQL.

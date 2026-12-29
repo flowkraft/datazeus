@@ -20,7 +20,9 @@
 #                                                   hierarchies — the five parts, with examples
 #   content/docs/semantic-layer/quickstart.mdx      a working cube on Northwind in five minutes
 # Sample cubes ship with the product (Customer Management, HR, Inventory, Sales Analysis,
-# Sales Warehouse), so Series 2 · 25 reads real ones before Series 2 · 30 queries them.
+# Sales Warehouse). datasets/scripts/academy-cubes.groovy writes the same five on Northwind
+# Company, so Series 2 · 25 reads real ones, on the series' own data, before Series 2 · 30
+# queries them.
 #
 # MDX WAS IN A TITLE HERE AND IS GONE. It is Microsoft SSAS / Mondrian's query language,
 # nothing in this academy uses it, and teaching it would have taught a legacy vendor dialect
@@ -59,7 +61,10 @@ excludes:
   - topic: "Designing the dimensional model — grain, SCD type, star vs snowflake"
     where: "covered in Data Modeling; here you build and query the model"
   - topic: "The pipelines that load it"
-    where: "covered in ETL & Data Pipelines and Analytics Engineering with dbt"
+    where: "covered in ETL & Data Pipelines and Transforming Data with dbt (Analytics Engineering). In this course, Series 1 · 20 loads the star once, by hand, so you see where every column comes from"
+  # ADDED 2026-12-14 with the streaming boundary note at Series 3 · 25.
+  - topic: "Processing a stream — event time, windows, watermarks and state"
+    where: "covered in ETL & Data Pipelines, Series 4. In this course, Series 3 · 25 is the warehouse's side: tables that take new rows every few minutes, and the queries that read them"
   - topic: "Dashboards, metric definitions and delivery to business users"
     where: "covered in BI & Data Visualization"
 
@@ -84,6 +89,8 @@ series:
     level: beginner
     episodes:
       # SOURCE (kimball): The premise of the Toolkit: the reporting schema is a second, differently-shaped copy.
+      # Boundary (2026-12-14): Data Modeling, Series 3 · 00 makes the same split from the MODEL side.
+      # Teach it in full here, from the WORKLOAD side: a reader of this course may never take that one.
       - n: "00"
         slug: oltp-vs-olap
         title: "OLTP vs OLAP — Two Workloads That Need Different Table Designs"
@@ -153,6 +160,9 @@ series:
           reason: "academy-northwind-co-dw-install builds D5-S from Company S: fact_order_line (25,190 lines of the 9,988 orders loaded by the 2024-12-31 02:00 cutoff) with dim_customer, dim_product, dim_date, dim_employee and dim_shipper, so every star join the lesson shows runs on it. Installed and verified on DuckDB 2026-09-20: academy-verify matches all 12 tables against their install. DuckDBDataWarehouseCreator's disconnected fact_sales star is still not a substitute."
         status: planned
       # SOURCE (kimball): FACTS, DIMENSIONS and GRAIN — his vocabulary, applied to a warehouse somebody else built.
+      # Boundary (2026-12-14): Data Modeling, Series 3 · 05 teaches facts, dimensions and grain as a
+      # DESIGN method. Here the same vocabulary is taught in full, for a reader who has not taken it,
+      # by diagnosing a warehouse somebody else built.
       - n: "15"
         slug: facts-dimensions-grain-in-practice
         title: "Facts, Dimensions & Grain in Practice — Reading Someone Else's Warehouse"
@@ -169,6 +179,11 @@ series:
           reason: "academy-northwind-co-dw-install builds D5-S from Company S: four grains side by side: fact_order_line (25,190 lines), fact_order (9,988 orders, Freight once per order), fact_inventory_monthly (4,800 product month-ends, stock semi-additive) and fact_sales_target (488 category-month rows, with no order behind them). Installed and verified on DuckDB 2026-09-20 (academy-verify, all 12 tables)."
         status: planned
       # SOURCE (kimball): The load his method implies: dimensions first, surrogate keys assigned, then facts.
+      # Boundary (2026-12-14): the one load in this course, done by hand — dimensions first, surrogate
+      # keys, then the fact — so a reader who never takes ETL still sees where every column of the star
+      # comes from. The re-run that doubles the count is where this course stops: making a load safe to
+      # re-run, incremental and scheduled is ETL & Data Pipelines, Series 1, and the production star load
+      # is its Series 3 · 05.
       - n: "20"
         slug: loading-the-warehouse
         title: "Loading the Warehouse — From Northwind OLTP to fact_sales"
@@ -182,7 +197,7 @@ series:
           source: northwind_co_s
           tables: ["Customers", "Products", "Categories", "Employees", "Shippers", "Orders", "Order Details"]
           fit: good
-          reason: "Everything the load reads exists: natural keys to map to surrogate keys (CustomerID, ProductID, EmployeeID, ShipVia), a line price already fixed as of the order date in Order Details.UnitPrice, and 10,000 orders so a re-run that duplicates rows is visible in the count. The expected star is D5-S (not built), but the koans can check the learner's load against counts taken straight from these tables."
+          reason: "Everything the load reads exists: natural keys to map to surrogate keys (CustomerID, ProductID, EmployeeID, ShipVia), a line price already fixed as of the order date in Order Details.UnitPrice, and 10,000 orders so a re-run that duplicates rows is visible in the count. The finished star exists as D5-S (academy-northwind-co-dw-install, verified on DuckDB 2026-09-20), so the koans check the learner's load against it as well as against counts taken straight from these tables."
         status: planned
       # SOURCE (kimball): SLICE, DICE, DRILL DOWN and DRILL UP — the analytical moves a star exists to make cheap.
       # ADDED 2026-08-24. THE most repeated conversation anyone who owns a warehouse has, and it
@@ -248,6 +263,9 @@ series:
           reason: "academy-northwind-co-dw-install builds D5-S from Company S: dim_customer leaves Region NULL where the country has none (106 of 121 current customers), a real NULL beside ROLLUP's subtotal NULL, across 21 countries and 8 categories. Installed and verified on DuckDB 2026-09-20 (academy-verify, all 12 tables)."
         status: planned
       # SOURCE (kimball): AGGREGATE FACT TABLES and SHRUNKEN DIMENSIONS — his terms for summary tables done correctly.
+      # KEEP 'Materialized Views' IN THIS EPISODE (2026-12-14): the published Learn SQL lesson Series 2 · 22
+      # (views) tells the reader "We'll meet it in the Data Warehousing course", and this is where a
+      # beginner meets it. Series 2 · 35 and 3 · 05 build on it; they do not replace it.
       - n: "35"
         slug: pre-aggregation
         title: "Pre-Aggregation — Summary Tables and Materialized Views"
@@ -264,6 +282,9 @@ series:
           reason: "academy-northwind-co-dw-install builds D5-S from Company S: 25,190 lines over 60 months and category-month targets in fact_sales_target, across 8 categories, so the learner-built aggregate fact and shrunken dimensions can be checked against the detail. Installed and verified on DuckDB 2026-09-20 (academy-verify, all 12 tables)."
         status: planned
       # SOURCE (kimball): THE DATE DIMENSION doing real work — the attributes he argues for (fiscal periods, holiday flags, day-of-week names).
+      # Boundary (2026-12-14): Data Modeling, Series 3 · 25 DESIGNS the date dimension and its roles.
+      # Here it is USED for the time questions it makes easy; explain its attributes in full, for a
+      # reader who has not taken that course.
       - n: "40"
         slug: date-dimension-in-practice
         title: "Time-Based Analysis — The Date Dimension Doing Real Work"
@@ -495,7 +516,7 @@ series:
       # Databricks" — same word, same curriculum, two unrelated meanings, and until 2026-09-07
       # nothing anywhere told the reader. One sentence here settles it, and this is the right
       # episode for it because this is where the VENDOR sense appears.
-      # PRECEDENT: Analytics Engineering with dbt handles its own name collision deliberately in
+      # PRECEDENT: Transforming Data with dbt (Analytics Engineering) handles its own name collision deliberately in
       # its header, for the same reason — a reader who has to guess which one you meant has
       # already stopped learning.
       #
@@ -518,6 +539,10 @@ series:
           fit: partial
           reason: "D4 writes both file layouts the episode compares, and S has the same file counts as any scale: order_lines/ as 60 monthly Parquet files against order_lines_daily/ as 1,818 daily ones, the same 25,233 rows either way (exported on DuckDB 2026-09-26). db/docker-compose.yml already defines the MinIO service and the one-shot job that publishes an export to the bucket 'academy', with the s3:// and http:// URLs recorded in manifest.json. Partial because none of it has been run against object storage: cold cache against warm, and 60 files against 1,827, are still unmeasured."
         status: planned
+      # Boundary (2026-12-14): three courses meet the semantic layer, each from its own side. Here: what
+      # it is and how a cube declares it. Transforming Data with dbt, Series 3 · 30 writes one metric as
+      # code inside the dbt project; BI & Data Visualization, Series 2 · 40 is the business agreeing what
+      # the metric means. 22 next door compares where the definition can live.
       - n: "20"
         slug: olap-cubes
         title: "The Semantic Layer — Dimensions, Measures and Hierarchies, Declared Once"
@@ -585,10 +610,10 @@ series:
         title: "Reading Cubes Somebody Else Built — Sales, Inventory, Customers and HR"
         hands_on: ["koan:author", "cube"]
         data:
-          source: northwind_tiny
-          tables: ["Customers", "Employees", "Orders", "Products", "vw_sales_detail"]
+          source: [northwind_co_s, northwind_co_dw_s]
+          tables: ["Customers", "Orders", "Order Details", "Products", "Categories", "Suppliers", "Employees", "EmployeeTerritories", "Territories", "Region", "fact_order_line"]
           fit: partial
-          reason: "The five sample cubes the episode reads ship with DataPallas, and they do not all sit on one file: Customers, HR, Inventory and Sales are wired to rbt-sample-northwind-sqlite-4f2 (the SQLite demo - 3 employees, 7 orders, 13 order lines, with Territories, Region and EmployeeTerritories all empty, so the HR territory hierarchy renders blank), and Sales Warehouse to rbt-sample-northwind-duckdb-4f2, whose vw_sales_detail is a 7,937-row synthetic star that shares no keys with the 13 order lines beside it. Reading their definitions works; running them teaches little. academy-cubes.groovy now writes the five counterparts on Northwind Company into config/cubes - Inventory on StockMovements, HR on Employees x EmployeeTerritories x Territories x Region (populated there, three reporting levels), Sales Warehouse on D5-S's fact_order_line and its six dimensions - and leaves config/samples-cubes untouched, as this entry asked. Partial because no verified run of that script against an install is recorded, and because it cannot target ClickHouse — half of what this series runs on — so the cubes a learner reads here are DuckDB-backed whatever the rest of Series 2 does."
+          reason: "The episode reads the academy copies of DataPallas's five sample cubes, which academy-cubes.groovy writes on Northwind Company into config/cubes: Sales (one row per order line), Inventory (one per product, with Categories and Suppliers) and Customers on Company S, HR on Employees x EmployeeTerritories x Territories x Region (populated there), Sales Warehouse on D5-S's fact_order_line and its six dimensions. config/samples-cubes is left untouched. Moved off the shipped samples on 2026-12-11 (owner): those sit on DataPallas's SQLite demo (7 orders, Territories, Region and EmployeeTerritories empty, so the HR hierarchy renders blank) and on a synthetic star that shares no keys with any orders, while the rest of this series runs on Company S and its star. Partial because no verified run of academy-cubes.groovy against an install is recorded, and because it cannot target ClickHouse — half of what this series runs on — so the cubes a learner reads here are DuckDB-backed whatever the rest of Series 2 does."
         status: planned
       # WAS "MDX & Pivot Analysis" until 2026-08-24, and MDX was simply wrong: it is
       # Microsoft SSAS / Mondrian's query language, nothing here uses it, and no current
@@ -609,6 +634,9 @@ series:
           fit: good
           reason: "The double count the generated SQL must be checked for is naturally present: Freight is stored once per order on Orders, so a cube that joins Order Details and sums Freight counts it once per line (orders average about 2.5 lines). The cube's answer and a hand-written query can be compared on 10,000 orders."
         status: planned
+      # Boundary (2026-12-14): Series 1 · 35 introduced summary tables and materialized views, rebuilt in
+      # full. The new step here is keeping them current as new days arrive, and catching where an
+      # incremental view drifts from a full rebuild.
       - n: "35"
         slug: materialized-views
         title: "Materialized Views & Incremental Aggregation — Compute Once, Read Often"
@@ -620,6 +648,9 @@ series:
           fit: good
           reason: "Both halves exist and verify on DuckDB 2026-09-20 (academy-verify): D5-S, and D2's 6,142 events over 91 arrival days to apply on top of it — new orders, ship dates filled in, cancellations, 66 transactions arriving 1–5 days late and 9 delivered twice — so an insert-only incremental view visibly drifts from a full refresh. S is enough, since the koan counts rows scanned per refresh."
         status: planned
+      # Boundary (2026-12-14): Data Modeling, Series 3 · 55 makes the DECISION (a wide table still needs
+      # grain, additivity and history). Here it is MEASURED on the same data; give the decision in short
+      # too, for a reader who has not taken that course.
       - n: "40"
         slug: star-vs-one-big-table
         title: "Star vs One Big Table on Columnar Engines — Measured on the Same Data"
@@ -676,6 +707,9 @@ series:
           fit: good
           reason: "academy-northwind-co-dw-install builds D5-L from Company L: 2,508,372 order lines of 999,114 orders over 60 months (2020–2024), 24 row groups, so plans show pruning as well as join order and rows read (the fact is 1 row group at S). Its star and one-big-table queries answer in 0.2 s on DuckDB (4 threads, 8 GB, 2026-09-26). Installed and verified on DuckDB 2026-09-20 (academy-verify, all 13 tables)."
         status: planned
+      # Boundary (2026-12-14): the third pass at pre-aggregation, each with its own step: Series 1 · 35
+      # rebuilt a summary in full, 2 · 35 kept it current incrementally, and here ClickHouse aggregates
+      # at insert time — which is why a record delivered twice is counted twice.
       - n: "05"
         slug: clickhouse-matviews-and-projections
         title: "Aggregating Materialized Views & Projections — ClickHouse Computing the Total at Insert Time"
@@ -806,6 +840,11 @@ series:
           fit: partial
           reason: "Half the rule is ready: D3's 135-row CRM export installs and verifies as its own schema (DuckDB 2026-09-20), which is the small table to federate. The large one is not. Copying wants D1-S in a second engine, PostgreSQL, and pushdown against a full transfer has not yet been measured in rows moved. S is enough for that count: 25,233 order lines moved in full against the few a pushed-down filter moves."
         status: planned
+      # Boundary (2026-12-14): the stream itself — event time, windows, state, exactly-once — is ETL &
+      # Data Pipelines, Series 4, and is not re-taught here. This episode is the WAREHOUSE's side, taught
+      # in full for a reader who takes only this course: new rows every few minutes instead of one nightly
+      # load, what that does to the tables (many small inserts, records delivered twice, rows that arrive
+      # days late), and a dashboard that is now minutes behind instead of a day.
       - n: "25"
         slug: streaming-ingestion
         title: "Streaming Ingestion — Minutes Behind Instead of a Day"

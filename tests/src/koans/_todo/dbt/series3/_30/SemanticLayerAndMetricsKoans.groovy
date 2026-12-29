@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 3 · 30
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 3 · 30
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * The Semantic Layer & Metrics — One Definition of Revenue, in Code

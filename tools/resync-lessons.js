@@ -104,7 +104,9 @@ const JVM_SIX = (track) => ({
   koan: (n, ep) =>
     `tests/src/koans/groovy/datazeus/${track}/series${n}/_${ep.n}/${pascal(ep.slug)}Koans.groovy`,
 })
-for (const t of ["etlpipelines", "dbt", "datawarehousing", "dataops", "bi"]) {
+// dataquality, datagovernance, dataplatform: added 2026-12-11, Groovy/Spock koans like the five.
+for (const t of ["etlpipelines", "dbt", "datawarehousing", "dataops", "bi",
+                 "dataquality", "datagovernance", "dataplatform"]) {
   CONVENTIONS[t] = JVM_SIX(t)
 }
 CONVENTIONS.ai = {

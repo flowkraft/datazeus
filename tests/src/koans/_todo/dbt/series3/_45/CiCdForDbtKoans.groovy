@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 3 · 45
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 3 · 45
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * CI/CD for dbt — Slim CI, State Comparison and dbt build in a Pipeline

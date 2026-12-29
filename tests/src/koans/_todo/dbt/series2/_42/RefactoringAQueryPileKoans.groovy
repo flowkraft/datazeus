@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 2 · 42
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 2 · 42
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Refactoring a Query Pile — One 200-Line SELECT Into a Layered Model Set

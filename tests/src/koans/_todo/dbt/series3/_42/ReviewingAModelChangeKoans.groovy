@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 3 · 42
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 3 · 42
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Reviewing a Model Change — Reading a Diff That Moves a Number

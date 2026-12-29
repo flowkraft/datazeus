@@ -1,0 +1,523 @@
+# The ordered episode list for Data Governance, Security & Privacy. Field docs live in
+# courses/learnsql/curriculum.yaml. `short` is omitted until an episode has a video.
+#
+# The job this track teaches: for any table, column or number, be able to say what it means and
+# who owns it, where it came from, who can see it, whether any of it is about a person, and when
+# it has to go — and prove each answer with a query, not with a wiki page.
+#
+# ============================================================================
+# WHY THIS TRACK EXISTS
+# ============================================================================
+# THE PIECES ARE TAUGHT ACROSS THE ACADEMY, EACH WHERE ITS MECHANISM LIVES:
+#   DATA MODELING           where personal fields belong, audit columns and soft deletes (Series 2).
+#   ETL & DATA PIPELINES    masking inside a load and a safe copy of production (Series 2).
+#   DATA OPS                GRANT, roles and row-level security in PostgreSQL (Series 2), dropping
+#                           old partitions (Series 3).
+#   BI & DATA VISUALIZATION row-level security inside dashboards (Series 3).
+#   ANALYTICS ENGINEERING   generated docs and the model DAG (dbt, Series 1).
+# NOBODY PUTS THEM TOGETHER INTO THE QUESTIONS PEOPLE ACTUALLY ASK: an auditor ("who can read
+# customer email addresses?"), a customer ("delete everything you hold about me"), a manager
+# ("where does this revenue number come from?"). This track starts from those questions.
+#
+# TWO THINGS PUSH IT UP THE LIST, and the track should say so plainly. REGULATION: GDPR in Europe,
+# CCPA in California and the laws modelled on them give people the right to ask what you hold and
+# to have it deleted, with deadlines. AND AI: every prompt that carries sample rows to a language
+# model is one more copy of the data, going somewhere new.
+#
+# ============================================================================
+# THE THING THAT MAKES GOVERNANCE HARD, SAID ONCE AT THE TOP
+# ============================================================================
+# IT IS NOT WRITING A POLICY. Policies are short, and most of them are sensible.
+#
+# IT IS THAT COPIES MULTIPLY. Every load, export, development copy, star schema, dashboard cache,
+# spreadsheet someone downloaded and prompt sent to a model is another place the same personal
+# data lives. A deletion that reaches only the source table has not been done. A rule that says
+# "email addresses are confidential" is false the day someone exports Customers to a file.
+#
+# SO EVERY ANSWER IN THIS TRACK IS PROVEN WITH A QUERY ACROSS ALL THE COPIES, and
+# `koan:reconcile` is its characteristic exercise: the person is gone from every copy, the masked
+# copy has no personal data left in it, the role sees exactly the rows and columns it should.
+#
+# ⚠ AND THE ONE PLACE TO BE CAREFUL WITH CLAIMS: THIS IS NOT LEGAL ADVICE. Teach the MECHANISMS —
+# an inventory, a purpose for each use, a retention period resolved as of a date, a deletion that
+# reaches every copy, a log of who read what. Name GDPR and CCPA as examples of rules that ask for
+# them, quote them only where the quote is short and exact, and never write a lesson that reads as
+# advice on what a particular law requires of the reader's company. The reader's lawyer or data
+# protection officer owns that; this course owns the machinery. Build Your Own: ERP & CRM takes
+# the same stance on tax.
+#
+# ============================================================================
+# THE DATA — personal data planted on purpose, including where nobody looks
+# ============================================================================
+#   NORTHWIND COMPANY S (northwind_co_s). Its customers are businesses, but each has a named
+#   contact, and the company has staff:
+#     Customers         120, with ContactName, Phone, Email and Address on every one.
+#     Employees         29, with BirthDate, HomePhone, a home Address, Email and CommissionRate
+#                       (pay: not about a customer, still confidential — a second label).
+#     Orders            DeliveryNotes, free text on 526 orders; 212 of them carry a person's name
+#                       or phone number. The personal data a column-by-column plan misses.
+#     WebOrders         ClientIP, the address each of the 2,765 web orders came from (559
+#                       distinct) — personal data under many laws, and nobody's first guess.
+#     CustomerChanges   154 rows of history, 43 of them old and new contact names: a history
+#                       table full of personal data, kept for good reasons.
+#   THE COPIES, each built from it: the raw copy (northwind_co_raw_s), the star
+#   (northwind_co_dw_s, whose dim_customer carries the contact name), the CRM export
+#   (crm_export_s, a second system with its own keys and spellings), the file exports
+#   (northwind_co_files_s).
+# ENGINES: the everyday pair, DuckDB and PostgreSQL. Access control is PostgreSQL's — roles,
+# grants, row-level security, views. DuckDB has no users, and the track says so rather than
+# hiding it: access to a DuckDB file is access to the file, which is itself a governance decision
+# (Series 1 · 30).
+#
+# ============================================================================
+# SKILL FIRST, TOOL SECOND
+# ============================================================================
+# A catalog, labels, owners, retention periods and a deletion log are TABLES the learner builds
+# and queries. The tools that do this at scale — OpenMetadata, DataHub, Amundsen for catalogs;
+# OpenLineage for lineage events — are named where they fit and shown to store the same facts.
+# A reader who has built the tables can adopt any of them; a reader who has only clicked through
+# one cannot tell what it is missing.
+#
+# ============================================================================
+# THE SHAPE OF AN EPISODE — four beats, every time
+# ============================================================================
+#   1. THE QUESTION    who asks, in their own words: the auditor, the customer, the manager, the
+#                      new analyst. Never a definition.
+#   2. THE MECHANISM   the tables, labels, roles or rules that answer it, with the alternatives
+#                      that were rejected and why.
+#   3. THE PROOF       the query that answers the question across every copy. NON-NEGOTIABLE.
+#   4. WHERE IT LEAKS  the copy the mechanism did not reach, and how you would find out.
+#
+# ============================================================================
+# THE RULES THIS TRACK ENFORCES, COLLECTED SO NO EPISODE FORGETS ONE
+# ============================================================================
+#   A GOVERNANCE FACT IS STORED AS DATA — owner, meaning, label, retention period — so a query can
+#     check it. A wiki page cannot be joined to anything. Series 1 · 05.
+#   LABEL ONCE, AT THE COLUMN; every access and retention rule reads the label. Series 1 · 25.
+#   ACCESS IS GIVEN TO A JOB, NEVER TO A PERSON. People change jobs; roles do not. Series 1 · 30.
+#   PSEUDONYMISED DATA IS STILL PERSONAL DATA. Series 1 · 40.
+#   EVERY KIND OF DATA HAS A RETENTION PERIOD, and "as long as the law requires" is still a
+#     period. Series 1 · 45.
+#   A DELETION IS DONE WHEN A QUERY OVER EVERY COPY RETURNS NOTHING. Series 1 · 50.
+#   NO PERSONAL DATA GOES TO A MODEL THAT DOES NOT NEED IT. Series 1 · 60.
+# ANY EPISODE THAT APPEARS TO BREAK ONE OF THESE IS EITHER WRONG OR IS DELIBERATELY SHOWING THE
+# NAIVE VERSION BEFORE FIXING IT, AND MUST SAY WHICH.
+
+course: learn-data-governance
+track: datagovernance
+title: "Data Governance, Security & Privacy"
+
+prerequisites:
+  - course: learn-sql
+    needs: "Series 2"
+    why: >-
+      Views are this track's main tool for showing a role only what it may see, and finding one
+      person across many copies is a set of joins and EXISTS queries. Learn SQL Series 2 teaches
+      both on the same Northwind Company rows this track governs.
+  - course: learn-etl-pipelines
+    needs: "Series 1"
+    why: >-
+      Copies are what make governance hard, and loads are what make copies. You need to have built
+      a load from a source into a target, so that "the same row now lives in two places" is
+      something you did, not something you were told.
+
+excludes:
+  - topic: "GRANT, roles and row-level security as PostgreSQL implements them"
+    where: "covered in Data Ops, Series 2. This track decides who should see what, and proves it with a query; that course is the mechanics"
+  - topic: "Masking inside a load, synthetic rows and a safe copy of production for developers"
+    where: "covered in ETL & Data Pipelines, Series 2. In this course, Series 1 · 50 uses masking only to anonymise rows that must be kept"
+  - topic: "Row-level security inside dashboards and report bursting"
+    where: "covered in BI & Data Visualization, Series 3. This track sets the rule on the data; that course applies it on the page"
+  - topic: "Soft deletes, audit columns and where personal fields belong in a schema"
+    where: "covered in Data Modeling, Series 2. In this course, Series 1 · 50 shows why a soft-deleted row is not a deleted person"
+  - topic: "Dropping old partitions, TTL and disk space"
+    where: "covered in Data Ops, Series 3. This track decides how long each kind of data may be kept; that course frees the disk"
+  - topic: "Encryption, network access, credentials and secrets"
+    where: "covered in Data Ops, Series 1. This track assumes the database is reachable only by the people and jobs that should reach it, and governs what they can do once inside"
+  - topic: "Building with language models — text-to-SQL, embeddings, retrieval"
+    where: "covered in AI for Data. In this course, Series 1 · 60 covers only what data may be sent to a model, and how to keep personal data out of the prompt"
+  - topic: "Legal advice, or what a particular law requires of your company"
+    where: "not covered and never will be. This track teaches the mechanisms such laws ask for; which ones apply to a company belongs to its lawyer or data protection officer"
+
+series:
+  - slug: series1-know-your-data
+    title: Know Your Data — Where It Came From, Who May See It, and When It Must Go
+    tagline: "the questions an auditor, a customer and a manager will ask, answered from the data itself"
+    level: intermediate
+    episodes:
+      # COVER: governance stripped of the committee language. FOUR QUESTIONS, each asked by a
+      # real person, each answered later in this series by a query:
+      #   WHAT IS THIS, AND WHOSE IS IT?   a catalog: meaning and owner (Series 1 · 05).
+      #   WHERE DID THIS NUMBER COME FROM? lineage (Series 1 · 10).
+      #   WHO CAN SEE IT?                  access (Series 1 · 30 and · 35).
+      #   IS IT ABOUT A PERSON, AND WHEN MUST IT GO? privacy and retention (Series 1 · 20 to · 50).
+      # THEN THE SENTENCE THE TRACK HANGS ON: copies multiply. Draw Northwind Company's copies on
+      # screen — the source, the raw copy, the star, the CRM, the daily files — and put one
+      # customer's contact name in every box.
+      # Name DAMA's body of knowledge once as the reference a governance team works from, and
+      # say plainly that this track teaches the parts a data engineer builds, not the whole of it.
+      - n: "00"
+        slug: what-governance-is
+        title: "Data Governance — Four Questions About Your Data, Answered With a Query"
+        hands_on: ["koan:choose", "koan:diagnose"]
+        core: true
+        status: planned
+        tags: ["foundational", "dama-dmbok"]
+        credits:
+          - source: dama-dmbok
+            concept: "Data governance as authority and control over data assets, and the knowledge areas it coordinates — metadata, security, data quality and the data lifecycle"
+        data:
+          source: northwind_co_s
+          tables: ["Customers", "Employees", "Orders.DeliveryNotes", "WebOrders.ClientIP", "Order Details"]
+          fit: good
+          reason: >-
+            Each of the four questions has a real case in Company S: what a NULL ShippedDate means
+            (not recorded on 188 Shipped orders, not yet shipped on 105 Open ones), where a revenue
+            figure comes from (three columns of Order Details), who can read Customers.Email (all
+            120 customers have one), and which data is about a person (contact names, 212 delivery
+            notes with a name or phone number, 2,765 client IP addresses). Measured on DuckDB
+            2026-12-11; Company S is identical on PostgreSQL.
+      # COVER: a data catalog built as TABLES, so it can be queried and kept true:
+      #   WHAT EXISTS      read from information_schema, never typed by hand — so it cannot drift.
+      #   WHAT IT MEANS    a description per table and per column, written where the name cannot
+      #                    carry the meaning. THE EXAMPLE: a NULL ShippedDate means "not recorded"
+      #                    on a Shipped order and "not shipped yet" on an Open one.
+      #   WHO OWNS IT      a person or team per table, the one who answers questions about it.
+      #   HOW FRESH        the last load time, joined in from the load log.
+      # THE CHECK THAT KEEPS IT HONEST: a query listing every column with no description and every
+      # table with no owner. A catalog nobody can query for its own gaps goes stale in a quarter.
+      # Then the tools, named once — OpenMetadata, DataHub, Amundsen, dbt docs — each storing
+      # these same facts behind a search box.
+      - n: "05"
+        slug: data-catalog
+        title: "A Data Catalog — What Each Table Means, Who Owns It, and Which Columns Nobody Has Described"
+        hands_on: ["koan:author", "koan:complete"]
+        core: true
+        status: planned
+        data:
+          source: northwind_co_s
+          tables: ["Orders", "Orders.ShippedDate", "Invoices", "Customers"]
+          fit: good
+          reason: >-
+            A catalog needs a schema worth describing: Company S has 19 tables, and columns whose
+            meaning the name cannot carry — a NULL ShippedDate means "not recorded" on 188 Shipped
+            orders and "not shipped yet" on 105 Open ones, and Invoices keeps Amount and Freight in
+            separate columns, so "invoiced revenue" needs a written definition. Built from
+            information_schema plus the learner's own descriptions and owners, the same on DuckDB
+            and PostgreSQL. Measured 2026-12-11.
+      # COVER: lineage, BACKWARDS — "where did this number come from?" — at two depths:
+      #   TABLE LEVEL    the dashboard reads the star, the star was built from the source.
+      #   COLUMN LEVEL   revenue is UnitPrice × Quantity × (1 − Discount) from Order Details, on
+      #                  the order lines loaded before the 2024-12-31 cutoff — which is why the
+      #                  star has slightly fewer lines than the source, and lineage is what explains it.
+      # HOW LINEAGE IS COLLECTED, and what each way misses: parsed from the SQL that built the
+      # tables, emitted by the job that ran it (OpenLineage), or drawn by dbt from ref(). A
+      # hand-drawn diagram is lineage as of the day it was drawn.
+      # THE PROOF: one figure on a dashboard traced to the exact source rows, and the totals agree.
+      - n: "10"
+        slug: lineage
+        title: "Lineage — Where a Number on a Dashboard Came From, Back to the Source Rows"
+        hands_on: ["koan:diagnose", "koan:complete"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_s, northwind_co_dw_s]
+          tables: ["fact_order_line", "dim_product", "Order Details", "Orders"]
+          fit: good
+          reason: >-
+            The star is built FROM Company S, so every figure in it has source rows to trace back
+            to, and the trace has a twist worth teaching: fact_order_line holds 25,190 lines of the
+            9,988 orders loaded by the 2024-12-31 02:00 cutoff, against 25,233 lines in the source.
+            Lineage is what explains the difference. Star installed and verified on DuckDB
+            2026-09-20.
+      # COVER: lineage FORWARDS — "if I change this column, what breaks?" — asked before the
+      # change, not after. THE CASE: the support team wants Customers.ContactName split into
+      # first and last name. Find every table, view, export and report that reads it: the star's
+      # dim_customer copies it, the CRM export has its own spelling of it, the daily files do not
+      # carry it at all. Each answer changes the migration plan.
+      # Connect it to deprecation: a column marked deprecated in the catalog, with a date and the
+      # list of consumers still reading it. This is the question Data Quality & Observability's
+      # contract changes need answered.
+      - n: "15"
+        slug: impact-analysis
+        title: "Impact Analysis — Everything That Reads a Column, Found Before You Change It"
+        hands_on: ["koan:predict", "koan:diagnose"]
+        status: planned
+        data:
+          source: [northwind_co_s, northwind_co_dw_s, crm_export_s]
+          tables: ["Customers.ContactName", "dim_customer", "crm_customers"]
+          fit: good
+          reason: >-
+            One column with consumers in three places: Customers.ContactName is copied into the
+            star's dim_customer (overwritten in place, type 1) and kept by the CRM export under its
+            own key and spelling, while CustomerChanges holds 43 earlier contact names. Star and
+            CRM export installed and verified on DuckDB 2026-09-20.
+      # COVER: finding personal data — the inventory every later episode stands on.
+      # THREE WAYS TO FIND IT, and what each misses:
+      #   BY NAME      columns called Email, Phone, BirthDate. Finds the obvious, misses the rest.
+      #   BY CONTENT   patterns in the values — phone numbers, e-mail addresses, IP addresses —
+      #                sampled from every text column. Finds DeliveryNotes: 212 of 526 notes carry
+      #                a name or a phone number, in a column whose name says nothing.
+      #   BY MEANING   a person reading the schema: ClientIP identifies a household or an office;
+      #                CustomerChanges is history full of names.
+      # THE KINDS, said plainly: data that names someone directly (a name, an e-mail), data that
+      # points at someone in combination (a city, a job title), and the special categories some
+      # laws protect more (health, religion — Northwind has none, say so and say why it matters).
+      # The output is a table: one row per column, with what was found and how.
+      - n: "20"
+        slug: finding-personal-data
+        title: "Finding Personal Data — the Obvious Columns, and the Free Text Where Names and Phone Numbers Hide"
+        hands_on: ["koan:diagnose", "koan:capture"]
+        core: true
+        status: planned
+        data:
+          source: northwind_co_s
+          tables: ["Customers", "Employees", "Orders.DeliveryNotes", "WebOrders.ClientIP", "CustomerChanges"]
+          fit: good
+          reason: >-
+            Planted on purpose, obvious and hidden. Obvious: ContactName, Phone, Email and Address
+            on all 120 customers; BirthDate, HomePhone, Address and Email on all 29 employees.
+            Hidden: DeliveryNotes on 526 orders, 212 of them with a person's name or phone number;
+            ClientIP on all 2,765 web orders (559 addresses); 43 contact names in CustomerChanges.
+            Measured on DuckDB 2026-12-11; Company S is identical on PostgreSQL.
+      # COVER: labels — classify every column ONCE, and let every rule read the label instead of
+      # listing columns. A small set that people will actually use: PUBLIC, INTERNAL,
+      # CONFIDENTIAL, PERSONAL, and PERSONAL-SENSITIVE.
+      # THE CASES THAT TEACH IT: Customers.CompanyName is a business name, ContactName is a
+      # person, Email is both (a role address or a person's). Employees.CommissionRate is
+      # CONFIDENTIAL without being about a customer — which is why personal and confidential are
+      # two labels, not one.
+      # THEN THE PAYOFF: a view, a grant or a retention rule generated from the labels. Add a new
+      # personal column, label it, and every rule covers it without being edited. And the gap
+      # check: any column with no label is a failure, not a default.
+      - n: "25"
+        slug: labels-and-classification
+        title: "Labels — Classify Each Column Once, So Every Access and Retention Rule Can Read It"
+        hands_on: ["koan:complete", "koan:author"]
+        core: true
+        status: planned
+        data:
+          source: northwind_co_s
+          tables: ["Customers", "Employees", "Employees.CommissionRate", "Orders"]
+          fit: good
+          reason: >-
+            Nineteen tables to label column by column, with labels that differ inside one table:
+            CompanyName is a business, ContactName a person, Email either; and
+            Employees.CommissionRate, filled for all 29 employees, is confidential pay data without
+            being about a customer. Measured on DuckDB 2026-12-11.
+      # COVER: who may see what, decided by JOB and enforced by the database.
+      # ROLES FOR JOBS: sales rep, sales manager, finance, support, the nightly load. Never a
+      # grant to a person — people change jobs, and a grant to a person outlives the job.
+      # THREE LEVELS, and the rule for each:
+      #   TABLES    finance reads Invoices; a sales rep does not.
+      #   COLUMNS   support sees a customer's phone number; analysts see the customer without it,
+      #             through a view built from the labels of Series 1 · 25.
+      #   ROWS      a rep sees the orders they took. Nine employees take orders and a customer
+      #             orders from four of them on average, so "their orders" and "their customers"
+      #             are different rules — choosing between them is the lesson.
+      # AND DUCKDB, SAID PLAINLY: it has no users. Whoever can read the file reads everything in
+      # it, so the governance decision is who gets the file — and an extract for a team is a copy
+      # that must be on the inventory.
+      - n: "30"
+        slug: who-may-see-what
+        title: "Who May See What — Roles by Job, Hidden Columns, and Rows Limited to Each Rep's Orders"
+        hands_on: ["koan:predict", "koan:complete"]
+        core: true
+        status: planned
+        data:
+          source: northwind_co_s
+          tables: ["Orders.EmployeeID", "Employees", "Customers", "Invoices"]
+          fit: good
+          reason: >-
+            Row rules by job are real here: 9 of the 29 employees take orders, and a customer has
+            orders from between 1 and 9 of them (4.4 on average), so "a rep sees their own orders"
+            and "a rep sees their own customers" give different rows. Access control runs on
+            PostgreSQL (roles, grants, row-level security, views); DuckDB has no users, so there the
+            rule is who receives the file. Company S is identical on both; measured on DuckDB
+            2026-12-11.
+      # COVER: THE AUDITOR'S QUESTION, answered by a query instead of a spreadsheet: "who can
+      # read customer e-mail addresses?" Read PostgreSQL's own catalog — table privileges, column
+      # privileges, role membership, row-level policies — and join it to the labels: every role
+      # and every login that can read a PERSONAL column, and through which grant.
+      # THE FINDINGS A REAL REVIEW TURNS UP, each planted in the learner's own setup: a role
+      # granted for a project that ended, a person granted directly instead of through a role, a
+      # view that exposes a column its base table hides, the load job's role able to read
+      # everything. Then the review as a habit: run it monthly, store the result, and diff it.
+      - n: "35"
+        slug: access-review
+        title: "The Access Review — the Query That Lists Everyone Who Can Read a Personal Column"
+        hands_on: ["koan:capture", "koan:diagnose"]
+        status: planned
+        data:
+          source: northwind_co_s
+          tables: ["Customers.Email", "Customers.Phone", "Employees.HomePhone", "Employees.BirthDate"]
+          fit: good
+          reason: >-
+            The personal columns under review come from Company S; the grants being reviewed are
+            the roles the learner created in Series 1 · 30, read from PostgreSQL's own catalog
+            (table and column privileges, role membership, row-level policies). The planted
+            findings are the learner's own setup, not the dataset's. Company S installed and
+            verified on PostgreSQL and DuckDB.
+      # COVER: pseudonymised is not anonymous, shown with Northwind's own rows.
+      # HASHING AN ID DOES NOT HIDE IT: a hash of CustomerID is the same in every table, so it
+      # still joins Orders, WebOrders and CustomerChanges back together; and there are only 120
+      # customers, so a list of 120 hashes is reversed in a second.
+      # COMBINATIONS POINT AT ONE PERSON: 25 of the 120 customers are the only one in their city,
+      # so an export with City, Country and Segment and no name still identifies the contact.
+      # THE MEASURE: the smallest group that shares the same combination. Generalise (city to
+      # country) until no group is smaller than k, and show what the report loses.
+      # The honest limit: k-anonymity is a minimum, not a guarantee — a group of five who all have
+      # the same value has hidden nothing. Say it, name the stronger ideas, do not teach them.
+      - n: "40"
+        slug: pseudonymised-is-not-anonymous
+        title: "Pseudonymised Is Not Anonymous — Why a Hashed ID and a City Still Point at One Person"
+        hands_on: ["koan:predict", "koan:diagnose"]
+        status: planned
+        tags: ["sweeney-kanonymity"]
+        credits:
+          - source: sweeney-kanonymity
+            concept: "k-anonymity and quasi-identifiers: a record is protected only if at least k records share its combination of identifying values"
+        data:
+          source: northwind_co_s
+          tables: ["Customers.City", "Customers.Country", "Customers.Segment", "Customers.CustomerID"]
+          fit: good
+          reason: >-
+            Re-identification is measurable on these rows: 25 of the 120 customers are the only one
+            in their city, so an export that keeps City and Country still points at one contact;
+            by country alone the smallest group is 2. CustomerID recurs in Orders, WebOrders and
+            CustomerChanges, so a hash of it joins them back together. Measured on DuckDB
+            2026-12-11.
+      # COVER: retention — how long each kind of data is kept — as DATA, not as a document.
+      # A RULES TABLE: label or table, the date column it is measured from, the period, the
+      # action at the end (delete, anonymise, archive). Examples the lesson uses, and says are
+      # examples: client IP addresses for months, invoices for years because accounting rules
+      # require it, delivery notes until the order is settled. The periods belong to the
+      # learner's policy, never to a claim about a law.
+      # THE ENFORCEMENT JOB: resolves every rule as of today, acts, logs what it did — and is
+      # safe to run twice. Run it on the source AND on the raw copy, because the raw copy is the
+      # same rows living longer.
+      # THE EXCEPTION: a legal hold that pauses the rule for named records, and why it is a row in
+      # a table rather than a comment in the job.
+      - n: "45"
+        slug: retention
+        title: "Retention — How Long Each Kind of Data Is Kept, and the Job That Enforces It"
+        hands_on: ["koan:complete", "koan:rerun"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_s, northwind_co_raw_s]
+          tables: ["WebOrders.ClientIP", "WebOrders.ReceivedAt", "Invoices.InvoiceDate", "Orders.DeliveryNotes"]
+          fit: good
+          reason: >-
+            Each kind has a date to measure its age from: WebOrders.ReceivedAt for 2,765 client IP
+            addresses, Invoices.InvoiceDate for 9,532 invoices from 2020-01-04 to 2024-12-29,
+            OrderDate for delivery notes. The raw copy is a second home for the same rows, so the
+            job runs on both and must be safe to run twice. The periods are the learner's policy,
+            not facts about any law. Company S measured on DuckDB 2026-12-11; raw copy verified on
+            DuckDB 2026-09-20.
+      # COVER: THE CUSTOMER'S QUESTION — "delete everything you hold about me" — for one
+      # customer's contact, end to end.
+      # FIND THEM EVERYWHERE: Customers; CustomerChanges (their old names); DeliveryNotes (their
+      # name in free text); the raw copy; the star's dim_customer; the CRM export under its own
+      # key and its own spelling, which is a matching problem, not a lookup.
+      # DELETE OR ANONYMISE: invoices must be kept for years, so the person is removed from them
+      # in place rather than the invoice deleted. A soft-deleted row is not a deleted person — the
+      # name is still in it.
+      # THE COPIES A QUERY CANNOT REACH: files already sent, backups. Backups expire on their own
+      # schedule; a log of deletions is re-applied after any restore, and that log is a table.
+      # THE PROOF: one query over every reachable copy returns nothing for that person.
+      - n: "50"
+        slug: deletion-request
+        title: "A Deletion Request — Finding One Person in Every Copy, and Proving They Are Gone"
+        hands_on: ["koan:reconcile", "koan:diagnose"]
+        core: true
+        status: planned
+        data:
+          source: [northwind_co_s, northwind_co_raw_s, northwind_co_dw_s, crm_export_s, northwind_co_files_s]
+          tables: ["Customers", "CustomerChanges", "Orders.DeliveryNotes", "dim_customer", "crm_customers", "Invoices"]
+          fit: partial
+          reason: >-
+            One contact really is in many places: Customers, CustomerChanges (43 earlier contact
+            names), DeliveryNotes free text, the raw copy, the star's dim_customer and the CRM
+            export under its own key and spelling; Invoices must be kept, so they are anonymised
+            in place. Star, raw copy and CRM export verified on DuckDB 2026-09-20. Partial: the
+            file exports stand in for copies a query cannot reach, and no dataset carries a
+            deletion log or a backup to restore from yet; the lesson builds the log itself.
+      # COVER: the audit log — answering "who read the personal data, and when?" six months
+      # later, which is the question asked after a leak.
+      # WHAT TO LOG: reads of PERSONAL columns, by whom, through which role, when — not every
+      # query, which buries the answer. PostgreSQL logs statements; the pgaudit extension logs by
+      # object; both are shown, with what each costs in disk and noise.
+      # WHERE THE LOG LIVES: somewhere the people it watches cannot edit, kept for its own
+      # retention period from Series 1 · 45.
+      # THE PROOF: the learner reads three personal columns as two different roles, then answers
+      # the auditor's question from the log alone.
+      - n: "55"
+        slug: audit-log
+        title: "Audit Logs — Who Read the Personal Data, Answered Six Months Later"
+        hands_on: ["koan:capture", "koan:diagnose"]
+        status: planned
+        data:
+          source: northwind_co_s
+          tables: ["Customers.Email", "Customers.Phone", "Employees.HomePhone"]
+          fit: partial
+          reason: >-
+            The personal columns to watch are in Company S, and the log is produced by the
+            learner's own reads during the lesson, on PostgreSQL. Partial: statement logging works
+            on any PostgreSQL; whether the pgaudit extension is available in the PostgreSQL
+            DataPallas ships has not been checked yet.
+      # COVER: data and AI — what may be sent to a model. The rule is old; the copy is new.
+      # WHERE ROWS TRAVEL: text-to-SQL prompts with sample rows, a question answered over
+      # delivery notes, a "summarise this customer" button. Each sends data to a model, often
+      # outside the company. Five sample rows of Orders can carry a contact's name and phone
+      # number in DeliveryNotes.
+      # THE MECHANISMS, built from the labels of Series 1 · 25: schema-only prompts where they are
+      # enough; samples drawn through the same masked views a role sees; a filter that refuses
+      # PERSONAL columns unless the purpose needs them; and a log of what was sent, which is the
+      # audit log of Series 1 · 55 with one more reader.
+      # Say plainly what this episode does not cover — building with models is AI for Data's
+      # subject — and that whether a provider may process personal data is a contract question
+      # the reader's company answers, not this course.
+      - n: "60"
+        slug: data-and-ai
+        title: "Data and AI — What May Be Sent to a Model, and Keeping Personal Data Out of the Prompt"
+        hands_on: ["koan:choose", "koan:diagnose"]
+        core: true
+        status: planned
+        data:
+          source: northwind_co_s
+          tables: ["Orders.DeliveryNotes", "Customers", "WebOrders.Payload"]
+          fit: good
+          reason: >-
+            Sample rows are where personal data slips into a prompt, and Company S has the case:
+            212 of the 526 delivery notes carry a person's name or phone number, in a column whose
+            name says nothing about it. The masked views and labels from earlier in the series
+            work against the same columns. Measured on DuckDB 2026-12-11.
+      # COVER: the series applied to Northwind Company as one deliverable:
+      #   - a catalog with meanings and owners, and the query that lists its gaps;
+      #   - lineage from one dashboard figure back to its source rows;
+      #   - a label on every column, and the personal-data inventory behind them;
+      #   - roles by job on PostgreSQL, a masked view per role, a row rule for reps;
+      #   - the access review, stored and run twice;
+      #   - retention rules as a table, and the job that enforces them;
+      #   - one deletion request carried out across every copy.
+      # THE GRADE: the access review lists exactly the expected roles for every personal column,
+      # and a single query over the source, the raw copy, the star and the CRM export returns
+      # nothing for the deleted person — while the invoices that must be kept are still there
+      # and still add up.
+      - n: "65"
+        slug: project-govern-northwind
+        title: "Project — Govern Northwind Company: a Catalog, Labels, Roles, and a Deletion That Reaches Every Copy"
+        hands_on: ["koan:author", "koan:reconcile"]
+        core: true
+        status: planned
+        tags: ["project"]
+        data:
+          source: [northwind_co_s, northwind_co_raw_s, northwind_co_dw_s, crm_export_s]
+          tables: ["Customers", "CustomerChanges", "dim_customer", "crm_customers", "Invoices", "Orders.DeliveryNotes"]
+          fit: partial
+          reason: >-
+            Every copy the series used, governed at once. The deletion grade runs over four
+            schemas and the access grade on PostgreSQL, with the learner's own roles. Partial: the
+            raw copy, the star and the CRM export are verified on DuckDB (2026-09-20) but not yet
+            on PostgreSQL, so on PostgreSQL the project starts from Company S alone until they are.

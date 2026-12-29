@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 3 · 40
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 3 · 40
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Testing Strategy — Unit Tests, Contracts and Quality at Scale

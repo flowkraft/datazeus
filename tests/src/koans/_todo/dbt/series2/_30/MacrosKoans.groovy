@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 2 · 30
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 2 · 30
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Macros & dbt_utils — Reusable SQL Logic

@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 2 · 15
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 2 · 15
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Incremental Models — Build Only the New Orders

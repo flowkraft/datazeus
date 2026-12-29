@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 1 · 10
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 1 · 10
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * dbt run, build & compile — The Everyday Loop

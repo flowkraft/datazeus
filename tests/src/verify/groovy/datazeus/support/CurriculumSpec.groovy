@@ -440,6 +440,12 @@ class CurriculumSpec extends Specification {
         dataops:         { String h -> koan(h) || h in SURFACES || h == "eyes" },
         bi:              { String h -> koan(h) || h in SURFACES || h == "eyes" },
         ai:              { String h -> koan(h) || h in SURFACES || h == "eyes" },
+        // Added 2026-12-11: Data Quality & Observability, Data Governance, Security & Privacy,
+        // and the Build Your Own: Data Platform capstone. They build on the pipeline tracks and
+        // are practised the same way, with the same koans and surfaces.
+        dataquality:     { String h -> koan(h) || h in SURFACES || h == "eyes" },
+        datagovernance:  { String h -> koan(h) || h in SURFACES || h == "eyes" },
+        dataplatform:    { String h -> koan(h) || h in SURFACES || h == "eyes" },
     ]
 
     @Unroll
@@ -516,7 +522,8 @@ class CurriculumSpec extends Specification {
      * CurriculumData). Separate from Data Modeling's `dataset` role tag above. Every dataset built
      * from Northwind Company names its scale; `northwind_tiny` is the classic file DataPallas ships.
      */
-    static final List<String> DATA_TRACKS = ["learnsql", "datamodeling", "datawarehousing", "etlpipelines", "dbt"]
+    static final List<String> DATA_TRACKS = ["learnsql", "datamodeling", "datawarehousing", "etlpipelines", "dbt",
+                                             "dataquality", "datagovernance", "dataplatform"]
     static final List<String> DATA_SOURCES = ["northwind_tiny", "northwind_co_s", "northwind_co_m", "northwind_co_l",
                                               "northwind_co_changes_s", "northwind_co_changes_m", "northwind_co_changes_l",
                                               "crm_export_s", "crm_export_m", "crm_export_l",

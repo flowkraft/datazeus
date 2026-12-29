@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 2 · 05
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 2 · 05
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Singular & Custom Tests — Assert the Business Rule, Not Just the Column

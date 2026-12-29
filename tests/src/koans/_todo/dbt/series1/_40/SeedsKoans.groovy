@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 1 · 40
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 1 · 40
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Seeds — Version-Controlled CSV Reference Data

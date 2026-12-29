@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 3 · 50
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 3 · 50
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * dbt Mesh & Multi-Project — When One Repo Stops Scaling

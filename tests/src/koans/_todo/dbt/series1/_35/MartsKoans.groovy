@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 1 · 35
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 1 · 35
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Marts — Build dim_customer and fct_sales on Top of Staging

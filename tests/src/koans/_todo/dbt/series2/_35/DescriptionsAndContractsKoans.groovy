@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 2 · 35
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 2 · 35
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Descriptions & Contracts — Documentation People Actually Trust

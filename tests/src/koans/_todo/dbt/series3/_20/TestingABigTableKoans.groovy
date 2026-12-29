@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 3 · 20
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 3 · 20
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Testing a Big Table — Why unique Stops Being Free, and What to Assert Instead

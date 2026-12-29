@@ -74,7 +74,8 @@ import java.nio.file.StandardCopyOption
  * TO CHANGE A DECISION ON PURPOSE: edit part 1, with the new reason, in the same commit as the
  * curriculum. This file is the record; the curriculum follows it.
  *
- * Scope: the five data courses (learnsql, datamodeling, datawarehousing, etlpipelines, dbt).
+ * Scope: the five data courses (learnsql, datamodeling, datawarehousing, etlpipelines, dbt), and
+ * since 2026-12-11 the three built on them (dataquality, datagovernance, dataplatform).
  */
 class DatasetsSpec extends Specification {
 
@@ -82,7 +83,10 @@ class DatasetsSpec extends Specification {
     //  1. THE DECISIONS
     // ════════════════════════════════════════════════════════════════════════════════════════
 
-    static final List<String> TRACKS = ["learnsql", "datamodeling", "datawarehousing", "etlpipelines", "dbt"]
+    // dataquality, datagovernance and dataplatform joined 2026-12-11. They run on Northwind Company
+    // and the everyday pair, and quote the change log's figures, so every check here holds them too.
+    static final List<String> TRACKS = ["learnsql", "datamodeling", "datawarehousing", "etlpipelines", "dbt",
+                                        "dataquality", "datagovernance", "dataplatform"]
 
     /**
      * Series that run on classic Northwind, and nothing else.
@@ -114,15 +118,13 @@ class DatasetsSpec extends Specification {
      * Single episodes OUTSIDE those series that may open the classic file, the exact sources they
      * may use from it, and why. Anything else outside CLASSIC_SERIES is Northwind Company only.
      */
-    static final Map<String, Map> CLASSIC_EPISODES = [
-        "datawarehousing/series2 · 25": [sources: ["northwind_tiny"], why:
-            "TEMPORARY. The five sample cubes this episode reads ship with DataPallas on the classic file. " +
-            "The plan is academy copies of those cubes on Northwind Company; when they exist, switch the " +
-            "episode to them and delete this entry."],
-    ]
+    static final Map<String, Map> CLASSIC_EPISODES = [:]
     // "datamodeling/series3 · 25" and "· 30" were excused here until 2026-12-29: they judged the random star in
     // the classic file as "a star somebody else built". They now judge their_star, which the lesson builds in
     // plain sight from Northwind Company S on PostgreSQL (owner, 2026-12-29; curriculum.yaml, Series 3).
+    // "datawarehousing/series2 · 25" was excused here until 2026-12-11, for the five sample cubes
+    // that ship on the classic file. It now reads their academy copies on Northwind Company
+    // (datasets/scripts/academy-cubes.groovy), as this entry planned.
 
     /**
      * TEMPORARY. Test code written for a series BEFORE the series moved to Northwind Company, and

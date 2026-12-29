@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 3 · 05
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 3 · 05
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Materializations on ClickHouse — MergeTree Tables and the View That Is Not Free

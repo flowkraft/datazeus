@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 2 · 00
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 2 · 00
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Built-in Tests — not_null, unique, relationships, accepted_values

@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 1 · 15
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 1 · 15
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Project Anatomy — profiles.yml, dbt_project.yml and the models Folder

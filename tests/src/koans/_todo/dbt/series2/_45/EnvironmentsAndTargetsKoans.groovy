@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 2 · 45
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 2 · 45
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Environments & Targets — dev vs prod, and Multiple Warehouses

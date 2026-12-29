@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 1 · 47
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 1 · 47
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * The Project in Git — What Belongs in the Repo, and What Must Never

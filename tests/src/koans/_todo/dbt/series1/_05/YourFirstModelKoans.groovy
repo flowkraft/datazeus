@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 1 · 05
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 1 · 05
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Your First Model — A SELECT That Becomes a View (stg_orders)

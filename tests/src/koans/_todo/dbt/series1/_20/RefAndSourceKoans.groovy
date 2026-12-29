@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 1 · 20
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 1 · 20
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * ref() & source() — How dbt Works Out What to Build First

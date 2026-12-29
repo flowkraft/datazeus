@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 2 · 10
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 2 · 10
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Sources & Freshness — Declare Raw Tables and Catch a Stale Feed

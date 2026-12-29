@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 3 · 10
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 3 · 10
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Incremental Without UPDATE — Replacing a Partition Instead of Editing Rows

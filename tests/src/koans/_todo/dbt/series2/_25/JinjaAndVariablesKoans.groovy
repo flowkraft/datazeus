@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 2 · 25
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 2 · 25
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Jinja & Variables — DRY SQL That's Still Readable

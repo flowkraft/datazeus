@@ -5,7 +5,7 @@ import spock.lang.Stepwise
 
 /**
  * ╔══════════════════════════════════════════════════════════════════════════╗
- * ║  KOANS — Analytics Engineering with dbt · Series 1 · 50
+ * ║  KOANS — Transforming Data with dbt (Analytics Engineering) · Series 1 · 50
  * ╚══════════════════════════════════════════════════════════════════════════╝
  *
  * Project — Raw Northwind to a Mart You Can Query
