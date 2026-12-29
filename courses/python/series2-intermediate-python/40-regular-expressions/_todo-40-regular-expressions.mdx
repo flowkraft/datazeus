@@ -1,0 +1,173 @@
+---
+title: "Regular Expressions — Finding Patterns in Text Without Writing a Parser"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series2-intermediate-python"
+order: 40
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: pull numbers out of text that a person typed (a product's pack size, a phone number in a
+    delivery note) with a pattern, and know when the pattern found nothing.
+    TEACHES, in this order: re.search and the match object; groups, and turning them into numbers;
+    a match that finds nothing returns None, and the if that comes before .group(); named groups;
+    re.findall for every match; re.match against re.search against re.fullmatch; re.sub to remove
+    what you do not want; raw strings r"..." and why "\b" without the r is a different character;
+    the dot matches anything, \. matches a dot; re.compile once, used many times.
+    BUILDS ON: the strings episode (str methods, and split, which this replaces when the text has
+    no fixed separator), the conditionals episode (None is falsy), the comprehensions episode.
+    LEAVES OUT: pandas .str.contains, .str.extract and whitespace trimming (the text cleaning
+    episode in Python for Data takes them, on the same Company S columns); lookarounds;
+    validating e-mail addresses or URLs; HTML (use a parser); the regex module from PyPI.
+
+    THE PLAN:
+      1. The Products column QuantityPerUnit says how a case is packed: "24 - 250 g pkgs.".
+         split(" - ") works on that one and breaks on "10 boxes x 20 bags". A pattern says what
+         to look for instead: (\d+) - (\d+) (g|kg|ml|oz).
+      2. Groups: on "24 - 250 g pkgs." group(1) is "24", group(2) is "250", group(3) is "g". They
+         are text; int() each, and 24 x 250 = 6000 g in a case.
+      3. Run the pattern over the ten pack strings: 6 match, 4 do not. '36 boxes' gives None, and
+         None.group(1) is the AttributeError the learner will meet first. The if comes before the
+         .group(). Say what the 4 have in common: no weight in them, so "no match" is the right
+         answer, not a bug in the pattern.
+      4. Named groups, (?P<count>...), and groupdict(), so the code says count, size and unit.
+         Then findall on "10 boxes x 20 bags": every number, ['10', '20'].
+      5. Phones inside delivery notes. re.match only looks at the start of the text, so on the six
+         notes it finds 0; re.search finds 2. findall pulls the time out of "Loading bay closes at
+         15:00.". Then fullmatch for a whole value: a German postal code is five digits, and
+         re.match(r"\d{5}", "935941") is still a match, fullmatch is not.
+      6. Cleaning a phone to digits: "+353-8561630".replace(r"\D", "") changes nothing, because
+         str.replace looks for the two characters backslash and D. re.sub(r"\D", "", ...) gives
+         "3538561630". re.sub on a missing phone (None) raises TypeError.
+      7. Backslashes: "\bkg\b" without the r finds "kg" in 0 of the ten pack strings and Python
+         says nothing, because \b in a normal string is the backspace character. r"\bkg\b" finds 2.
+         "\d" in a normal string still works, with a SyntaxWarning. Write every pattern as r"...".
+      8. The dot: r"pkg." matches 3 pack strings, because "pkgs" fits it too; r"pkg\." matches
+         only "5 kg pkg.". re.compile(PACK) once at the top of the script.
+
+    THE DATA — WHICH, AND HOW. Literals typed into the code from Company S.
+    The ten pack strings are every distinct value of Products.QuantityPerUnit (80 products), so the
+    koan covers each shape once:
+        PACKS = ["10 - 500 g pkgs.", "10 boxes x 20 bags", "12 - 200 ml jars",
+                 "12 - 550 ml bottles", "20 - 1 kg tins", "24 - 12 oz bottles",
+                 "24 - 250 g pkgs.", "36 boxes", "48 pieces", "5 kg pkg."]
+    Six delivery notes, from Orders.DeliveryNotes:
+        NOTES = ["Please call ahead: Anna Rossi, +49-6409179.",
+                 "Loading bay closes at 15:00.",
+                 "Please call ahead: David Dubois, 001.389.3236.",
+                 "Leave with reception if nobody answers.",
+                 "Ask for Paula at goods-in.",
+                 "If late, tell lukas dubois before noon."]
+    Postal codes: AMBE2 "93594", QUAY4 "04669", VALL1 "00957" (three of the nine German customers).
+    Phones: "+353-8561630", "912 7153", "(39) 568-1775", "+32 829 8756".
+    Measured 2026-12-29 in the koan image (Python 3.13.15, DuckDB 1.4.5) on the database copy and
+    on the literals above:
+      - QuantityPerUnit: 10 distinct values over 80 products ('20 - 1 kg tins' on 12 products,
+        '10 boxes x 20 bags' on 6, '24 - 12 oz bottles' on 4). PACK with re.match matches 6 of 10.
+        On "24 - 250 g pkgs.": 24, 250, g, so 6000 g a case. Named groups on "12 - 550 ml bottles":
+        {'count': '12', 'size': '550', 'unit': 'ml'}. findall(r"\d+", "10 boxes x 20 bags"):
+        ['10', '20']. On "36 boxes": "'NoneType' object has no attribute 'group'".
+      - PHONE = r"\+?\d[\d.\- ]{5,}\d". On NOTES: re.match 0, re.search 2 ("+49-6409179",
+        "001.389.3236"). findall(r"\d{1,2}:\d{2}", NOTES[1]) is ['15:00']. In the whole table, 526
+        orders have a delivery note (114 distinct notes) and 109 of the 526 contain a phone.
+      - All 9 German customers have five-digit postal codes. fullmatch(r"\d{5}", "93594") is a
+        match; match(r"\d{5}", "935941") is a match; fullmatch on "935941" is None.
+      - "+353-8561630".replace(r"\D", "") returns "+353-8561630". re.sub(r"\D", "", ...) returns
+        "3538561630"; "(39) 568-1775" gives "395681775". re.sub on None: "expected string or
+        bytes-like object, got 'NoneType'".
+      - Customers' phones: 120 phones in 13 shapes; 52 start with +country code, 23 with (code).
+        Digits per phone: 7 on 28 customers, 8 on 4, 9 on 58, 10 on 16, 11 on 12, 12 on 2.
+      - "\bkg\b" (no r) matches 0 of the 10 pack strings, with no warning; r"\bkg\b" matches 2.
+        "\d" in a normal string: "SyntaxWarning: invalid escape sequence '\d'".
+      - r"pkg." matches 3 pack strings; r"pkg\." matches 1.
+    Not for this episode: 11 customers have a city with stray spaces or capitals (" Rotterdam",
+    "CORDOBA", "Seville "). That is the text cleaning episode's data.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Getting the part you want, and the None when there is none — 3,297,964 views over 12
+        questions.
+          "How can I find all matches to a regular expression in Python?" (608,361)
+          "Python extract pattern matches" (480,696)
+          "Return string with first match for a regex, handling case where there is no match" (339,245)
+          "Regex: AttributeError: 'NoneType' object has no attribute 'groups'" (168,868)
+        HERE: steps 2 to 4: groups, the if before .group(), findall.
+      - match, search or fullmatch — 2,987,060 views over 8 questions.
+          "Check if string matches pattern" (1,074,972)
+          "What is the difference between re.search and re.match?" (458,982)
+        HERE: step 5, the six notes (0 against 2) and the six-digit postal code.
+      - str.replace does not take a pattern — 2,903,348 views over 3 questions.
+          "Python string.replace regular expression" (1,240,843)
+          "python .replace() regex" (1,080,815)
+        HERE: step 6, the phone that comes back unchanged.
+      - Backslashes and the dot — 1,265,576 views over 4 questions.
+          "Regular expression to match a dot" (487,064)
+          "DeprecationWarning: invalid escape sequence - what to use instead of \d?" (349,319)
+          "Python regex - r prefix" (147,406)
+        HERE: steps 7 and 8.
+      Left out: pandas str.contains and filtering rows (the text cleaning episode in Python for
+      Data); trimming whitespace (same); e-mail and URL validation; parsing HTML.
+
+    THE KOANS (tests/src/koans/python/series2/_40/test_regular_expressions.py):
+      1. complete — the learner writes the PACK pattern. The koan runs it over PACKS and asserts
+         6 matches, and 6000 g a case for "24 - 250 g pkgs.". The four strings with no weight must
+         come back as None, not as an error.
+      2. predict — re.match and re.search with PHONE over NOTES: the learner fills in how many
+         each finds (0 and 2). Then how many pack strings "\bkg\b" without the r finds (0), and
+         with it (2).
+      3. predict — "+353-8561630".replace(r"\D", ""): the learner fills in what comes back (the
+         phone unchanged), then the re.sub result ("3538561630").
+
+    YOUR TURN: clean every phone in a short list of Company S phones to digits with re.sub, and
+    count how many digits each has. Then write a pattern for the times in the delivery notes and
+    see which notes it finds.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:predict
+      dataset: literals
+      koan file: tests/src/koans/python/series2/_40/test_regular_expressions.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

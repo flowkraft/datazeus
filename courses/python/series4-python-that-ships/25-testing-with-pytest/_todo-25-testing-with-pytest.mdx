@@ -1,0 +1,156 @@
+---
+title: "pytest — Testing the Transform Without a Database"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "advanced"
+module: "series4-python-that-ships"
+order: 25
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: write the tests that would have caught the real defects in Company S's web-order
+    feed, on lines copied from the file, with no database and no mocks.
+    TEACHES: what is worth testing in a data job (the transform: text in, rows out) and what
+    mostly is not (a thin wrapper around a driver); a test is a function whose name starts with
+    test_ and an assert; pytest.raises for the line that must be rejected; parametrize for the
+    same rule on many real values; a fixture for the sample lines, and conftest.py as the place
+    fixtures live; tmp_path for the one test that needs a file; Decimal for money so equality
+    is exact; running one test, -x, and what "collected 0 items" means; why the transform takes
+    lines and returns rows, so nothing needs mocking; sqlite3 ":memory:" as the honest
+    database for the one loader test that wants one.
+    BUILDS ON: every koan the learner has run since Series 1 (they are pytest tests; now the
+    learner writes them); the Series 3 episode about cleaning and validation, which found these
+    defects in the feed; the project structure episode (tests/ beside src/, the package
+    importable); the logging episode (capsys and its trap).
+    LEAVES OUT: coverage tools, tox, test parallelism (named once); property-based testing
+    (named once); unittest.mock beyond one paragraph on when a mock is the right call;
+    testing against PostgreSQL (the series project and Data Ops).
+
+    THE PLAN:
+      1. The feed's first line, WEB-17, pasted as a Python string. parse_web_order(line)
+         returns its rows. One test: 5 rows, the second one's price is Decimal("19.96") although
+         the file says "19,96".
+      2. The cut-short line (line 547, WEB-3652, 226 characters): pytest.raises(ValueError).
+         Decide the contract: the transform raises, the caller counts and logs the reject.
+      3. parametrize over real values from the file: "9,02", "15,50", 57.99, 0, "7" (a quantity
+         stored as text). One rule, many rows, one line each in the report.
+      4. A fixture that returns the sample lines; move it to conftest.py when a second test file
+         wants it.
+      5. ship_to missing (111 orders) or null (34 orders): the country is None, not a crash.
+         Empty items (6 orders): 0 rows, and a test that says that is allowed.
+      6. tmp_path: write three lines (good, cut short, empty items) to a file, read it with the
+         file reader, assert 1 order with rows, 1 with none, 1 rejected.
+      7. Run the tests against four broken versions of the transform (the koan) and see which
+         test catches which.
+      8. Where a database belongs: one test of the loader with sqlite3.connect(":memory:").
+
+    THE DATA — WHICH, AND HOW. northwind_co_s/web_orders.jsonl (dataset: northwind_co_s:files),
+    the web shop's feed: one nested JSON order per line. The tests use a handful of lines copied
+    from it; one check runs the transform over the whole file to show the tests were enough.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pytest 8.3.4) on the generator's
+    files, with a reference transform (json.loads, int(qty), Decimal of the price with "," as
+    the decimal mark, ship_to optional):
+      - 2,765 lines; 2 not valid JSON: line 547 (WEB-3652, cut at 226 characters) and line
+        2180 (WEB-8535, cut at 140). 2,763 orders, 6,898 item rows.
+      - 293 unit prices are text with a decimal comma (121 distinct, "9,02" the most common, 14
+        times), in 281 orders. 253 quantities are text, all digits.
+      - ship_to: 2,618 complete, 111 missing, 34 null. Item rows with no country: 361.
+      - 6 orders have an empty items list (WEB-1211, 5001, 6601, 6683, 7700, 8202) although
+        order_details.csv has lines for them.
+      - Revenue of the feed, discount applied, Decimal: 4,109,593.57. The same with floats
+        prints 4109593.573 before rounding and agrees to the cent after round(…, 2).
+      - float("19,96") raises ValueError: could not convert string to float: '19,96'.
+      - Four plausible bugs, run over the whole file: skipping text prices keeps 6,605 rows (293
+        lost, no error); dropping the comma instead of replacing it turns 19.96 into 1996.0 on
+        293 rows (no error); assuming ship_to exists crashes on 145 orders (111 KeyError, 34
+        TypeError); json.loads without a try stops the run at line 547.
+      - The first line gives (17, 'P0054', 8, Decimal('57.99'), Decimal('0.15'), 'Finland') and
+        (17, 'P0057', 9, Decimal('19.96'), Decimal('0'), 'Finland') as its first two rows.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Asserting that an exception is (or is not) raised — 1,031,001 views over 2 questions.
+          "How do I properly assert that an exception gets raised in pytest?" (860,426)
+          "How to use pytest to check that Error is NOT raised" (170,575)
+        HERE: line 547 inside pytest.raises; the good line needs no "not raised" test, it
+        simply runs.
+      - pytest cannot import the code — 1,308,509 views over 5 questions.
+          "PATH issue with pytest 'ImportError: No module named ...'" (463,792)
+          "pytest cannot import module while python can" (427,832)
+        HERE: one line back to the project structure episode: install the project, or
+        pythonpath = ["src"]; never sys.path in a test.
+      - Fixtures, setup and parametrize — 1,614,583 views over 5 questions.
+          "How do I correctly setup and teardown for my pytest class with tests?" (476,843)
+          "How to pass a parameter to a fixture function in Pytest?" (355,904)
+          "What is conftest.py for in Pytest?" (339,078)
+        HERE: the sample-lines fixture, conftest.py (the learner has been using one since the
+        first koan), and parametrize over the real prices.
+      - Mocking what the code talks to — 1,598,921 views over 4 questions.
+          "How can I mock requests and the response?" (557,299)
+          "Using python's mock patch.object to change the return value of a method called within another method" (506,638)
+        HERE: the transform takes lines, so there is nothing to mock; a file test uses
+        tmp_path, a config test uses monkeypatch.setenv. One paragraph on when a mock is right.
+      Left out: seeing print output during a run (-s, one line); IDE test discovery; Django and
+      Flask testing; asyncio fixtures.
+
+    THE KOANS (author). The learner writes tests in the marked part of the koan file. The koan
+    then runs those tests against the reference transform and against four broken copies (the
+    four bugs measured above), each in its own module the koan swaps in with monkeypatch.
+      1. Against the reference: every learner test passes.
+      2. Each broken copy: at least one learner test fails. The koan reports which copy escaped,
+         by its defect ("prices with a comma were skipped"), never by the test's name.
+      3. A last check runs the reference over the real file and prints 6,898 rows and 2
+         rejects, so the learner sees the samples stood for the whole file.
+      No ___ blank in an author koan: the learner's own tests are the answer.
+
+    YOUR TURN: the feed has a defect the four broken copies do not plant: the 6 orders with no
+    items while order_details.csv has lines for them. Write the test, and the check in the
+    transform's caller that counts them, that would have told you.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:author
+      dataset: northwind_co_s:files
+      koan file: tests/src/koans/python/series4/_25/test_testing_with_pytest.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

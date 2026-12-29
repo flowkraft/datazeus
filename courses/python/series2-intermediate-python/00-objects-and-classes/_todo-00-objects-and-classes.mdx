@@ -1,0 +1,147 @@
+---
+title: "Objects & Classes — Bundling a Row's Data With What You Do to It"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series2-intermediate-python"
+order: 0
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: write a small class for an order line, give it a method that computes its total, and keep
+    each order's lines apart from every other order's.
+    TEACHES, in this order: a class as a new kind of value; creating objects from it; __init__ and
+    self (self is the row the method is working on); attributes; methods; a class attribute shared
+    by every object, and why a list must never be one.
+    BUILDS ON: the functions episode (a method is a function that receives the row first), the dicts
+    and sets episode (a dict per row is what a class replaces), the errors and tracebacks episode
+    (the two TypeErrors below are read, not feared).
+    LEAVES OUT: printing an object nicely, len() and == on your own objects (the dunder methods
+    episode); records with no boilerplate (the dataclasses episode); subclasses (the inheritance
+    episode); @property, which the decorators episode explains as one of the decorators Python ships.
+    Where the learner meets this again: pandas is a class. pd.DataFrame(...) makes an object,
+    df.shape is an attribute and df.head() is a method, the same three ideas (the pandas DataFrames
+    episode in Python for Data).
+
+    THE PLAN:
+      1. Order 7657 as three dicts, the way the dicts episode left it, and the total written as a
+         loop next to them. The question: where does "how to total a line" live?
+      2. class OrderLine with __init__(product, unit_price, quantity, discount=0.0). Make the three
+         lines. lines[1].unit_price, lines[1].quantity: attributes, read like a column name.
+      3. A method, total(). Call it on each line; sum them; round to cents: 1099.29, the same figure
+         Learn SQL's SUM gives for this order. 525.2800000000001 shows up on the way: the values and
+         types episode already said why, so one sentence and round(..., 2).
+      4. What self is: lines[1].total() is OrderLine.total(lines[1]). Show both lines give 525.28.
+         Then the two errors a learner will hit in the first hour, both measured below.
+      5. Two orders, and a class Order with an add() method. First version puts lines = [] in the
+         class body. Order 7741's lines land in order 7657: both report 6 lines and 2522.69.
+      6. The fix: self.lines = [] inside __init__. 7657 is back to 3 lines and 1099.29, 7741 has
+         its own 3 lines and 1423.4. A tuple of the four sales channels stays a class attribute:
+         shared and never changed, so sharing is harmless.
+
+    THE DATA — WHICH, AND HOW. Literals: Northwind Company S order 7657 (Amber Grocers, AMBE2,
+    Cologne, Germany, 2024-01-10, channel Web) and order 7741 (Bramble Grocers, BRAM2, Munich,
+    2024-01-22, channel Phone), copied from the committed northwind_co.duckdb (schema
+    northwind_co_s, "Order Details" joined to Products). Three lines each, one of them discounted,
+    so total() has a reason to be a method and not a one-liner. The lesson types:
+        OrderLine("Rustic Toffee", 15.50, 18, 0.05)
+        OrderLine("Heritage Butter", 9.38, 56)
+        OrderLine("Rustic Dried Pears", 38.62, 8)          # order 7657
+        OrderLine("Highland Cider", 7.27, 81)
+        OrderLine("Spiced Mussels", 16.14, 7)
+        OrderLine("Orchard Nougat", 7.86, 108, 0.15)       # order 7741
+    The four channels are the real values of Orders.Channel: ("Web", "Phone", "Sales rep", "EDI").
+    Measured 2026-12-29 in the koan image (Python 3.13.15) on these literals, and in DuckDB 1.4.5 on
+    the database copy:
+      - Line totals of 7657: 265.05, 525.2800000000001 (525.28 rounded), 308.96. Sum: 1099.29.
+        The database gives 1099.29000000 for SUM(UnitPrice * Quantity * (1 - Discount)).
+      - Order 7741: 588.87, 112.98, 721.548; sum 1423.398, rounded 1423.4 (database 1423.398).
+      - Class-level lines = []: after adding both orders, len(a.lines) is 6 and a.total() and
+        b.total() are both 2522.69; a.lines is b.lines is True.
+      - Fixed: len(a.lines) 3, a.total() 1099.29, b.total() 1423.4.
+      - OrderLine.total() called on the class: "OrderLine.total() missing 1 required positional
+        argument: 'self'". A method written without self: "Bad.total() takes 0 positional arguments
+        but 1 was given". A forgotten argument: "OrderLine.__init__() missing 1 required positional
+        argument: 'quantity'".
+      - print(lines[0]) shows "<__main__.OrderLine object at 0x...>": the hook for the dunder
+        methods episode.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - What self and __init__ are, and the TypeErrors about self — 9,295,075 views over 14 questions.
+          "Why do I get "TypeError: Missing 1 required positional argument: 'self'"?" (1,835,186)
+          ""TypeError: method() takes 1 positional argument but 2 were given" but I only passed one" (1,603,265)
+          "What do __init__ and self do in Python?" (1,576,607)
+        HERE: step 4. lines[1].total() and OrderLine.total(lines[1]) side by side give 525.28; the
+        two error messages above are produced on purpose and read line by line.
+      - Class attributes against instance attributes — 3,421,249 views over 7 questions.
+          "Class (static) variables and methods" (1,846,644)
+          "correct way to define class variables in Python" (524,757)
+          "How are variables and class fields supposed to be declared in Python?" (398,897)
+        HERE: steps 5 and 6. The shared list turns two orders into one of 2522.69; the channels
+        tuple shows when a class attribute is the right place.
+      Left out: printing an object (the dunder methods episode); __init__.py and importing a class
+      from another file (the modules episode, and the project structure episode in Python That
+      Ships); making an object JSON-serialisable (the dataclasses episode, asdict); super() (the
+      inheritance episode); the many hits where "class" meant HTML, Django or BeautifulSoup.
+
+    THE KOANS (tests/src/koans/python/series2/_00/test_objects_and_classes.py):
+      1. complete — the learner writes OrderLine.total(). The koan builds order 7657 from the
+         literals and asserts round(sum of totals, 2) == 1099.29, the figure Learn SQL's query
+         gives. Wrong discount handling gives a different number, not a crash.
+      2. predict — the class-level list version, already written. Both orders are filled; the
+         blanks are len(a.lines) (6) and a.total() (2522.69). The data decides: three lines went
+         into each order and both report six.
+      3. complete — move the list into __init__ so that 7657 totals 1099.29 and 7741 1423.4 again.
+
+    YOUR TURN: add a method to OrderLine that returns the discount given away on the line in money
+    (unit_price * quantity * discount), and use it to say how much order 7741 gave away.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:predict
+      dataset: literals
+      koan file: tests/src/koans/python/series2/_00/test_objects_and_classes.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

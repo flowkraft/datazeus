@@ -1,0 +1,176 @@
+---
+title: "DuckDB From Python — SQL on Files and DataFrames, No Server"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 45
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: run SQL from Python straight on the Company S files and on a DataFrame already in
+    memory, with no database server, and get the answer back as a DataFrame.
+    TEACHES: why DuckDB spread; a file path is a table; the result is a relation you turn into
+    a DataFrame or rows; a DataFrame in a variable is a table by its name; parameters with ?;
+    choosing what runs in DuckDB and what in pandas by the rows that come back to Python.
+    BUILDS ON: the sqlite3 and DB-API episode (connect, execute, fetch: DuckDB's Python API has
+    the same shape); the parameterized-queries episode (placeholders, never f-strings); the
+    pandas groupby-and-merge episode (the same revenue per country, done with merge and
+    groupby); the CSV, JSON and Parquet episode; the polars episodes (a polars frame is found by
+    name too). The SQL itself is the SELECT, JOIN and GROUP BY of Learn SQL.
+    LEAVES OUT: everything else about DuckDB (database files, writing tables, COPY, extensions,
+    cloud storage, tuning): the DuckDB course. Deciding what to push back to SQL when the data
+    outgrows memory: the performance-and-memory episode. Writing SQL: Learn SQL.
+
+    ONE EPISODE ONLY, by the owner's decision ("SQL on files and DataFrames with
+    no server. The rest: DuckDB"). Teach the few ideas used daily and stop.
+
+    WHY IT SPREAD, in two checkable sentences for the lesson:
+      DuckDB runs inside your Python process, as SQLite does: it is one pip package and there is
+      no server to install or start (the koan image carries it as a plain pip dependency).
+      Where SQLite is built for many small reads and writes, DuckDB is built for analytical
+      queries over whole columns, and it reads CSV, Parquet and JSON files and pandas, polars
+      and Arrow tables where they are, so SQL works on the data you already have.
+    Say also, once: the reader has been using DuckDB all along. The koan fixtures in conftest.py
+    open their Northwind copy with duckdb.
+
+    THE PLAN:
+      1. The question, with a known answer: net revenue per ship country over all 10,000 orders.
+         The pandas episodes got it with merge and groupby; Spain comes first.
+      2. duckdb.sql("SELECT count(*) FROM 'orders.csv'"): the file is the table. DESCRIBE shows
+         the types DuckDB sniffed (OrderDate TIMESTAMP), where pandas' read_csv left text.
+      3. The join on two Parquet files, GROUP BY country: 21 rows, Spain 1,888,866.87, the same
+         number as pandas and as the committed database.
+      4. What came back: printing the relation shows a preview; .df(), .fetchall() and .pl() are
+         how the rows enter Python.
+      5. The same SQL on two DataFrames already in memory, named orders and details. Then a
+         polars frame, by name.
+      6. A parameter: execute(... WHERE ShipCountry = ?, ["Germany"]) gives 1,193. The double
+         quotes mistake, shown once.
+      7. The choice: pandas pulled 10,000 + 25,233 rows into Python to answer; DuckDB handed
+         back 21. Both are right. Pick by what you need in Python afterwards.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s:files: orders.csv, orders.parquet,
+    order_details.parquet and order_details.csv as written by make_northwind_co_s_files.py;
+    web_orders.jsonl for one look at JSON. The committed DuckDB copy (read-only) only as the
+    check that the files and the database agree.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, duckdb 1.4.5, pandas 2.2.3, polars
+    1.17.1), and with pandas 3.0.5 installed beside it in scratch, on the Company S files:
+      - orders.csv 10,000 rows; order_details.parquet 25,233 rows.
+      - Net revenue, sum(UnitPrice * Quantity * (1 - Discount)): 15,017,031.15 from
+        order_details.csv, from order_details.parquet and from "Order Details" in the database.
+      - Per ShipCountry: 21 countries. Spain 1,888,866.87 (1,264 orders), Germany 1,843,311.18
+        (1,193), USA 1,782,708.72 (1,202); last United Kingdom 14,119.92 (6 orders). The same
+        top three from DuckDB on the files, from DuckDB on two pandas DataFrames by name, and
+        from pandas merge and groupby.
+      - DESCRIBE on orders.csv: OrderDate TIMESTAMP, Freight DOUBLE, CustomerID VARCHAR.
+        pandas read_csv leaves OrderDate as object (pandas 3: str); .df() gives datetime64[us].
+      - print(duckdb.sql("SELECT * FROM 'orders.csv'")) shows 20 rows and 7 of 19 columns,
+        footed "? rows (>9999 rows, 20 shown)".
+      - duckdb.sql returns a DuckDBPyRelation; duckdb.execute returns a DuckDBPyConnection
+        holding the result.
+      - WHERE ShipCountry = "Germany" raises BinderException: Referenced column "Germany" not
+        found in FROM clause. With 'Germany', or with ? and ["Germany"]: 1,193.
+      - A polars frame read from orders.csv, queried by name: 2,765 orders with Channel 'Web'.
+      - Rows into Python: the pandas route reads 10,000 + 25,233 rows and merges to 25,233;
+        the DuckDB route returns 21.
+      - read_json on web_orders.jsonl stops with InvalidInputException "Malformed JSON" at the
+        first cut-short payload. With ignore_errors=true it returns 2,765 rows, but only 2,762
+        have an order_ref: the 2 cut-short payloads and WEB-8537, a valid order on the line
+        after one of them, which json.loads reads without trouble. Unnested items: 6,895 there,
+        6,898 with json.loads. unit_price arrives as JSON: 6,602 DOUBLE, 293 VARCHAR.
+      - pandas 3.0.5: every number above is the same; text columns from .df() are str, not
+        object.
+    JUPYTERLAB: DataPallas's JupyterLab compose file and its work/README say duckdb is NOT in
+    the image and is one `%pip install duckdb` cell away. Not verified here: the image
+    (quay.io/jupyter/scipy-notebook:2026-08-23) is not on internalsystems and was not pulled.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Reading files: CSV, Parquet, JSON — 62,205 views over 12 questions.
+          "Reading partitioned parquet files in DuckDB" (12,826)
+          "Tips for extracting data from a JSON column in DuckDb" (12,364)
+          "How to flatten / unnest / normalize nested JSON column in DuckDB ..." (6,473)
+        HERE: the same 15,017,031.15 from CSV and Parquet; read_json on the web feed, and what
+        ignore_errors quietly did to it (one line, then hand it to the validation episode).
+      - Getting the result out: a cut-down printout, iterating, DataFrames — 50,610 views over
+        8 questions.
+          "How to see all columns of of DuckDb relation while printing it using show command" (17,278)
+          "How to display full text and all rows in DuckDB console results?" (11,972)
+          "DuckDB - How to iterate over the result returned from duckdb.sql command" (7,221)
+        HERE: the printout shows 20 rows and 7 of 19 columns; ask for what you need with .df()
+        or .fetchall() instead of widening the printout.
+      - .sql or .execute, parameters, DataFrames by name — 45,383 views over 11 questions.
+          "Syntax for Duckdb > Python SQL with Parameter\Variable" (10,080)
+          "How do I get a list of table-like objects visible to duckdb in a python session?" (7,880)
+          "DuckDB - What's the difference between .sql and .execute function?" (7,828)
+        HERE: a relation versus a connection with a result; ? with ["Germany"] gives 1,193;
+        orders and details found by their variable names.
+      - Double quotes for a text value — 13,162 views over 1 question.
+          "DuckDB Binder Error: Referenced column not found in FROM clause" (13,162)
+        HERE: "Germany" is read as a column name; 'Germany' is the text.
+      Left out: cloud storage, R, the browser build, primary keys and table design, read-only
+      access from two processes (19,816 views over 2 questions): the DuckDB course.
+
+    THE KOANS:
+      1. complete: the learner writes the FROM and JOIN on orders.parquet and
+         order_details.parquet; the koan checks the per-country result against pandas, and the
+         blank is how many countries came back (21).
+      2. complete: the same count on a DataFrame named orders, with a ? parameter; the blank is
+         Germany's order count (1,193).
+      3. choose: two functions answer revenue per country, merge-and-groupby or DuckDB on the
+         files. Both are right; the koan counts the rows each one brought into Python
+         (35,233 read against 21 returned) and the blank is the learner's choice for a job
+         that only needs the 21.
+
+    YOUR TURN: freight per shipper and year in one duckdb.sql over orders.csv and shippers.csv,
+    back as a DataFrame; check one cell of it with pandas.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:choose
+      dataset: northwind_co_s:files
+      koan file: tests/src/koans/python/series3/_45/test_duckdb_from_python.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

@@ -1,0 +1,162 @@
+---
+title: "Comprehensions & Sorting — A Filtered List in One Line, and Sorting by Any Key"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "beginner"
+module: "series1-python-fundamentals"
+order: 50
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: write the filter-and-transform loops of the last episodes as one readable line, and sort
+    rows (dicts, tuples, a dict's items) by whichever field the report needs, in either direction,
+    by two fields at once, and with numbers that arrived as text.
+    TEACHES, in this order: the list comprehension as a loop that builds a list, [expr for x in xs];
+    with a filter, [... if cond]; with a choice, [a if cond else b for ...], and why the two ifs sit
+    in different places; dict and set comprehensions; a generator expression inside sum() and max();
+    sorted() with key= and a lambda (a one-line function); reverse=True; a tuple as a key for two
+    fields, and the minus sign for one field descending; sorting is stable; sorting a dict by its
+    values via .items(); text that holds numbers sorts as text.
+    BUILDS ON: the loops episode (the same eight orders, and the remove-while-looping trap this
+    episode fixes), the functions episode (lambda is a small def), the dictionaries episode (the day's
+    totals per country), the lists episode (sorted() against .sort()).
+    LEAVES OUT: generator functions and yield (the iterators and generators episode in Series 2);
+    nested comprehensions and flattening a list of lists; operator.itemgetter (named once, as what
+    older code uses) and functools.cmp_to_key; natural sort libraries; pandas sort_values and
+    filtering with masks (the pandas episodes in Series 3).
+
+    THE PLAN
+      1. Valley Trading's eight December orders as dicts with id, date, freight, value and channel
+         (below). A for loop with an if and append() that collects the ids of orders over 2,000, the
+         loops episode's pattern, then the same as a comprehension: [9802, 9822, 9825], worth
+         8111.66 together.
+      2. The remove-while-looping fix: [f for f in freights if f >= 30] keeps the 5 right values.
+      3. if/else inside: ["big" if o["value"] > 2000 else "normal" for o in orders]. The filter `if`
+         goes after the for, the choice `if ... else` before it.
+      4. Dict and set comprehensions: {o["id"]: o["value"] for o in orders if o["channel"] == "Web"}
+         gives 3 web orders; {o["channel"] for o in orders} gives 4 channels.
+      5. sum(o["freight"] for o in orders) is 554.72, no list in between.
+      6. Sorting rows: sorted(orders, key=lambda o: o["value"], reverse=True)[:3] gives 9802, 9825,
+         9822. Two fields: key=lambda o: (o["channel"], -o["value"]) puts EDI first and, within
+         Phone, 9802 before 9843.
+      7. Sorting a dict: the day's freight per country from the dictionaries episode. sorted(totals)
+         sorts the keys; max(totals) is "USA", the last name alphabetically, not the biggest
+         freight. sorted(totals.items(), key=lambda kv: kv[1], reverse=True) puts Finland first;
+         max(totals, key=totals.get) is "Finland".
+      8. Numbers as text. The freights as a file hands them over, as strings: sorted puts "110.58"
+         before "23.24", and max() returns "48.65". Convert first, then sort: max is 149.19.
+
+    THE DATA — WHICH, AND HOW. Literals: Valley Trading's (VALL1) eight December 2024 Northwind
+    Company S orders, the loops episode's tuples with the sales channel added, as dicts; the day's
+    country totals from the dictionaries episode; the freights as text. Typed in:
+        orders = [{"id": 9759, "date": "2024-12-02", "freight": 28.66, "value": 900.11, "channel": "Web"},
+                  {"id": 9786, "date": "2024-12-06", "freight": 23.24, "value": 762.60, "channel": "Web"},
+                  {"id": 9802, "date": "2024-12-09", "freight": 149.19, "value": 3182.03, "channel": "Phone"},
+                  {"id": 9822, "date": "2024-12-11", "freight": 110.58, "value": 2419.22, "channel": "Sales rep"},
+                  {"id": 9825, "date": "2024-12-12", "freight": 123.54, "value": 2510.41, "channel": "EDI"},
+                  {"id": 9843, "date": "2024-12-14", "freight": 45.21, "value": 1894.23, "channel": "Phone"},
+                  {"id": 9849, "date": "2024-12-15", "freight": 25.65, "value": 851.81, "channel": "Web"},
+                  {"id": 9948, "date": "2024-12-25", "freight": 48.65, "value": 1328.35, "channel": "Sales rep"}]
+        freights_text = ["28.66", "23.24", "149.19", "110.58", "123.54", "45.21", "25.65", "48.65"]
+    Measured 2026-12-29 in the koan image (Python 3.13.15), rows looked up read-only in the copy of
+    northwind_co.duckdb, schema northwind_co_s (Channel from Orders):
+      - Orders over 2,000: [9802, 9822, 9825], total 8111.66.
+      - [f for f in freights if f >= 30]: [149.19, 110.58, 123.54, 45.21, 48.65], 5 values.
+      - Web orders dict: {9759: 900.11, 9786: 762.6, 9849: 851.81}; channels: EDI, Phone, Sales rep,
+        Web.
+      - Top three by value: 9802 (3182.03), 9825 (2510.41), 9822 (2419.22).
+      - By (channel, -value): EDI 9825; Phone 9802, 9843; Sales rep 9822, 9948; Web 9759, 9849, 9786.
+      - The day's totals: sorted(totals) is Belgium, Finland, Germany, Norway, Spain, USA; max(totals)
+        is 'USA'; by value descending: Finland 148.05, Norway 77.02, Belgium 47.96, USA 18.77,
+        Spain 12.12, Germany 9.41; max(totals, key=totals.get) is 'Finland'.
+      - sorted(freights_text): ['110.58', '123.54', '149.19', '23.24', '25.65', '28.66', '45.21',
+        '48.65']; max(freights_text) is '48.65'; max of the converted values is 149.19.
+      - sum(o["freight"] for o in orders) is 554.72.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Sorting a dict by its values — 9,142,413 views over 6 questions.
+          "How do I sort a dictionary by value?" (5,867,229)
+          "How do I sort a dictionary by key?" (2,461,173)
+          "How to sort Counter by value? - python" (279,397)
+        HERE: step 7, the country totals, and the max() that answered "USA".
+      - Sorting rows by one field, or two — 4,796,003 views over 6 questions.
+          "How can I sort a list of dictionaries by a value of the dictionary in Python?" (1,498,325)
+          "How to sort a list/tuple of lists/tuples by the element at a given index" (1,048,101)
+          "Sort a list by multiple attributes?" (659,515)
+        HERE: step 6. key= with a lambda; itemgetter named as the alternative older code uses.
+      - if and else inside a comprehension — 4,665,923 views over 6 questions.
+          "if/else in a list comprehension" (2,244,558)
+          "if else in a list comprehension" (1,268,505)
+          "Is it possible to use 'else' in a list comprehension?" (225,935)
+        HERE: step 3, the two positions side by side on the same orders.
+      - Numbers stored as text sort wrong — 1,015,881 views over 4 questions.
+          "How to sort a list of strings numerically" (434,196)
+          "Sort a list of numerical strings in ascending order" (227,302)
+          "How to correctly sort a string with a number inside?" (179,153)
+        HERE: step 8. The files episode hands every value over as text; this is what happens next.
+      Left out: pandas sorting and sorting within groups (the pandas episodes), Django and MongoDB
+      sorting (not in this course), sorting algorithms (not this course), "How do I make a flat list
+      out of a list of lists?" (4,717,780 views; nested comprehensions are not taught here).
+
+    THE KOANS
+      1. koan:complete. The learner writes the comprehension for orders worth more than 2,000; the
+         koan asserts the ids are [9802, 9822, 9825] and their values add to 8111.66.
+      2. koan:predict. max() of the freights as text: ___ is "48.65". The month's real biggest
+         freight is 149.19 (order 9802), which the koan names after the blank is filled.
+      3. koan:complete. The learner writes the key for channel ascending and value descending; the
+         koan asserts the order of ids [9825, 9802, 9843, 9822, 9948, 9759, 9849, 9786].
+      4. koan:predict. max(totals) on the day's freight per country: ___ is "USA". (Finland had the
+         biggest freight.)
+
+    YOUR TURN: print the month's orders sorted by date, newest first, with a comprehension that builds
+    each printed line and one join() to print them.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:predict
+      dataset: literals
+      koan file: tests/src/koans/python/series1/_50/test_comprehensions_and_sorting.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

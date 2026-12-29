@@ -1,0 +1,152 @@
+---
+title: "Project — One Answer From a CSV, a Database and an API"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 80
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: answer one question a manager would ask, "what did the web shop sell per product
+    category in 2024?", from three sources at once: the web shop's API, the product
+    catalogue as CSV files, and the orders database. Then reconcile the API's answer with the
+    database's, and have the job say out loud which orders explain every cent of difference.
+    TEACHES: nothing new. It assembles the series: fetch every page and retry (the HTTP APIs
+    episode); parse, repair and reject with reasons (the text-cleaning and validation
+    episodes); look up a category from CSV files with pandas (the DataFrames and
+    groupby-and-merge episodes); ask the database for totals, not rows (the sqlite3 and
+    parameterized-queries episodes); hold one page at a time; reconcile; ship it as a
+    script that gives the same answer twice (the notebooks-vs-scripts episode).
+    THE SHAPE: the same as Java & Groovy for Data's project, by the curriculum's decision:
+    three sources, one answer, reconciled. A reader who has done both should recognise it;
+    the job is the same, the language is not.
+    BUILDS ON: everything in this series; the decorators episode (the retry); the dates
+    episode (which date says "2024").
+    LEAVES OUT: tests, logging, configuration and packaging for this job: the next series'
+    subjects, and its project takes this job further. Running the API calls in parallel:
+    the threads episode. A chart of the answer: the quick-plots episode, if wanted.
+
+    THE SOURCES — OPEN FOR THE OWNER. The curriculum's dataset field says
+    northwind_co_s:files, but the project needs three: api-stub (the web-orders feed, served
+    from web_orders.jsonl, as in the HTTP APIs episode), northwind_co_s:files (products.csv,
+    categories.csv) and northwind_co_s:sqlite (the database the sqlite3 episode uses; the
+    PostgreSQL copy works the same through psycopg). The field holds one value.
+
+    THE PLAN:
+      1. The question, and the plan written as three lines before any code.
+      2. The API: every page of /web-orders, with the retry; parse each payload; reject the
+         cut-short ones with a reason; repair text prices and quantities and count them;
+         keep the orders placed in 2024. Hold one page at a time.
+      3. The CSV: products.csv and categories.csv; the feed's sku is "P0054", the CSV's
+         ProductID is 54. Join, and total per category.
+      4. The database: one GROUP BY for web orders in 2024 per category; 8 rows come back,
+         not 2,416 lines.
+      5. Reconcile per category. Three categories differ. Find the orders, name them, and
+         check that they explain the difference exactly, before rounding.
+      6. The report: the answer, the rejects with reasons, the repairs counted, and the
+         reconciliation. Run it twice; the same output twice.
+
+    THE DATA — WHICH, AND HOW. Measured 2026-12-29 in the koan image (Python 3.13.15, httpx
+    0.28.1, pandas 2.2.3), with the prototype stub in scratch-s3b/p9_project.py and an
+    in-memory SQLite loaded from the Company S CSV files:
+      - The feed: 2,765 records, 28 pages at 100. Holding one page at a time: peak 100 held,
+        2,765 seen.
+      - Placed in 2024 (placed_at): 983 orders parse, 2 of them with no items; 2,408 item
+        lines; 99 text prices and 87 text quantities among them; 48 orders without ship_to.
+        Net revenue, repaired: 1,441,493.09.
+      - The database, web channel, OrderDate in 2024: 985 orders, 2,416 lines,
+        1,446,496.89. All channels in 2024: 2,398 orders, 3,628,572.55.
+      - Per category, API against database (2024, web):
+          Meat/Poultry     299,051.04   302,330.47   differs by 3,279.43
+          Confections      256,217.16   257,085.12   differs by   867.96
+          Seafood          200,540.80   200,540.80
+          Produce          199,953.69   200,810.10   differs by   856.41
+          Dairy            145,778.41   145,778.41
+          Beverages        138,448.20   138,448.20
+          Grains/Cereals   130,884.55   130,884.55
+          Condiments        70,619.24    70,619.24
+      - The 5,003.80 between them is exactly four orders: WEB-8535, cut short in the feed
+        (167.35, 1 line); WEB-7700 and WEB-8202, no items in the feed (2,981.49, 3 lines, and
+        264.24, 1 line); WEB-9992, placed 2025-01-03T16:11 by the web shop but booked with
+        OrderDate 2024-12-31 (1,590.72, 3 lines). 8 lines in all. Orders: 985 = 981 with
+        lines + 2 empty + 1 cut short + 1 counted in 2025 by the feed.
+      - placed_at and OrderDate fall on different dates on 35 web orders; WEB-9992 is the
+        only one where the year changes. Which date answers "2024" is a decision the job
+        states in its report.
+      - Where ship_to is present, its country always equals the customer's Country in
+        customers.csv; so the 48 missing in 2024 can be filled from there.
+
+    THE CONFUSIONS THIS PROJECT MEETS AGAIN (projects have no survey of their own):
+      - Reading only the first page (the HTTP APIs episode): 100 of 2,765 orders, no error.
+      - Retrying what should not be retried (the HTTP APIs episode): a 404 is not retried.
+      - Text prices through errors="coerce" (the validation episode): the 2024 answer drops to
+        1,383,662.67, 57,830.42 short, with no message.
+      - A key in two shapes (the text-cleaning episode): "P0054" against 54.
+      - Adding overlapping sources (the groupby-and-merge episode's multiplied rows, in another
+        form): the database's 2024 total plus the feed's gives 5,070,065.63; the web orders
+        are counted twice.
+      - Rounding before comparing (the validation episode): reconcile unrounded figures.
+      - A notebook's hidden state (the notebooks-vs-scripts episode): the job is a script.
+
+    THE KOANS:
+      1. author: the reader writes web_revenue_by_category(year) and reconcile(year). The
+         koan asserts the 8 categories, the five that agree to the cent, and that the
+         reconciliation names WEB-8535, WEB-7700, WEB-8202 and WEB-9992 and nothing else.
+      2. count:rows-held: the pages go through a RowSink. The koan asserts seen == 2,765 and
+         peak_held <= the page size (100), so the job never holds the whole feed.
+
+    YOUR TURN: the same answer per ship-to country instead of per category, filling the 48
+    missing ship_to values in 2024 from customers.csv, and reconciling with the database's
+    ShipCountry.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:author
+      koan:count:rows-held
+      dataset: northwind_co_s:files
+      koan file: tests/src/koans/python/series3/_80/test_project_three_sources.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it.
+    Two sources that disagree by 5,003.80 and a job that picks one and says nothing. Every
+    cent of a difference named by order is how you know the answer can be sent. */}
+
+TODO

@@ -1,0 +1,153 @@
+---
+title: "Notebooks vs Scripts — Where Each One Belongs"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 75
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: explore in a notebook, then move the number someone will rely on into a script that
+    gives the same answer every time it runs from a clean start, and let the notebook import
+    the script's function instead of keeping a second copy of it.
+    TEACHES: what a notebook keeps between cells (the kernel's state), and why the number on
+    screen can depend on the order the cells were run in; execution counts as the record of
+    that order; Restart and Run All as the check; a .ipynb file is JSON (cells, source,
+    outputs, execution_count); a script with a function and if __name__ == "__main__";
+    importing that function into the notebook, with autoreload while you edit; %pip install
+    inside the notebook. Where each belongs: exploring, looking and showing a colleague in a
+    notebook; anything that runs again next month, or that another program calls, in a script.
+    BUILDS ON: the modules episode (your own module, __main__); the first-script episode
+    (running a script from a terminal); the quick-plots episode (the notebook's best use);
+    the pandas DataFrames episode; the DuckDB episode (duckdb is not in the JupyterLab image,
+    so it is the natural %pip example).
+    LEAVES OUT: arguments and exit codes for a script that runs as a job: the CLI scripts
+    episode. Environments and pinned versions: the environments episode. Splitting into a
+    package: the project-structure episode. Scheduling: outside this course.
+    Running notebooks as jobs (papermill) and pairing them with .py files (jupytext): one
+    sentence each.
+
+    THE PLAN:
+      1. A notebook in JupyterLab: cell 1 loads order_details.csv and computes gross revenue
+         per line; cell 2 applies the discount to that column in place; cell 3 sums it.
+      2. Run 1, 2, 3: 15,017,031.15. Edit something, run cell 2 again, run 3: 14,313,861.90,
+         and nothing on screen says the discount went in twice. The execution counts do.
+      3. Restart and Run All: 15,017,031.15 again. A notebook is right only if this gives
+         the number it shows.
+      4. Open the .ipynb as JSON: the same counts, readable by a program.
+      5. Move the logic to revenue_report.py: a function net_revenue(path) and a __main__
+         block that prints it. python -m revenue_report, twice: the same number twice, because
+         a script starts from nothing every time.
+      6. Back in the notebook: from revenue_report import net_revenue, %load_ext autoreload,
+         and the notebook keeps the plots and the looking.
+      7. %pip install duckdb in a cell, and why not !pip.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s:files: order_details.csv, 25,233 lines.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pandas 2.2.3); the hidden-state
+    numbers were computed exactly with Decimal, as the cells would produce them:
+      - Gross revenue (UnitPrice * Quantity): 15,813,721.17.
+      - Net, the discount applied once: 15,017,031.15 (the same figure the DuckDB episode gets
+        from csv, Parquet and the database).
+      - Net, the discount applied twice (cell 2 run again): 14,313,861.90; 703,169.25 lower.
+        Only the 12,559 of 25,233 lines that have a discount change, which is why the
+        figure still looks plausible.
+      - The koan image has no nbformat, nbconvert, jupyter_core or ipykernel: the koan reads
+        the .ipynb with json and runs the script with run_tool (python -m), nothing else.
+      - The DataPallas JupyterLab image (quay.io/jupyter/scipy-notebook:2026-08-23) is not on
+        internalsystems and was not pulled: its export to a script (File, Save and Export
+        Notebook As, Executable Script, or jupyter nbconvert --to script) is not verified here.
+        Its compose comment says duckdb, polars and psycopg are deliberately not in it, and
+        its work README says %pip install duckdb.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Turning a notebook into something that runs from a terminal — 1,588,153 views over
+        15 questions.
+          "How do I convert a IPython Notebook into a Python file via commandline?" (581,964)
+          "How to run an .ipynb Jupyter Notebook from terminal?" (552,038)
+          "Convert JSON IPython notebook (.ipynb) to .py file" (420,939)
+        HERE: export is a starting point, not the script: the exported file still has the
+        cells in file order, not in the order they were run.
+      - Installing a package for the notebook — 1,804,251 views over 4 questions.
+          "After installing with pip, "jupyter: command not found"" (812,651)
+          "Installing a pip package from within a Jupyter Notebook not working" (450,658)
+        HERE: %pip install duckdb installs into the kernel the notebook is running on.
+      - Using your own .py file from a notebook — 1,406,097 views over 4 questions.
+          "How to load/edit/run/save text files (.py) into an IPython notebook cell?" (418,015)
+          "Autoreload of modules in IPython" (413,403)
+        HERE: from revenue_report import net_revenue, and autoreload while editing it.
+      - Run all, clear, restart: the notebook's state — 1,130,928 views over 7 questions.
+          "ipython notebook clear cell output in code" (438,502)
+          "Jupyter/IPython Notebooks: Shortcut for "run all"?" (209,884)
+          "What are Jupyter Notebook checkpoint files for?" (150,095)
+        HERE: 14,313,861.90 on screen; Restart and Run All gives 15,017,031.15.
+      One more, small but exactly this lesson: it works in the notebook and not as a script,
+      5,983 views over 5 questions ("Why does my Python code work in Jupyter Notebook but not
+      as a script?", 2,762). Few views, so the lesson does not lean on it.
+      Left out: kernels and environments (4,982,651 views over 15 questions): the
+      environments episode's. Display settings for DataFrames (4,098,274 over 5): the pandas
+      DataFrames episode's.
+
+    THE KOANS:
+      1. jupyter: the notebook above, run in the order the lesson gives; no grading.
+      2. process:tool: the koan ships a small .ipynb fixture saved after running cell 1, cell
+         2, cell 2 again, cell 3. Read with json; the blank is the execution_count sequence
+         it holds ([1, 3, 4]: the gap is the second run).
+      3. process:tool: the reader writes revenue_report.py; run_tool("revenue_report",
+         path) twice. The koan asserts exit code 0 both times and the same output; the blank
+         is the figure printed (15,017,031.15).
+
+    YOUR TURN: add a second function to revenue_report.py, net revenue per year, import it in
+    the notebook, and plot it; the script's __main__ still prints only the total.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      jupyter
+      koan:process:tool
+      dataset: northwind_co_s:files
+      koan file: tests/src/koans/python/series3/_75/test_notebooks_vs_scripts.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it.
+    A notebook shows 14,313,861.90 because one cell ran twice; the figure is plausible and
+    goes into an email. Restart and Run All, or the script, gives 15,017,031.15. */}
+
+TODO

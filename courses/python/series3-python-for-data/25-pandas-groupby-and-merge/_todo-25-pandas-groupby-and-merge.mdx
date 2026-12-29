@@ -1,0 +1,177 @@
+---
+title: "pandas groupby & merge — Totals per Group, and the Join That Multiplies Rows"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 25
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: compute totals per group with groupby, combine two tables with merge, and check the row
+    count after every merge so that no amount is counted twice.
+    TEACHES: groupby as split-apply-combine (the dict of totals the learner built by hand in
+    Series 1, done for you); the result's index, and as_index=False or reset_index to get columns
+    back; several numbers per group with named aggregations; transform to put a group's number back
+    on every row; merge with how=; one-to-many multiplies rows, so an order-level amount is summed
+    once per line; aggregate before the merge, or deduplicate after; validate= and indicator= as
+    habits; keys must have the same dtype; two columns with the same name come back as _x and _y,
+    and here they are two different prices; float money can land one cent away from SQL.
+    BUILDS ON: the Series 1 dicts and sets episode (grouping by hand), the episode about
+    dataframes, the PostgreSQL episode (category revenue as an exact Decimal), Learn SQL's episodes
+    about GROUP BY and about joins. The fan-out is the same bug as Learn SQL's join fan-out and Java
+    & Groovy for Data's in-memory version; say so in one sentence.
+    LEAVES OUT: NaN group keys, which groupby drops (the missing-data-and-reshaping episode, where
+    NaN is the subject); pivot (same episode); grouping by month or week (the pandas course, after
+    the Series 2 dates episode); rolling and cumulative sums, fuzzy and range joins, concat beyond a
+    line (the pandas course); merge cost on big data (the Series 4 performance episode).
+
+    THE EXISTING KOAN. series3/_25/test_pandas_groupby_and_merge.py (moved here from the old
+    course's merge koan) is written and green on the tiny Northwind (79 orders, 193 lines);
+    re-point it at Company S. Its four
+    koans keep their order and their point; the numbers below are the ones they will assert, and
+    its fixtures need a Company S loader (conftest has only the tiny Northwind's nw_df).
+
+    THE PLAN:
+      1. Revenue per order: od.groupby("OrderID")["Revenue"].sum() is a Series of 10,000 indexed
+         by OrderID (order 1: 916.64). Orders per Status with size(), sorted by key.
+      2. A table per country with named aggregations: 21 countries; Germany 1,193 orders, freight
+         88,364.10, average 74.07. Two keys (ShipCountry, Status) give a 57-row Series with a
+         two-level index; reset_index(name="orders") makes it a table again.
+      3. transform: every order gets its customer's order count (VALLE's rows say 384).
+      4. The merge that looks fine: orders (10,000) with order_details (25,233) gives 25,233 rows.
+      5. The money that goes wrong: Freight belongs to the order, so after the merge it is summed
+         once per line: 2,161,332.75 instead of 693,052.88, 3.1 times too much, no error.
+      6. Two fixes: drop_duplicates on OrderID after the merge, or aggregate the lines first and
+         merge 10,000 onto 10,000; validate="one_to_one" on the wrong merge raises MergeError, and
+         validate="one_to_many" documents the right one.
+      7. The merge that loses rows: customers inner-merged with orders keeps 119 of 120; a left
+         merge with indicator=True shows YARR5 (Yarrow Supermarket, Denmark), the customer with no
+         orders.
+      8. Two traps on the key and the columns: the web feed's sku "P0054" against ProductID 54
+         raises a dtype ValueError; order_details with products brings UnitPrice_x (the price on
+         the order) and UnitPrice_y (today's list price), different on 17,356 of 25,233 lines.
+
+    THE DATA — WHICH, AND HOW. orders.csv, order_details.csv, customers.csv, products.csv,
+    categories.csv, and the items of web_orders.jsonl (read line by line as in the files episode).
+    Every total is compared with the PostgreSQL episode's SQL on the same company.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pandas 2.2.3) on the Company S files,
+    and the key-dtype merge error again with pandas 3.0.5 (the revenue total and the groupby counts
+    checked under 3.0.5 did not change; the merge totals were not re-run there):
+      - Revenue per order: Series, 10,000 rows, index OrderID; order 1 916.64.
+        Status size: Cancelled 175, Open 105, Shipped 9,720.
+      - Per ShipCountry: 21 countries; top by orders Spain 1,264, USA 1,202, Germany 1,193; Germany
+        freight 88,364.10, mean 74.07. groupby(["ShipCountry", "Status"]).size(): 57 rows, 2 levels.
+      - Merge orders x order_details (inner): 25,233 rows; every order has at least one line
+        (1 to 6, 2.52 on average). Freight: 693,052.88 true, 2,161,332.75 after the merge, ratio
+        3.119 (3.1 to one decimal). drop_duplicates("OrderID") gives 693,052.88; lines aggregated
+        first then merged (validate="one_to_one" passes): 10,000 rows, 693,052.88, items 25,233.
+      - validate="one_to_one" on orders x lines: MergeError "Merge keys are not unique in right
+        dataset; not a one-to-one merge". validate="one_to_many": passes, 25,233 rows.
+      - customers x orders: inner 10,000 rows for 119 customers; left 10,001 rows; indicator: both
+        10,000, left_only 1 (YARR5, Yarrow Supermarket, Denmark). customers["CustomerID"].nunique()
+        equals left["CustomerID"].nunique(): 120 both. Most orders: FJOR4 with 541.
+      - order_details x products: UnitPrice_x and UnitPrice_y; they differ on 17,356 of 25,233
+        lines; revenue with the list price 15,905,826.26 against 15,017,031.15 with the order price
+        (888,795.10 too much).
+      - Web items (6,898) with "sku" renamed ProductID: ValueError "You are trying to merge on
+        object and int64 columns for key 'ProductID'. If you wish to proceed you should use
+        pd.concat" (pandas 3.0.5 says "str and int64"). After .str[1:].astype(int): 6,898 of 6,898
+        match a product.
+      - df.join(customers) on orders without suffixes: ValueError "columns overlap but no suffix
+        specified: Index(['CustomerID', 'UpdatedAt', 'CreatedAt'], ...)".
+      - Revenue per category, pandas float rounded to cents against Learn SQL's figure: seven of
+        eight match (Meat/Poultry 3,077,564.58 ... Dairy Products 1,376,611.86). Condiments: pandas
+        704,461.30, SQL 704,461.31. The exact sum of the CSV values is 704,461.305; the float sum is
+        just below the half cent, so round() goes down. polars gives 704,461.31 (its episode).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Several numbers per group — 4,744,762 views over 6 questions.
+          "Get statistics for each group (such as count, mean, etc) using pandas GroupBy?"
+           (1,764,160)
+          "Pandas DataFrame Groupby two columns and get counts" (1,230,082)
+          "Pandas percentage of total with groupby" (572,532)
+        HERE: the per-country table with named aggregations; counts by country and status.
+      - The group column turns into the index — 2,574,214 views over 7 questions.
+          "Converting a Pandas GroupBy multiindex output from Series back to DataFrame" (1,165,494)
+          "How to print a groupby object" (415,771)
+          "pandas groupby without turning grouped by column into index" (189,467)
+        HERE: the 57-row, two-level result and reset_index(name="orders"); as_index=False.
+      - The merge, and the merge with more rows than it started with — 2,675,920 views over 10
+        questions.
+          "pandas: merge (join) two data frames on multiple columns" (1,141,589)
+          "Combine two pandas Data Frames (join on a common column)" (322,156)
+          "Pandas Left Outer Join results in table larger than left table" (142,045)
+        HERE: 10,000 orders become 25,233 rows and freight 3.1 times too big; validate catches it.
+      - Merge errors and doubled columns — 2,018,973 views over 6 questions.
+          "Python Pandas merge only certain columns" (507,827)
+          "Trying to merge 2 dataframes but get ValueError" (444,789)
+          "Pandas join issue: columns overlap but no suffix specified" (432,007)
+        HERE: the sku key, the join overlap, and UnitPrice_x against UnitPrice_y.
+      Left out: NaN keys in groupby (the missing-data-and-reshaping episode); grouping by month
+      (the pandas course); transform (634,332 views over 3 questions) is answered in one line,
+      step 3; rolling, cumulative, fuzzy and conditional joins (the pandas course); Spark (not
+      covered).
+
+    THE KOANS (koan:predict and koan:diagnose; the existing file, re-pointed):
+      1. predict — The merge looks fine: len(merged) = ___ (25,233), orders 10,000, lines 25,233.
+      2. predict — This is where the money goes wrong: round(after_merge / true_freight, 1) = ___
+         (3.1).
+      3. diagnose — Two ways to get it right: the deduplicated and the aggregate-first totals agree
+         at ___ (693,052.88).
+      4. diagnose — The join that silently drops customers: customers kept by the left merge only
+         = ___ (1), and the key-count check (120 = 120).
+
+    YOUR TURN: revenue per category with two merges (validate="many_to_one" on both), compared
+    with the PostgreSQL episode's Decimal totals: find the one category a cent away and explain it
+    from the half cent. Then merge order_details with products and say which UnitPrice is revenue.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:predict
+      koan:diagnose
+      dataset: northwind_co_s:files
+      koan file: tests/src/koans/python/series3/_25/test_pandas_groupby_and_merge.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

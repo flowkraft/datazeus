@@ -1,0 +1,153 @@
+---
+title: "Context Managers — with, and Writing Your Own Setup and Cleanup"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series2-intermediate-python"
+order: 25
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: write a with block that adds a whole web order to the day's totals or none of it, and
+    know what a library's with does and does not do for you.
+    TEACHES, in this order: what with does (__enter__ before, __exit__ after, even when an error
+    leaves the block), as the try/finally it replaces; the value after "as" is what __enter__
+    returns; writing a class with __enter__ and __exit__; the same thing with
+    contextlib.contextmanager and one yield; __exit__ returning True swallows the error, and why
+    that is almost always wrong; several context managers in one with statement.
+    BUILDS ON: the files and encodings episode (with open, used there without explanation), the
+    errors and tracebacks episode (try, except, finally, raise), the dunder methods episode
+    (__enter__ and __exit__ are two more of them), the generators episode (the one yield in
+    @contextmanager is the same yield).
+    LEAVES OUT: database transactions themselves (the parameters and transactions episode in
+    Python for Data: commit and rollback); async with; ExitStack; mocking context managers (the
+    pytest episode in Python That Ships).
+
+    THE PLAN:
+      1. The day's revenue per product is a dict. Web order WEB-17 arrives: five items, and the
+         second one's unit price is the text "19,96", a defect Company S's web feed really has.
+         A plain loop adds item one, then float("19,96") stops it. The dict now holds part of an
+         order: 394.33 for P0054 and nothing else. That number is wrong, and nothing says so.
+      2. Write it as try/finally first: snapshot the dict, restore it in except, re-raise. Then the
+         same thing as a class AllOrNothing with __enter__ (take the snapshot, return the dict) and
+         __exit__ (restore if an error came through, return False so it still reaches you).
+         WEB-17: the dict is empty afterwards and the ValueError still shows. WEB-7657, a clean
+         order, goes through: 1099.29 over three products.
+      3. The same manager as a function with @contextmanager: setup, yield, cleanup. Same result.
+      4. Two mistakes in one cell each: __enter__ that forgets to return (the "as" name is None),
+         and __exit__ that returns True (WEB-17 vanishes, no error, the loop carries on).
+      5. with open(source) as src, open(target, "w") as dst: two managers, one line.
+      6. What libraries promise. sqlite3's with commits or rolls back, and leaves the connection
+         open; contextlib.closing() closes it. psycopg's with closes the connection. One line
+         each, measured below, because "with closes the connection" is true for one and not the
+         other. The sqlite3 and PostgreSQL episodes in Python for Data build on this.
+
+    THE DATA — WHICH, AND HOW. Literals: two real web orders from Company S's WebOrders table
+    (Payload column), typed as lists of dicts.
+        WEB-17 (GOLDE, placed 2020-01-04T08:20):
+          {"sku": "P0054", "qty": 8,  "unit_price": 57.99,   "discount": 0.15}
+          {"sku": "P0057", "qty": 9,  "unit_price": "19,96", "discount": 0}
+          {"sku": "P0028", "qty": 80, "unit_price": 9.46,    "discount": 0.15}
+          {"sku": "P0047", "qty": 5,  "unit_price": 24.77,   "discount": 0.05}
+          {"sku": "P0071", "qty": 28, "unit_price": 36.25,   "discount": 0.05}
+        WEB-7657 (AMBE2, placed 2024-01-10T10:51), the same three lines as order 7657 in the
+        objects episode:
+          {"sku": "P0028", "qty": 56, "unit_price": 9.38, "discount": 0}
+          {"sku": "P0071", "qty": 8,  "unit_price": 38.62, "discount": 0}
+          {"sku": "P0027", "qty": 18, "unit_price": 15.50, "discount": 0.05}
+    Measured 2026-12-29 in the koan image (Python 3.13.15, DuckDB 1.4.5, psycopg 3.2.3) on the
+    database copy and these literals:
+      - WebOrders: 2,765 payloads, 2 of them not valid JSON (cut short); 293 unit prices stored as
+        text, in 281 orders. WEB-17 is the first, by WebOrderID.
+      - Plain loop: "could not convert string to float: '19,96'", and the dict left as
+        {'P0054': 394.33}.
+      - AllOrNothing and the @contextmanager version: the same ValueError reaches the caller, the
+        dict is {} afterwards. WEB-7657 kept: P0028 525.28, P0071 308.96, P0027 265.05; 1099.29.
+      - __exit__ returning True, both orders in a loop: loaded ['WEB-7657'], 3 products in the
+        totals, and no error reached the caller.
+      - __enter__ returning nothing: the "as" name is None.
+      - sqlite3: after "with sqlite3.connect(':memory:') as c:" a query still runs on c (count 1
+        from the table made inside). With contextlib.closing(): "Cannot operate on a closed
+        database." psycopg 3.2.3's Connection.__exit__ calls self.close() (read in its source).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - What with is for, and whether cleanup still happens — 1,187,775 views over 5 questions.
+          "What is the python keyword "with" used for?" (721,903)
+          "Why do we need the "finally:" clause in Python, if we can just write code after the "try:" block?" (248,320)
+          "In Python, if I return inside a "with" block, will the file still close?" (123,440)
+        HERE: steps 1 and 2: the half-added WEB-17 against the restored dict.
+      - Several managers, and writing your own — 816,214 views over 10 questions.
+          "How can I open multiple files using "with open" in Python?" (553,178)
+          "__init__ vs __enter__ in context managers" (43,969)
+          "How to safely handle an exception inside a context manager" (38,092)
+          "Object becomes None when using a context manager" (36,147)
+        HERE: steps 2 to 5, including the None and the swallowed error.
+      - Closing a database connection — 293,132 views over 4 questions.
+          "What if I don't close the database connection?" (107,119)
+          "sqlite3.ProgrammingError: Cannot operate on a closed database." (68,389)
+        HERE: step 6 only, as a forward look.
+      Left out: the survey searched titles for the word "with", so most of its 200 questions are
+      about pip, matplotlib and pandas; async context managers; mocking (the pytest episode in
+      Python That Ships).
+
+    THE KOANS (tests/src/koans/python/series2/_25/test_context_managers.py):
+      1. predict — the plain loop over WEB-17, already written. Blanks: how many products the
+         day's dict holds after the error (1) and their total (394.33).
+      2. complete — the learner writes AllOrNothing. The koan loads WEB-17 then WEB-7657 and
+         asserts the dict holds exactly WEB-7657's three products, 1099.29, and that the
+         ValueError from WEB-17 was raised.
+      3. predict — the version whose __exit__ returns True. Blank: which orders the loop reports
+         as loaded (only WEB-7657), with no error raised: the data shows the order that vanished.
+
+    YOUR TURN: write a context manager that counts the orders loaded and the orders refused
+    while it is open, and prints both when the block ends; run it over WEB-17 and WEB-7657.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:predict
+      dataset: literals
+      koan file: tests/src/koans/python/series2/_25/test_context_managers.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

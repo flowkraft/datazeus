@@ -47,7 +47,7 @@ Know its limits before you build a lesson on it:
   random dataset for DataPallas's pivot demos. It is **not** built from the order tables and does
   not reconcile with them. Never use it as a reference answer.
 
-Used by: Learn SQL Series 1 and 4 · Python for Data · Java & Groovy. Data Modeling Series 3 · 25
+Used by: Learn SQL Series 1 and 4 · Java & Groovy. Data Modeling Series 3 · 25
 and · 30 judge its separate star only. (Data Modeling Series 1 moved to Northwind Company S on
 2026-12-11.)
 
@@ -81,7 +81,7 @@ Derived from it, also planned: a 90-day change feed, a second source system (a C
 exports (CSV feeds, an Excel workbook, Parquet), a star schema **built from** the company's
 orders, and a landed all-text copy for dbt.
 
-Used by: Learn SQL Series 2 and 3 · Data Modeling Series 1 and 3 · Data Warehousing · ETL & Data
+Used by: Learn SQL Series 2 and 3 · Data Modeling Series 1 and 3 · Learn Python Series 3 and 4 · Data Warehousing · ETL & Data
 Pipelines · Transforming Data with dbt (Analytics Engineering).
 
 **Scale S, as built:** Region 4 · Territories 30 · Categories 8 · Suppliers 20 · Products 80 ·
@@ -228,7 +228,7 @@ plain CSV, on purpose, for three reasons:
   storing the exercise in Parquet would delete the exercise.
 - **It is what actually arrives at work.** Nobody emails you Parquet.
 
-Parquet still gets taught — Python for Data, Series 2 · 00 is the episode where it is the subject,
+Parquet still gets taught — Learn Python's episode on file formats is where it is the subject,
 and there the file is generated (tier 3), because there the point is the format rather than the
 mess.
 
@@ -253,8 +253,9 @@ Every generator takes a **fixed seed** and is deterministic, so every learner ge
 data and a koan's expected answer is stable. Run them with:
 
 ```bash
-python datasets/generated/make_big_orders.py     # Python for Data: Series 2 · 00, Series 3 · 30 and · 35
-python datasets/generated/make_messy_excel.py    # Python for Data: Series 2 · 02
+python datasets/generated/make_big_orders.py            # Learn Python: generators, polars, performance
+python datasets/generated/make_messy_excel.py           # Learn Python: the Excel episode
+python datasets/generated/make_northwind_co_s_files.py  # Learn Python: Series 3 and 4
 ```
 
 Episode numbers repeat across courses (every course has a Series 2 · 00), so **always name the
@@ -265,6 +266,13 @@ course** next to an episode number in this folder.
 `make_big_orders.py` is volume for Python's chunking and polars episodes. Its product IDs and dates
 are its own and **do not join to Northwind**; a course that needs volume **and** Northwind's keys
 uses Northwind Company at scale M or L instead.
+
+`make_northwind_co_s_files.py` is Northwind Company S as the files a data job receives: eight tables
+as CSV, orders and order lines again as Parquet, and the web shop's feed as JSON Lines (two of its
+2,765 orders cut short in transit, as the database holds them). It reads the committed
+`northwind-co/northwind_co.duckdb` read-only and writes the same bytes on every run, so a pandas total
+is the number Learn SQL finds with a query. Generated rather than committed because it is 2.5 MB of
+CSV, and copying a Northwind table into a committed CSV is what tier 1 forbids.
 
 ## Why not seaborn / sklearn / statsmodels built-in datasets
 

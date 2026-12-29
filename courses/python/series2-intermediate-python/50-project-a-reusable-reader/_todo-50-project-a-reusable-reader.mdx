@@ -1,0 +1,152 @@
+---
+title: "Project — A Reusable Reader With Typed Records, a Generator and Errors That Name the Row"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series2-intermediate-python"
+order: 50
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: write read_orders(path), one function another script can import, that yields a typed
+    OrderRecord for each good row of the messy file, one row at a time, and for each bad row
+    records which line, which order and why, without stopping.
+    TEACHES nothing new; it puts the series together, in this order: the record (a frozen
+    dataclass with typed fields: int, date, Decimal); the error (BadRow, an exception that carries
+    line, order_id and reason, raised "from" the ValueError underneath); the field parsers (an
+    amount checked with a regex fullmatch, a date read day-first by decision); the generator with
+    the file opened by "with" inside it; csv.reader's line_num for the line number; the choice to
+    collect problems or stop at the first; the hint Iterator[OrderRecord].
+    BUILDS ON: the Series 1 project (the same file, for one report; this time a
+    reader that other code reuses), and in this series the dataclasses episode, the context
+    managers episode, the generators episode, the type hints episode, the regular expressions
+    episode, the dates episode; from Series 1, the errors and tracebacks episode and the files and
+    encodings episode (latin-1, ";", newline="").
+    LEAVES OUT: pandas (rejecting rows with pandas, on Company S's own files, is the cleaning and
+    validation episode in Python for Data); logging the problems (the logging episode in Python
+    That Ships); a pytest suite for the reader (the pytest episode there); packaging the reader
+    as a module others install (the packaging episode there).
+
+    THE PLAN:
+      1. What the caller wants: for rec in read_orders(path, problems), each rec with real types,
+         rec.freight a Decimal, rec.order_date a date. Start with the record: OrderRecord(order_id:
+         int, order_date: date, customer: str, country: str, freight: Decimal, qty: int, notes:
+         str, line: int), frozen. The dataclass will not convert text; the reader converts first.
+      2. The error that names the row: class BadRow(Exception) with line, order_id and reason, and
+         str() "line 7, order 10253: Qty is empty". Raise it "from" the ValueError, so the
+         traceback keeps the cause.
+      3. The parsers, one each: parse_amount checks "1.140,51" with fullmatch of
+         r"\d{1,3}(?:\.\d{3})*,\d{2}" and returns Decimal("1140.51"); parse_date reads ISO, or
+         "%d/%m/%Y" with a comment that says the order numbers decided it (the dates episode);
+         an empty date or quantity is a ValueError with a reason in words.
+      4. Why csv and not split(";"): split gives 8 fields on order 10251 (a ";" inside quotes) and
+         on 10254 (a real extra column). csv.reader gives 7 for 10251, so only 10254 is broken.
+      5. The generator: open with encoding="latin-1", newline="" inside a with, skip the header,
+         for each row yield the record or append the BadRow and go on. reader.line_num is the
+         file's line number, which is what a person opening the file sees.
+      6. Run it: 10 records, 3 problems on lines 7, 8 and 10, freight 1608.84, quantity 186.
+         Order 10248 comes out twice (lines 2 and 14); the reader reports what is in the file,
+         and the caller decides about duplicates.
+      7. Rows held: wrap the loop in RowSink; it saw 10 and held 1 at a time. list(read_orders(...))
+         holds all 10. On this file the difference is small; the code is the same for a file of
+         any size, which is why the reader is a generator.
+      8. Stop early, and the file: a caller that breaks out of the loop at order 10250 leaves the
+         file open until the generator is closed or collected. The with inside the generator closes
+         it when the loop ends or on g.close(). Say this in the docstring.
+      9. The other choice: a strict reader that raises at the first bad row stops after 5 records,
+         at line 7. Show it, then keep the collecting one; say when each is right (a nightly job
+         that must load what it can, against a hand-made file someone must fix first).
+
+    THE DATA — WHICH, AND HOW. The messy file, datasets/messy/orders-export.csv, all of it:
+    14 lines, a header and 13 data rows, ";"-separated, latin-1, comma decimals. Each defect is on
+    one row: 10249 a slash date and "Toms Spezialitäten" (ä in latin-1); 10251 a ";" inside
+    quotes; 10253 an empty Qty; 10254 an extra column; 10256 an empty OrderDate; 10258 freight
+    "1.140,51"; line 14 repeats 10248.
+    Measured 2026-12-29 in the koan image (Python 3.13.15), the reader written as above, RowSink
+    from tests/src/koans/python/koanlib.py:
+      - Records: 10, from lines 2, 3, 4, 5, 6, 9, 11, 12, 13, 14.
+      - Problems, as str(BadRow): "line 7, order 10253: Qty is empty"; "line 8, order 10254: 8
+        fields, expected 7"; "line 10, order 10256: OrderDate is empty".
+      - Sum of freight over the 10 records: Decimal 1608.84 (a float sum also prints 1608.84 on
+        these values). Sum of qty: 186. Duplicate order ids: [10248].
+      - 10249: customer 'Toms Spezialitäten', order_date 2026-07-04. 10258: freight
+        Decimal('1140.51'). 10251: notes 'contains ; a semicolon'.
+      - split(";"): 8 fields on 10251 and 10254. Read as UTF-8: "'utf-8' codec can't decode byte
+        0xe4 in position 144: invalid continuation byte".
+      - RowSink around the loop: "saw 10 rows, held at most 1 at once"; list() first: 10 at once.
+      - After next() once, the file is open; after g.close(), closed. Break at 10250: still open;
+        after the generator is deleted, closed (CPython frees it at once; do not rely on that).
+      - Strict variant: 5 records, then BadRow "line 7, order 10253: Qty is empty", __cause__ a
+        ValueError.
+
+    EARLIER CONFUSIONS THIS PROJECT MEETS AGAIN (no survey of its own):
+      - A dataclass takes whatever it is given (the dataclasses episode): the reader converts every
+        field before it builds the record, so a record's types are true.
+      - Day-first or month-first (the dates episode): 10249, decided from the order numbers.
+      - A value that may be None (the type hints episode): order_date is a date, never None,
+        because the empty-date row is rejected; that is a decision, written in the hint.
+      - fullmatch against match (the regular expressions episode): "1.140,51" must be all amount.
+      - A generator is used up after one pass, and a with inside a generator (the generators and
+        context managers episodes): calling read_orders again opens the file again; looping over
+        the same generator twice gives nothing the second time; stopping early leaves it open.
+
+    THE KOANS (tests/src/koans/python/series2/_50/test_project_a_reusable_reader.py):
+      1. author — the learner writes OrderRecord, BadRow and read_orders. The koan reads the messy
+         file through it and asserts: 10 records with the line numbers above; 3 problems whose
+         line and order_id are (7, "10253"), (8, "10254"), (10, "10256"); freight sum
+         Decimal("1608.84"); qty 186; 10249's date 2026-07-04; every freight a Decimal. It
+         asserts on the attributes, not the exact wording of the reason.
+      2. count:rows-held — the koan consumes read_orders through RowSink and asserts it saw 10
+         rows and held at most 1. A reader that builds a list first fails it.
+
+    YOUR TURN: give read_orders a strict=False parameter that raises at the first problem when
+    True. Then, in the caller, report order ids that appear twice, with both line numbers.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:author
+      koan:count:rows-held
+      dataset: messy
+      koan file: tests/src/koans/python/series2/_50/test_project_a_reusable_reader.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

@@ -1,0 +1,177 @@
+---
+title: "HTTP APIs & JSON — Fetching Data With Pagination, Retries and Rate Limits"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 55
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: fetch every page of a JSON API into rows, retry the calls that fail for a moment,
+    wait when the server says to, and prove with a count that all 2,765 records came back
+    exactly once.
+    TEACHES: a GET with parameters and a timeout; status codes and raise_for_status; the JSON
+    body as dicts and lists; pagination until the server says there is no next page; the retry
+    decorator from the decorators episode put on a real call, retrying only what is worth retrying; a 429
+    and its Retry-After; nested JSON into rows.
+    BUILDS ON: the decorators episode (the retry, there wrapped around a pretend
+    fetch that fails twice); the files episode (json.loads, json.dump); the dicts
+    episode; the errors episode (an exception is information); the pandas DataFrames episode.
+    LEAVES OUT: running many calls at once: the threads episode. Keeping the token
+    out of the code: the config-and-secrets episode. Testing against a fake server: the pytest
+    episode. What to do with the records that do not parse or hold text where numbers belong:
+    the validation episode. Writing to an API (POST): nothing in this course writes to one.
+    Building web APIs: not in the academy.
+
+    THE CLIENT — OPEN FOR THE OWNER. The curriculum's THE LIBRARIES names requests for this
+    episode. Measured: the koan image has httpx 0.28.1 and neither requests nor urllib3. The
+    JupyterLab image is not verified: quay.io/jupyter/scipy-notebook:2026-08-23 is not on
+    internalsystems and was not pulled; its compose comment lists pandas, numpy, matplotlib,
+    scipy, scikit-learn, seaborn, statsmodels, SQLAlchemy and openpyxl, and names neither
+    client. This brief keeps requests, because it is what the reader will meet in every
+    existing script and answer, and that needs one pinned line in tests/python/requirements.txt.
+    httpx gets one paragraph: the same calls (get, params, .json(), raise_for_status, a Client
+    for a session), with two different defaults, measured: a 5.0 s timeout and
+    follow_redirects False. If the owner prefers httpx, only the import line and that
+    paragraph change; every count below depends on the stub and the loop, not the client.
+    WHY requests SPREAD, checkable: a GET with parameters that returns parsed JSON is one line,
+    requests.get(url, params=..., timeout=...).json(), where the standard library's urllib needs
+    a Request object, a read and a decode. The single most-viewed question in this survey is
+    "ImportError: No module named requests".
+
+    THE STUB (dataset api-stub, not built yet; built with the koans that need it). Proposed
+    shape, prototyped in scratch-s3b/p9_project.py: the standard library's http.server in a
+    pytest fixture (a notebook can start the same thing in a thread), serving the web shop's
+    feed from web_orders.jsonl. GET /web-orders?page=N&per_page=100 returns {"page",
+    "per_page", "total", "next_page" (absent on the last page), "items": [{"web_order_id",
+    "payload"}]}, the payload being the text exactly as received, as WebOrders.Payload holds
+    it, so the two cut-short payloads travel inside valid pages. Switches for: 503 twice then
+    200; one 429 with Retry-After; a 404. The stub counts the requests it served. The Series 3
+    project reads the same feed.
+
+    THE PLAN:
+      1. One page: GET /web-orders, look at the dict: total 2,765, 100 items, a next_page.
+      2. A status code that is not 200: a 404 comes back as a response, not an exception.
+         raise_for_status, and always a timeout.
+      3. Every page: follow next_page until it is gone; count calls and records; compare the
+         record count to "total" before going on.
+      4. The retry decorator from the decorators episode on the fetch: retry 5xx and 429, never a 404; count
+         the attempts. Honour Retry-After, with the sleep passed in so a koan never waits.
+      5. Each payload is JSON text: json.loads, and 2 of 2,765 fail. Count them and keep their
+         line numbers; deciding what happens to them is the validation episode.
+      6. Nested to flat: an order holds ship_to and a list of items; pd.json_normalize with
+         record_path="items" gives one row per item.
+
+    THE DATA — WHICH, AND HOW. api-stub, serving northwind_co_s web_orders.jsonl: 2,765 lines,
+    one nested order each, as the web shop sent them.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, httpx 0.28.1, pandas 2.2.3), and with
+    pandas 3.0.5 installed beside it in scratch, against the prototype stub:
+      - 2,765 records at 100 per page: 28 pages, the last holding 65.
+      - Following next_page: 28 calls, 2,765 records seen, at most 100 held at once.
+      - Looping until a page comes back empty: 29 calls, one more than needed.
+      - Reading only the first page: 100 of 2,765, and no error.
+      - A 404: no exception; status_code 404, is_success False; raise_for_status() raises
+        HTTPStatusError.
+      - A retry decorator retrying 5xx and 429, at most 5 tries: 503, 503, 200 takes 3
+        attempts; 429 then 200 takes 2; a 404 takes 1.
+      - Payloads: 2,763 parse with json.loads; 2 do not (lines 547 and 2180, WEB-3652 and
+        WEB-8535, cut off at 226 and 140 characters).
+      - Each order: order_ref, customer, placed_at, ship_to {city, country} (absent on 111
+        orders, null on 34), items [{sku, qty, unit_price, discount}]. 6,898 items in all.
+      - pd.json_normalize(orders, record_path="items", meta=["order_ref", "customer",
+        "placed_at"]): 6,898 rows; qty and unit_price are object (mixed numbers and text) in
+        pandas 2.2.3 and 3.0.5 alike; multiplying them raises TypeError.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - The package is not there, or which client — 4,076,375 views over 5 questions.
+          "Error "ImportError: No module named requests"" (3,120,199)
+          "What are the differences between the urllib, urllib2, urllib3 and Requests module?" (524,384)
+        HERE: the install line, and one sentence on urllib versus requests.
+      - Getting the JSON out of a response — 2,903,293 views over 3 questions.
+          "HTTP requests and JSON parsing in Python" (1,052,285)
+          "How to parse a JSON response from the requests library" (994,125)
+          "How do I read a response from Python Requests?" (856,883)
+        HERE: .json() gives the page; each payload inside it is text for json.loads.
+      - Retrying, and 429 — 2,493,217 views over 75 questions.
+          "Max retries exceeded with URL in requests" (1,358,084)
+          "How to avoid HTTP error 429 (Too Many Requests) python" (593,992)
+          "Using Python decorators to retry request" (72,685)
+        HERE: the decorator, the attempt counts 3, 2 and 1, and Retry-After.
+      - Errors and status codes — 1,606,517 views over 4 questions.
+          "Correct way to try/except using Python requests module?" (1,101,304)
+          "Python requests exception handling" (143,924)
+        HERE: a 404 is a normal response until raise_for_status; a timeout is an exception.
+      - Pagination — 173,845 views over 6 questions.
+          "Python requests arguments/dealing with api pagination" (127,942)
+        HERE: 28 calls, 2,765 records, checked against "total".
+      Left out: SSL, certificates and proxies (6,344,043 views over 16 questions): a network's
+      setup, not this lesson's, and one sentence that verify=False is not a fix. Headers and
+      tokens (3,474,004 views over 9): one line on passing a token header; the secret itself is
+      the config-and-secrets episode. POST, uploads, cookies, logging in and scraping: this
+      course only reads from APIs.
+
+    THE KOANS:
+      1. complete: the pagination loop. The koan asserts the records collected equal the
+         stub's total and no order_ref twice; the blank is how many requests the stub served
+         (28).
+      2. count: the retry decorator on the 503, 503, 200 endpoint and on the 404 endpoint; the
+         blanks are the attempts (3 and 1).
+      3. count: the 429 endpoint with a recording sleep; the blanks are the attempts (2) and the
+         wait the server asked for. Never a wall-clock assertion.
+      4. complete: parse every payload; the blank is how many failed (2).
+
+    YOUR TURN: fetch the feed at per_page=250 (12 pages, the last holding 15, from the 2,765
+    records), then count the orders whose ship_to is missing or null (145).
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:count:queries
+      dataset: api-stub
+      koan file: tests/src/koans/python/series3/_55/test_apis_and_json.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it.
+    Reading only the first page gives 100 orders with no error; a loop that does not check
+    "total" never notices. The count against total is the habit. */}
+
+TODO

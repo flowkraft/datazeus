@@ -65,7 +65,7 @@ ___ = _Blank()
 class CountingConnection:
     """Wraps a DuckDB connection and counts how many times you went to the database.
 
-    Series 2 and 3 have episodes where the naive and the sensible version both produce the
+    Series 3 and 4 have episodes where the naive and the sensible version both produce the
     right answer — chunking, pushing work back to SQL, a query inside a loop. Correctness
     cannot separate them; the count can, and the count IS the lesson.
 
@@ -97,7 +97,7 @@ class CountingConnection:
 class RowSink:
     """Counts the most rows held in memory AT ONCE.
 
-    Series 3 · 30 is chunking. Reading a large file whole and reading it in chunks produce the
+    The performance episode is chunking. Reading a large file whole and reading it in chunks produce the
     identical, correct total, so the koan asserts on the high-water mark instead: streaming
     gives a small peak, `read_csv` of the whole thing gives the row count.
 
@@ -137,7 +137,7 @@ class RowSink:
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  ASSERT ON A PROCESS — Series 3 · 10 and the project
+#  ASSERT ON A PROCESS — the command-line scripts episode and the project
 # ══════════════════════════════════════════════════════════════════════════
 
 def run_tool(module: str, *args):

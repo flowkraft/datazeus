@@ -1,0 +1,167 @@
+---
+title: "Dataclasses & Named Tuples — A Row as a Record With Named Fields"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series2-intermediate-python"
+order: 5
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: write a row as a record with named fields in two lines, and pick between a dataclass, a
+    frozen dataclass and a named tuple by what the rows have to do.
+    TEACHES, in this order: @dataclass (fields with types, a free __init__, a readable print, ==
+    by value); asdict() and building a record from a dict; frozen=True and why only frozen records
+    go into a set; typing.NamedTuple (a tuple with names: unpacks, indexes, cannot change);
+    _replace() and dataclasses.replace(); field(default_factory=list); the types written on the
+    fields are not checked, and __post_init__ is where you convert.
+    BUILDS ON: the objects and classes episode (the same OrderLine, now without the __init__ typed
+    by hand, and the shared-list trap met again as a default), the lists and tuples episode
+    (tuples cannot change), the dicts and sets episode (only values that cannot change can be set
+    members or dict keys).
+    LEAVES OUT: dataclass subclasses and their defaults (the inheritance episode); what the types
+    written on fields are for (the type hints episode); pydantic and validation libraries (not in
+    this course); a DataFrame built from a list of records (the pandas DataFrames episode in Python
+    for Data).
+
+    THE PLAN:
+      1. The objects episode's OrderLine had an __init__ of four assignments and printed as an
+         address. The same class as @dataclass: four field lines. Print a line; compare two equal
+         lines with == (True now; it was False with the hand-written class).
+      2. Rows arrive as dicts (csv.DictReader in the files episode). OrderLine(**row) builds one;
+         asdict(line) goes back. A row with an extra key fails loudly, which is good.
+      3. The export repeats a line, as the messy file in the files episode repeats order 10248. Put
+         order 7657's three lines plus the repeat in a set: a plain dataclass cannot go in.
+         frozen=True: the set has 3 of 4. Changing a frozen line fails; replace() makes a new one.
+      4. Customers as typing.NamedTuple: index, unpack, use as a dict key, count the German ones.
+         c.city = "Bonn" fails; c._replace(city="Bonn") gives a new row and leaves the old one.
+         One line on the trap: a named tuple equals a plain tuple with the same values.
+      5. A list default: lines: list = [] is refused at class creation (message below), the
+         objects episode's shared-list bug caught early. field(default_factory=list) fixes it.
+      6. Types are not checked: OrderLine("Heritage Butter", "9.38", 56) is accepted and fails
+         later, inside total(). __post_init__ converts on the way in, and a German-style
+         "1.140,51" now fails where it entered, not three calls later.
+      7. Choosing: plain dataclass (rows you fill in step by step), frozen dataclass (rows you
+         count, dedupe or use as keys), named tuple (rows that also have to behave as tuples:
+         unpacking, positions, and the tuples a database cursor returns in the sqlite3 episode
+         in Python for Data).
+
+    THE DATA — WHICH, AND HOW. Literals from Northwind Company S (northwind_co.duckdb, schema
+    northwind_co_s). Order 7657's three lines, as in the objects episode:
+        OrderLine("Rustic Toffee", 15.50, 18, 0.05)
+        OrderLine("Heritage Butter", 9.38, 56)
+        OrderLine("Rustic Dried Pears", 38.62, 8)
+    and four customers:
+        Customer("AMBE2", "Amber Grocers", "Cologne", "Germany")
+        Customer("BRAM2", "Bramble Grocers", "Munich", "Germany")
+        Customer("ALPI3", "Alpine Kitchen", "Madrid", "Spain")
+        Customer("BALT2", "Baltic Market", "Seattle", "USA")
+    The repeated line is made by the lesson (a copy of the Rustic Toffee line), standing for the
+    duplicate the messy CSV really has; say so.
+    Measured 2026-12-29 in the koan image (Python 3.13.15) on these literals:
+      - print: OrderLine(product='Rustic Toffee', unit_price=15.5, quantity=18, discount=0.05).
+      - OrderLine(**row) == lines[1] is True; an extra key gives "OrderLine.__init__() got an
+        unexpected keyword argument 'order_id'".
+      - The objects episode's hand-written class: two lines with the same values are not ==, and
+        a set keeps both, so the repeat is counted silently (2 of 2 kept). set() of the 4 plain
+        dataclass lines: TypeError "unhashable type: 'OrderLine'". Frozen: 3 of 4. Assigning to a
+        frozen field: FrozenInstanceError "cannot assign to field 'quantity'".
+      - Named tuple: c.city = "Bonn" gives AttributeError "can't set attribute"; German customers
+        counted: 2; Customer("AMBE2", ...) == ("AMBE2", ...) is True.
+      - lines: list = [] gives ValueError "mutable default <class 'list'> for field lines is not
+        allowed: use default_factory". With default_factory: 3 lines in 7657, 0 in 7741.
+      - Text price accepted, then total() fails with "can't multiply sequence by non-int of type
+        'float'". Text quantities joined with + give "18568"; sum() of them fails with
+        "unsupported operand type(s) for +: 'int' and 'str'".
+      - __post_init__ with float()/int(): CheckedLine(unit_price=9.38, quantity=56); "1.140,51"
+        fails at once: "could not convert string to float: '1.140,51'".
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Turning a record into a dict or JSON and back — 1,094,238 views over 11 questions.
+          "Make the Python json encoder support Python's new dataclasses" (234,939)
+          "Python dataclass from a nested dict" (220,249)
+          "Convert a namedtuple into a dictionary" (159,881)
+        HERE: step 2 and step 4: asdict(line), customer._asdict(), OrderLine(**row); then
+        json.dumps(asdict(line)) in one line.
+      - Making a record that cannot change, and one that can go in a set — 551,396 views over 10.
+          "How can I make a python dataclass hashable?" (115,877)
+          "Existence of mutable named tuple in Python?" (76,614)
+          "How to set the value of dataclass field in __post_init__ when frozen=True?" (69,705)
+        HERE: step 3, the repeated line: unhashable plain, 3 of 4 frozen; replace() and _replace().
+      - A list as a default — 518,917 views over 5 questions.
+          "Passing default list argument to dataclasses" (212,004)
+          "Why can't dataclasses have mutable defaults in their class attributes declaration?" (201,030)
+        HERE: step 5, tied back to the objects episode's 2522.69.
+      - The record takes whatever it is given — 307,542 views over 5 questions.
+          "How to apply default value to Python dataclass field when None was passed?" (185,332)
+          "Force type conversion in python dataclass __init__ method" (46,237)
+          "Python dataclass, what's a pythonic way to validate initialization arguments?" (30,234)
+        HERE: step 6, the text price and __post_init__.
+      Left out: pydantic (not in this course); DataFrames from named tuples (the pandas DataFrames
+      episode in Python for Data); NamedTuple against TypedDict (the type hints episode); inherited
+      fields with defaults (the inheritance episode).
+
+    THE KOANS (tests/src/koans/python/series2/_05/test_dataclasses_and_named_tuples.py):
+      1. complete — write OrderLine as a dataclass so the koan's three literals total 1099.29 and
+         OrderLine(**row) equals the hand-built line.
+      2. choose — the export with the repeated line. The koan offers the objects episode's class,
+         OrderLine (plain dataclass) and FrozenLine (frozen=True); the learner names the one to
+         use, and the koan counts distinct lines with a set. Only the frozen one gives 3; the
+         plain dataclass stops with "unhashable"; the hand-written class quietly keeps the repeat.
+         That last one is the wrong number this episode prevents.
+      3. choose — the order's lines list: a default of [] or field(default_factory=list). The koan
+         fills order 7657 and checks 7741 still has 0 lines.
+
+    YOUR TURN: write the Company S product as a frozen dataclass (ProductID, ProductName,
+    UnitPrice, Discontinued) for four products of your choice from the database, and count how
+    many are discontinued.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:choose
+      dataset: literals
+      koan file: tests/src/koans/python/series2/_05/test_dataclasses_and_named_tuples.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

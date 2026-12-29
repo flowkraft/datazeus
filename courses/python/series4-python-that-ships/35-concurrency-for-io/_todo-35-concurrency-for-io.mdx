@@ -1,0 +1,174 @@
+---
+title: "Threads for Slow API Calls — and Why They Do Not Speed Up pandas"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "advanced"
+module: "series4-python-that-ships"
+order: 35
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: fetch many API pages at once with a thread pool, prove with counters that every page
+    was asked for once and landed under the right page, and know that the same pool does
+    nothing useful for a pandas groupby on standard Python.
+    TEACHES: waiting versus computing (the curriculum's arithmetic: 4,000 pages at 300 ms is
+    twenty minutes of waiting); ThreadPoolExecutor with submit, as_completed and map; key
+    results by what the response says, never by arrival; one shared HTTP client with a
+    timeout; exceptions come back through future.result(); max_workers is how hard you hit
+    someone else's server; the GIL (one thread runs Python bytecode at a time); a Lock for
+    shared counters; what the free-threaded build changes and does not; asyncio, named.
+    BUILDS ON: the API episode in Series 3 (pagination, retries, rate limits, and the local stub
+    server); the decorators episode in Series 2 (the retry wrapper reused per page); the
+    performance episode (the counting row function, vectorising); the polars and DuckDB
+    episodes (where CPU work goes instead).
+    LEAVES OUT: asyncio and async HTTP clients (named only: a service holding thousands of open
+    connections is its place); multiprocessing (named, for CPU work that cannot be
+    vectorised); rate limiting in depth (the API episode); scheduling (Data Ops).
+
+    THE DECISION TABLE this episode leaves behind (say it early, keep it on screen):
+      waiting on a network or a disk          -> threads (this episode)
+      slow work on a DataFrame                 -> vectorise it (the performance episode)
+      still slow, still fits in memory         -> polars (Series 3)
+      bigger than memory, or already in a DB   -> push it to SQL or DuckDB
+      CPU-bound Python that cannot be vectorised -> multiprocessing, named and not taught
+
+    THE PLAN:
+      1. A plain loop over the stub's 100 pages: the server never sees two requests at once.
+      2. ThreadPoolExecutor(max_workers=8), submit, as_completed: 8 at once, still 100 requests.
+         %time in the notebook shows the gain on the learner's machine; no time is quoted.
+      3. The arrival order is shuffled. Number pages by arrival and the Freight total is still
+         right: the total cannot see this bug. Key by response["page"], or use map.
+      4. A "check the API is up" call inside each task doubles the requests; only the
+         server-side counter shows it.
+      5. The other half: the performance episode's counting row function on four threads: still
+         one call per row, and on standard Python the threads take turns (the notebook's CPU
+         reading). The GIL, in two sentences.
+      6. Four threads adding 1 to one global: right on standard Python here, short on the
+         free-threaded build. A Lock is the rule on both.
+      7. The free-threaded builds in four sentences (below), asyncio in one paragraph, the
+         decision table again.
+
+    THE DATA — WHICH, AND HOW. api-stub (dataset: api-stub): the Series 3 API episode's local
+    stdlib server, extended with two server-side counters (requests per page, most requests in
+    flight at once), serving northwind_co_s/orders.csv as JSON pages of 100. A per-page delay
+    that varies with the page number makes the arrival order visibly shuffled. One koan reuses
+    big_orders.csv from the performance episode.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, httpx 0.28.1) with a prototype stub
+    (ThreadingHTTPServer, delay 20 to 50 ms per page) and one shared httpx.Client, two runs:
+      - 100 pages, 10,000 orders. Serial: 100 requests, at most 1 in flight, Freight 693,052.88.
+        8 workers, as_completed: 100 requests, none repeated, at most 8 in flight, same Freight;
+        pages arriving out of page order: 97 in one run, 92 in the other.
+      - Numbered by arrival: 92 and 96 of 100 pages on the wrong page, Freight still 693,052.88;
+        in one run "page 1" began with OrderID 301. executor.map: 100 requests, page order kept.
+      - A page-1 check inside each task: 200 requests, page 1 asked 101 times.
+      - The koan image: sys._is_gil_enabled() True; Py_GIL_DISABLED 0.
+    The GIL and the free-threaded builds, measured the same day with uv 0.14.0 in throwaway
+    containers (uv python install 3.13t 3.14t):
+      - 3.13t: "Python 3.13.18 experimental free-threading build", GIL off at start. Wheels:
+        pandas 2.2.3 yes, pandas 3.0.5 no, numpy 2.6.0 no (newest with one: 2.4.6). Importing
+        pandas 2.2.3 turned the GIL back on: "RuntimeWarning: The global interpreter lock (GIL)
+        has been enabled to load module 'pandas._libs.pandas_parser', which has not declared
+        that it can run safely without the GIL".
+      - 3.14t: "Python 3.14.11 free-threading build" (no "experimental"). numpy 2.6.0 and
+        pandas 3.0.5 install as wheels, GIL still off after import pandas; pandas 2.2.3 has none.
+      - One orientation run on internalsystems (48 cores, shared; not for the lesson text,
+        never a koan), CPU time / wall time with 4 threads: pure-Python loop 1.02 on standard
+        3.13.15, 3.83 on 3.13t, 3.51 on 3.14t; pandas groupby 1.50 on standard (pandas releases
+        the GIL in parts of its C code) yet no sooner than four groupbys in a row, 3.41 on 3.14t
+        with pandas 3.0.5; apply(axis=1) 1.02 on standard.
+      - The unlocked counter (calls += 1 from 4 threads, 500,000 increments expected): 500,000
+        on standard 3.13.15 and on 3.13t with pandas (GIL back on); 423,967 on 3.14t.
+    WHAT TO STAND BEHIND, AND NO FURTHER: the free-threaded build is a separate interpreter
+    you choose to install; the Python in the koan image, in python.org's default download and
+    in most Docker images still has the GIL; a library must declare support or the GIL comes
+    back on import; pandas runs on 3.14t with pandas 3, not with the pandas 2.2.3 the koans
+    pin; races that the GIL hid become visible. Do not promise speedups for pandas on it.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Getting a result (or an exception) back from a thread — 1,257,522 views over 3.
+          "How to get the return value from a thread?" (799,600)
+          "Catch a thread's exception in the caller thread?" (343,970)
+        HERE: future.result() returns the page or raises the page's error in the caller.
+      - Stopping a thread — 2,115,365 views over 4 questions.
+          "Is there any way to kill a Thread?" (1,389,971)
+          "How to stop a looping thread in Python?" (377,248)
+        HERE: you do not kill a worker; give the client a timeout so no call waits forever,
+        and shutdown(cancel_futures=True) drops pages not yet started.
+      - Which kind of parallel, and the GIL — 1,227,561 views over 6 questions.
+          "How to run functions in parallel?" (453,452)
+          "What is the global interpreter lock (GIL) in CPython?" (90,075)
+        HERE: the decision table and step 5.
+      - Shared state between threads — 1,005,692 views over 5 questions.
+          "Using a global variable with a thread" (310,115)
+          "Python threading. How do I lock a thread?" (309,572)
+        HERE: 423,967 of 500,000 without a Lock on 3.14t; collect results from futures
+        instead of appending to shared lists.
+      Left out: "iterate through two lists in parallel" (zip, Series 1); GUI threads; Flask and
+      FastAPI background tasks; asyncio event-loop errors (asyncio is named only).
+
+    THE KOANS (count:queries and predict). The stub's counters are read from the server side,
+    so they count what was received, not what the client believes it sent. No wall-clock time.
+      1. count: the learner's pooled fetch. Blank: requests the server received for 10,000
+         orders at 100 a page (100); the koan also asserts no page was asked twice.
+      2. count: with max_workers=8. Blank: the most requests the server saw at once (8).
+      3. predict: a provided fetch that numbers pages by arrival. Blank: its Freight total
+         (693052.88, the right total). Then the koan checks the learner's version page by page:
+         page 37 must start with OrderID 3601.
+      4. predict, last: the counting row function over 200,000 rows of big_orders.csv in 4
+         thread chunks, a Lock around the counter. Blank: calls made (200000, as with one
+         thread, by construction). The koan prints sys._is_gil_enabled() beside it: the threads
+         did not reduce the work; showing the speed is the notebook's job.
+
+    YOUR TURN: fetch all 100 pages with 4 workers, retry a page that fails once (the stub can
+    be told to fail page 13 the first time), and print the server's request count: it must be
+    101, not 100 and not 200.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:count:queries
+      koan:predict
+      dataset: api-stub
+      koan file: tests/src/koans/python/series4/_35/test_concurrency_for_io.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

@@ -875,7 +875,7 @@ class CurriculumSpec extends Specification {
     static final Set<String> EPISODE_POINTERS_STILL_TO_REMOVE = [
             "airflow", "beam", "bi", "cassandra", "clickhouse", "cockroachdb", "continuousdelivery",
             "dataops", "distributedsql", "duckdb", "elasticsearch", "erpcrm", "flink", "iceberg",
-            "javagroovy", "kafka", "kubernetes", "mongodb", "neo4j", "nosql", "oracle", "polars", "postgresql",
+            "javagroovy", "kafka", "kubernetes", "mongodb", "neo4j", "nosql", "oracle", "postgresql",
             "redis", "spark", "sqlite", "storage", "terraform", "trino", "virtualization",
     ] as Set
 

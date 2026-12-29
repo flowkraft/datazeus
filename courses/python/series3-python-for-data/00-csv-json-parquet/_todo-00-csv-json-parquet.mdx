@@ -1,0 +1,167 @@
+---
+title: "CSV, JSON & Parquet — The Files Data Arrives In, and Why Parquet Usually Wins"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 0
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: read the three files Company S arrives in, say what each one hands back (text, nested
+    documents, typed columns), and choose Parquet when a program will read the file again.
+    TEACHES: a CSV holds text and nothing else; JSON Lines holds one document per line, so one
+    broken line costs one order and not the file; a nested order becomes one row per item; Parquet
+    stores typed columns (datetime, Decimal, int) and lets you read only the columns you ask for;
+    and the way back: Python values that JSON cannot write.
+    BUILDS ON: the Series 1 files episode (the csv and json modules, newline="", encodings), the
+    Series 1 errors episode (try/except around one line), the Series 1 dicts episode (.get on a
+    key that may be missing).
+    LEAVES OUT: pandas' readers (one line here, taught in the episode about dataframes); Excel (the
+    Excel episode); JSON over HTTP (the APIs episode); repairing "19,96" and rejecting the two
+    cut-short payloads (the cleaning-and-validation episode); encodings (the Series 1 files
+    episode); Arrow beyond reading one table (it comes back under polars). Avro, ORC and Feather
+    are named in one line and not shown.
+
+    THE PLAN:
+      1. Run the generator once (python datasets/generated/make_northwind_co_s_files.py) and list
+         the folder with sizes. This is the first time the learner meets the Company S files.
+      2. orders.csv with csv.DictReader: every value is a str ("38.40", "2020-01-01 00:00:00"),
+         and the 468 unshipped orders have ShippedDate "" (an empty string, not None).
+      3. web_orders.jsonl: json.load on the whole file fails at line 2; json.loads line by line
+         keeps 2,763 of 2,765 orders, and the two failures name their line (547, 2180).
+      4. One order, five items: flatten to one row per item (6,898 rows), copying order_ref onto
+         each. The shape varies per document: 111 orders have no ship_to key, 34 have it null.
+      5. orders.parquet with pyarrow.parquet: read_schema shows the types; read_table(columns=[...])
+         and to_pylist() hand back datetime and Decimal('38.40') objects the learner already knows.
+      6. Size and columns: the same 10,000 orders are 1,939,185 bytes as CSV and 384,537 as Parquet,
+         and three columns are about a fifth of the column data.
+      7. The way back: json.dumps of a Parquet row raises "Object of type datetime is not JSON
+         serializable"; default=str or .isoformat() decides what the reader of that JSON gets.
+      8. The choice, said plainly: Parquet when a program reads it again, CSV when a person or a
+         spreadsheet opens it, JSON Lines when records are nested or arrive one at a time.
+
+    THE DATA — WHICH, AND HOW. The Company S files from the generator: orders.csv and
+    orders.parquet (the same table twice), web_orders.jsonl. No pandas yet: csv, json (both known
+    from Series 1) and pyarrow.parquet, the one new import. Arrow arrives here under Parquet, as
+    the curriculum decided; nothing about Arrow is taught beyond "a table of typed columns".
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pandas 2.2.3, polars 1.17.1,
+    pyarrow 18.1.0) on the files written by make_northwind_co_s_files.py:
+      - Sizes in bytes: orders.csv 1,939,185 (10,001 lines with the header), orders.parquet
+        384,537; order_details.csv 542,471, order_details.parquet 188,616; web_orders.jsonl
+        849,686 (2,765 lines). Parquet: one row group, SNAPPY, written by DuckDB v1.4.5.
+      - csv.DictReader: every value a str; first row OrderID '1', Freight '38.40', OrderDate
+        '2020-01-01 00:00:00'. ShippedDate "" on 468 rows. sum(float(...)) of Freight gives
+        693052.88; numpy's sum of the same floats gives 693052.8799999999.
+      - Parquet schema: OrderID int32, OrderDate/ShippedDate timestamp[us], Freight
+        decimal128(19, 2), text columns string. read_table(columns=4).to_pylist()[0] =
+        {'OrderID': 1, 'OrderDate': datetime(2020, 1, 1, 0, 0), 'Freight': Decimal('38.40'),
+        'ShippedDate': datetime(2020, 1, 5, 0, 0)}. pyarrow.compute.sum(Freight) = 693052.88 exact;
+        ShippedDate null_count 468.
+      - Column chunks (compressed bytes): OrderDate 21,800, Freight 49,115, ShipCountry 6,707;
+        these three are 77,622 of 367,977 bytes of column data (21%). The widest are UpdatedAt
+        67,062 and CreatedAt 67,281.
+      - JSON Lines: json.load(file) -> JSONDecodeError "Extra data: line 2 column 1 (char 478)".
+        Line by line: 2,763 parsed; line 547 "Expecting property name enclosed in double quotes",
+        line 2180 "Expecting value". pandas.read_json(lines=True) -> ValueError "Expected object or
+        value"; polars.read_ndjson -> ComputeError: whole-file readers refuse all 2,765.
+      - Nested: 6,898 items in 2,763 orders (0 to 6 per order; 6 orders have none); 104 customers.
+        ship_to missing on 111 orders, null on 34. pd.json_normalize with meta ship_to.country
+        raises KeyError on them unless errors="ignore". Of the 6,898 items, 293 carry unit_price as
+        text like "19,96" and 253 carry qty as text like "60": the cleaning episode's business.
+      - json.dumps(a Parquet row) -> TypeError "Object of type datetime is not JSON serializable".
+      - pandas 2.2.3 vs 3.0.5 (DataPallas's JupyterLab ships 3.0.5): pd.read_parquet gives Freight
+        as object dtype holding Decimal in both; text columns are object in 2.2.3 and str in 3.0.5.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Nested JSON into rows and columns — 2,357,479 views over 3 questions.
+          "How can I convert JSON to CSV?" (1,005,207)
+          "JSON to pandas DataFrame" (932,367)
+          "Python Accessing Nested JSON Data" (419,905)
+        HERE: one web order with its items becomes one row per item, 2,763 orders to 6,898 rows,
+        with ship_to read by .get because 145 orders do not have a usable one.
+      - JSON that json.load cannot read: one document per line, or a broken one — 2,217,979 views
+        over 7 questions.
+          "Handle JSON Decode Error when nothing returned" (430,629)
+          "Loading and parsing a JSON file with multiple JSON objects" (379,802)
+          "Loading JSONL file as JSON objects" (201,770)
+        HERE: json.load stops at "Extra data"; line by line keeps 2,763 and names lines 547 and 2180.
+      - Writing Python values back to JSON — 2,437,266 views over 3 questions.
+          "How can I overcome "datetime.datetime not JSON serializable"?" (1,398,022)
+          "NumPy array is not JSON serializable" (601,876)
+          "Python JSON serialize a Decimal object" (437,368)
+        HERE: the Parquet row that has real types is exactly the row json.dumps refuses.
+      - Reading Parquet, and why a CSV gives back text — 3,128,981 views over 78 questions.
+          "How to read a Parquet file into Pandas DataFrame?" (603,382)
+          "Can pandas automatically read dates from a CSV file?" (431,217)
+          "Pandas reading csv as string type" (215,681)
+        HERE: the same first order from both files: '2020-01-01 00:00:00' and '38.40' from the CSV,
+        datetime and Decimal from Parquet. The pandas one-liner waits for the dataframes episode.
+      Left out: JSON from requests, Flask and Django (the APIs episode; web apps are not covered);
+      pretty-printing and writing a JSON file (the Series 1 files episode); UnicodeDecodeError on a
+      CSV (the same Series 1 episode); the index column a saved CSV grows (the episode about
+      dataframes); Parquet on Spark or S3 (not covered).
+
+    THE KOANS (koan:choose: the learner picks the format or the reader for a job; the blank is
+    what the data did with that choice):
+      1. One bad line: read web_orders.jsonl whole or line by line (choose); orders loaded = ___
+         (2,763). The whole-file reader is shown raising, so the choice is visible.
+      2. Which file kept the money exact: the Parquet Freight total = ___ (Decimal('693052.88'));
+         the float total from the CSV is asserted beside it, not equal to it.
+      3. Three columns of nineteen: from the Parquet footer, compressed bytes of OrderDate, Freight
+         and ShipCountry = ___ (77,622 of 367,977). A counter, never a stopwatch.
+      4. One order, many rows: item rows after flattening = ___ (6,898).
+
+    YOUR TURN: write the 2024 orders (2,398 rows) to a Parquet file of your own with pyarrow, read
+    it back, check OrderDate is still a datetime, then write the same rows as CSV and compare the
+    two sizes.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:choose
+      jupyter
+      dataset: northwind_co_s:files
+      koan file: tests/src/koans/python/series3/_00/test_csv_json_parquet.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

@@ -1,0 +1,169 @@
+---
+title: "Project — From a Messy CSV to a Clean Report, in Plain Python"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "beginner"
+module: "series1-python-fundamentals"
+order: 60
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: the Series 1 project. Take the export the files episode opened, answer "how much freight
+    did we pay, per country and in total?", write a clean CSV, a per-country report and a JSON
+    summary, and prove the total against a sum done by hand. Plain Python, nothing installed.
+    TEACHES: nothing new. A project introduces no syntax; it teaches the order of the work and the
+    habit of checking it: read with the right encoding and delimiter, check every row's width,
+    reject what cannot be trusted and say so, deduplicate by key, convert numbers written the
+    European way, keep a missing value missing, total and sort, write, read back, and count rows in
+    against rows out. The script ends as a module with functions and a __main__ guard, and an error
+    that names the line and the OrderID when a value cannot be read.
+    BUILDS ON: the whole series. The files episode (latin-1, csv with ";", newline="", json), the
+    values and types and strings episodes (text that holds a number, replace), the conditionals
+    episode (Qty "" is falsy, and so would 0 be), the dictionaries episode (the totals pattern), the
+    comprehensions and sorting episode (sorting the totals by value), the functions and errors
+    episodes (small functions, a ValueError that says where), the modules episode (the guard).
+    LEAVES OUT: parsing the two date formats (the dates episode in Series 2; here dates stay text,
+    and the one empty date is reported); typed records, a generator-based reader and errors as
+    classes (the Series 2 project, which reads this same file); pandas (the pandas episodes in
+    Series 3, where this clean-up is a few lines and this project is the check on it); test
+    fixtures and test layout (the pytest episode in Series 4); command-line arguments (the CLI
+    scripts episode in Series 4).
+
+    THE PLAN
+      1. The question, and the answer to check against before any code. Open the file in a text
+         editor, cross out the ragged row and the second 10248, and add the eleven freights by hand
+         or on a calculator: 1,648.60. The script has to reach the same number.
+      2. Read: open(path, encoding="latin-1", newline=""), csv.reader(f, delimiter=";"). A header
+         and 13 data rows.
+      3. Width check, with the line number: line 8, order 10254 (Chop-suey Chinese), has 8 fields
+         against the header's 7. Reject it and keep it in a rejected list. The policy is reject, not
+         repair: the extra field means a value may have shifted, and reporting the row is safer than
+         guessing which one.
+      4. Duplicates by key: 10248 appears again on line 14. Keep the first. The two rows differ in
+         Notes, so comparing whole rows would keep both; comparing OrderID catches it.
+      5. Numbers: to_number("1.140,51") removes the thousands point, then turns the comma into a
+         point, giving 1140.51. Order matters, and both wrong orders are on screen: replacing only
+         the comma gives '1.140.51' and a ValueError; dropping the comma gives 1.14051 and no error.
+         Qty "" becomes None and is counted as missing (order 10253), never 0.
+      6. Totals per country with the dictionaries episode's pattern, sorted by freight, largest
+         first. Round when printing, not while adding.
+      7. Write clean_orders.csv and freight_by_country.csv (UTF-8, newline="") and summary.json
+         (ensure_ascii=False, indent=2). Read the clean CSV back: 11 rows, total 1648.60, Toms
+         Spezialitäten and HILARIÓN-Abastos spelled right.
+      8. Reconcile, printed by the script: 13 rows in = 11 kept + 1 rejected + 1 duplicate.
+      9. Shape it: read_rows(), clean(), totals_by_country(), write_outputs(), main() under the
+         __main__ guard, in one module. When a number cannot be read, raise ValueError with the line
+         number and OrderID in the message rather than the bare "could not convert".
+
+    THE DATA — WHICH, AND HOW. datasets/messy/orders-export.csv, the file the files episode opened
+    (tier 2, committed, 14 lines). The koans read it at /datasets/messy/orders-export.csv. In
+    DataPallas's JupyterLab it is not reachable yet (the app mounts only work/; open in the
+    curriculum header), so the lesson has the learner copy it into work/, as the files episode does.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, standard library only) on a copy of the
+    committed file, with the script the plan describes:
+      - 13 data rows. Rejected: line 8, 10254, 8 fields. Duplicate: line 14, 10248. Kept: 11.
+        13 = 11 + 1 + 1.
+      - Total freight of the 11 kept rows: 1648.6 (printed as 1648.60); the same added by hand from
+        the file's text, and the same from sum() and from a += loop on these values.
+      - Per country, sorted by freight: Austria 1 order 1140.51; Switzerland 1, 148.33; Brazil 3,
+        137.97; Venezuela 1, 81.91; France 2, 73.72; Belgium 1, 51.30; Germany 1, 11.61; Mexico 1,
+        3.25. 8 countries; their rounded totals add back to 1648.60.
+      - Qty: 178 units on the 10 rows that have one; missing on 10253. OrderDate: empty on 10256;
+        in the dd/mm/yyyy form on 10249; every other kept row yyyy-mm-dd.
+      - freight_by_country.csv: 166 bytes, 9 lines ending \r\n (header and 8 countries).
+        clean_orders.csv: 12 lines (header and 11 rows); read back: 11 rows, total 1648.6,
+        "Toms Spezialitäten" and "HILARIÓN-Abastos" present.
+      - summary.json with ensure_ascii=False: rows_in 13, kept 11, rejected ["10254"], duplicates
+        ["10248"], total_freight 1648.6, missing_qty ["10253"].
+      - The wrong totals a careless script prints: ragged row kept 1671.58; duplicate kept 1680.98;
+        both kept 1703.96; "1.140,51" read as 1.14051: 509.23. Replacing only the comma:
+        ValueError: could not convert string to float: '1.140.51'. Header row not skipped:
+        ValueError: could not convert string to float: 'Freight'. int("") on the missing Qty:
+        ValueError: invalid literal for int() with base 10: ''.
+
+    WHAT PEOPLE GET WRONG. A project has no survey of its own; these are the series' confusions this
+    file triggers again (Stack Overflow, surveyed 2026-12-29, views summed per confusion as the
+    earlier briefs give them). Name each where the project meets it, in a line.
+      - Text that holds a number — 13,266,955 views over 6 questions.
+          "How do I parse a string to a float or int?" (4,906,159)
+          "ValueError: could not convert string to float: id" (1,725,101)
+        HERE: step 5 and the header row; the 'Freight' error above is the same question.
+      - Reading and writing CSV lines — 12,643,967 views over 6 questions.
+          "CSV file written with Python has blank lines between each row" (594,801)
+          "How to skip the headers when processing a csv file using Python?" (517,035)
+        HERE: steps 2 and 7.
+      - Sorting a dict by its values — 9,142,413 views over 6 questions.
+          "How do I sort a dictionary by value?" (5,867,229)
+        HERE: step 6.
+      - Catching too much and carrying on — 2,274,351 views over 3 questions.
+          "Python: How to ignore an exception and proceed?" (1,004,844)
+        HERE: step 9. A try/except that skips any row it cannot read would hide 10258, the largest
+        freight in the file; the script raises with the row named, or rejects it into the list
+        that is counted.
+      Left out: pandas versions of each step (the pandas episodes), date parsing (the dates
+      episode), encoding detection (the files episode already said there is none to trust).
+
+    THE KOANS. koan:author: the learner writes the tests. The koan file ships with the test
+    function names and a docstring for each saying what to prove; the bodies are the learner's,
+    calling the learner's own module. What the tests should prove, all from the measurements above:
+      - rows in equal kept plus rejected plus duplicates: 13 = 11 + 1 + 1, rejected ["10254"],
+        duplicates ["10248"];
+      - to_number("1.140,51") == 1140.51 and to_number("32,38") == 32.38;
+      - the total freight is 1648.60 (rounded to 2 places), the number worked out by hand;
+      - Austria's total is 1140.51 and the countries come out largest first;
+      - the missing Qty is reported as ["10253"], not counted as 0;
+      - the clean CSV, read back as UTF-8, has 11 rows and contains "Toms Spezialitäten".
+    How a learner-written test is graded (does the runner also run it against a broken copy to show
+    it can fail?) is the koan writer's call; conftest.py does not describe the author rung.
+
+    YOUR TURN: add two lines to the printed report: the rejected and duplicate OrderIDs with their
+    line numbers, and the share of the total freight that Austria's one order makes up (1140.51 of
+    1648.60). Check the share on a calculator.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:author
+      dataset: messy
+      koan file: tests/src/koans/python/series1/_60/test_first_end_to_end_script.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

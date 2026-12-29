@@ -1,0 +1,174 @@
+---
+title: "venv, pip & uv — Environments That Still Work Next Month"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "advanced"
+module: "series4-python-that-ships"
+order: 0
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: make an environment someone else can rebuild exactly: a virtual environment per
+    project, every package pinned, and a lock that refuses to drift.
+    TEACHES: what an environment is (one Python, one site-packages; sys.prefix); python -m venv,
+    activate and deactivate, and running the venv's python without activating; pip install
+    with a version pin; why pinning pandas alone is not enough (its four dependencies float);
+    pip freeze; a lockfile; uv: uv init, uv add, uv.lock, uv sync --locked, uv run, and
+    uv python install; why uv spread.
+    BUILDS ON: the Series 1 episode about modules, where PyPI and one pip install first appear;
+    DataPallas's JupyterLab, where the learner has run %pip install in a notebook since Series 3
+    and seen the package gone after the container was recreated; the pandas episodes, whose
+    numbers are the ones that move here.
+    LEAVES OUT: project layout and imports (the next episode, about project structure);
+    building and handing over a wheel (the packaging episode); conda, Poetry, pipenv and pyenv
+    (named once each, as tools that solve parts of the same problem); Docker images as the
+    environment (Data Ops).
+
+    THE PLAN:
+      1. The same five lines of pandas on Company S, run under pandas 2.2.3 (the koan image)
+         and 3.0.5 (DataPallas's JupyterLab), give two different Freight totals. The code did
+         not change; the environment did. That is the whole episode in one cell.
+      2. A venv by hand: python -m venv .venv, look inside (bin/python, site-packages with only
+         pip in it), import pandas fails, pip install pandas==2.2.3, import works.
+      3. pip freeze in that venv: five lines, four of them packages the learner never asked
+         for. Pinning pandas left numpy to whatever PyPI has today.
+      4. A lock: uv init, uv add pandas==2.2.3, read uv.lock (every package, every version, with
+         hashes); delete .venv, uv sync --locked, the same freeze comes back.
+      5. Drift on purpose: edit pyproject.toml, do not relock, uv sync --locked refuses with exit
+         code 1 and names the requirement that changed.
+      6. Why uv spread, in two checkable sentences, and where pip's own lock stands today.
+      7. The JupyterLab case: why %pip in a notebook is fine for exploring and why the job's
+         environment is written down in pyproject.toml and uv.lock instead.
+
+    WHY uv SPREAD (say it in these terms, all checkable): uv first appeared on PyPI on
+    2024-02-15 (0.0.5), made by Astral, written in Rust, shipped as one binary that needs no
+    Python to start. It does what venv, pip, pip-tools, pipx and pyenv did separately (measured
+    below: uv venv, uv pip compile, uv tool install, uv python install all work from the same
+    binary), it makes a lockfile the default (uv add writes uv.lock), and it is fast because it
+    resolves and downloads in parallel into a shared cache. Quote no speed figure: Astral
+    publishes its own benchmarks, and the lesson can show the speed live without a number.
+    pip is not standing still: pip 26.2.1 has an experimental pip lock that writes pylock.toml.
+    Say so in one line; the lesson teaches uv's lock because it is the one in daily use.
+
+    THE DATA — WHICH, AND HOW. No dataset of its own (dataset: none). Step 1 reads
+    northwind_co_s/orders.csv and customers.csv from the Series 3 files, only to show a number
+    that changes with the environment. Every venv lives in a throwaway folder.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pandas 2.2.3, numpy 2.5.2, pip
+    26.2.1), each venv inside a --rm container on internalsystems, with network to PyPI:
+      - The koan image's pip freeze lists 24 packages. A fresh python -m venv lists 1 (pip
+        26.2.1); import pandas there fails with ModuleNotFoundError.
+      - pip install pandas==2.2.3 in a fresh venv installed 5 packages: numpy 2.6.0, pandas
+        2.2.3, python-dateutil 4.0.0, pytz 2026.6, tzdata 2026.6. The koan image, built earlier
+        with the same pandas pin, has numpy 2.5.2: the unpinned dependency moved.
+      - Unpinned pip install pandas today (dry run): pandas 3.1.2, numpy 2.6.0. So three pandas
+        versions are live for this course: 2.2.3 (koans), 3.0.5 (JupyterLab), 3.1.2 (PyPI now).
+      - Same code on orders.csv: Freight total 693,052.88; Germany 1,193 orders. Chained
+        assignment orders["Freight"][orders["ShipCountry"] == "Germany"] = 0 leaves 604,688.78
+        under pandas 2.2.3 (with FutureWarning and SettingWithCopyWarning) and 693,052.88 under
+        3.0.5 (ChainedAssignmentError warning, nothing changed). .loc gives 604,688.78 on both.
+      - customers.csv CustomerID dtype: object on 2.2.3, str on 3.0.5, so a check written as
+        dtype == object is True on one and False on the other.
+      - uv 0.14.0 (newest on PyPI, 2026-12-17). uv init --app writes pyproject.toml with
+        requires-python >=3.13; uv add pandas==2.2.3 gives a uv.lock with 6 [[package]] entries
+        (the project plus the same 5). A second checkout with no .venv: uv sync --locked exit 0,
+        pip freeze identical. pyproject edited to pandas==3.0.5 without uv lock: uv sync --locked
+        exit 1, "The lockfile at uv.lock needs to be updated, but --locked was provided", naming
+        the change from pandas==2.2.3 to pandas==3.0.5.
+      - uv export --format requirements-txt and uv pip compile both write all 5 pins.
+      - pip lock pandas==2.2.3 (pip 26.2.1) ran, flagged as experimental, and wrote a
+        pylock.toml listing the same 5 packages.
+    PANDAS 2 vs 3: this episode is where the difference is the point. Show both numbers; the
+    owner decides which pandas the course pins.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Pinning and reproducing what is installed — 9,680,495 views over 6 questions.
+          "How can I install packages using pip according to the requirements.txt file from a local directory?" (3,922,160)
+          "Installing specific package version with pip" (3,292,649)
+          "Pip freeze vs. pip list" (315,415)
+        HERE: the five-line freeze after one pin, numpy 2.6.0 against the image's 2.5.2, and
+        the lock that pins all five.
+      - Activating, leaving and finding the environment — 9,778,754 views over 6 questions.
+          "How to leave/exit/deactivate a Python virtualenv" (3,271,142)
+          "How do I remove/delete a virtualenv?" (1,825,375)
+          "Where does pip install its packages?" (1,450,535)
+        HERE: .venv/bin/python run directly needs no activate; sys.prefix says which
+        environment is running; deleting .venv is safe because uv sync rebuilds it.
+      - "externally-managed-environment" and the system Python — 4,525,122 views over 4.
+          "How do I solve "error: externally-managed-environment" every time I use pip 3?" (2,294,041)
+          "pip/python: normal site-packages is not writeable" (855,029)
+        HERE: one line: the operating system's Python belongs to the operating system, and the
+        error's own advice is a venv. Not measured here (the koan image is not such a system).
+      - Which Python version, and which tool — 5,115,983 views over 4 questions.
+          "Use a different Python version with virtualenv" (2,593,029)
+          "What is the difference between venv, pyvenv, pyenv, virtualenv, virtualenvwrapper, pipenv, etc.?" (781,010)
+        HERE: uv python install and requires-python, and the one sentence on uv replacing the
+        list in that question's title.
+      Left out: installing pip itself and "pip is not recognized" (the first-script and modules
+      episodes in Series 1); SSL, proxy and certificate errors; packages that need a C
+      compiler (not this course).
+
+    THE KOANS (process:tool; offline: no koan may need PyPI):
+      1. The koan makes a venv in tmp_path and runs its python with -c "import pandas" in a
+         subprocess. Blank: how many packages does pip list show in the new venv? (1)
+      2. The lesson ships a one-line requirements.txt, pandas==2.2.3. The koan reads the koan
+         image's own metadata and asks how many packages pandas needs that the file leaves to
+         chance. (4: numpy, python-dateutil, pytz, tzdata.) Measured: requires("pandas")
+         returns 85 entries, almost all optional extras; with the markers evaluated by
+         packaging.requirements (in the image), 4 apply. The koan does that evaluation for the
+         learner, so the blank stays about the data.
+      3. The lesson ships the pyproject.toml and uv.lock measured above. The koan reads uv.lock
+         with tomllib. Blank: the numpy version the lock pins (2.6.0), next to the image's 2.5.2
+         printed by the koan: the lock, not the image, is what uv sync installs.
+
+    YOUR TURN: make a uv project for the Series 3 project's code, add the libraries it imports
+    with exact pins, delete .venv, rebuild it with uv sync --locked, and show that pip freeze
+    is unchanged.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:process:tool
+      dataset: none
+      koan file: tests/src/koans/python/series4/_00/test_environments_and_dependencies.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

@@ -1,0 +1,173 @@
+---
+title: "Text Cleaning — Trimming, Splitting and Matching Messy Strings"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 60
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: repair text that is almost right, so it groups, joins and sums correctly: a city
+    with a trailing space, the same city in three cases, a phone number inside a free-text
+    note, and "1.140,51" that has to become 1140.51. Count the distinct values before and
+    after, every time.
+    TEACHES: the .str accessor on a whole column (strip, casefold, replace, split, extract);
+    assigning the result back, because a string is never changed in place; a normalised key
+    column kept beside the original, not over it; why .str.title() is not a cleaner;
+    str.extract with a regex that names its groups; text numbers with a decimal comma, by
+    read_csv(decimal=",", thousands=".") when the whole file uses them, and by two replaces in
+    the right order when only one column does.
+    BUILDS ON: the strings episode (strip, split and replace on one string); the
+    regular-expressions episode; the files-and-encodings episode (the messy file is Latin-1
+    and semicolon-separated); the pandas DataFrames episode; the groupby-and-merge episode (a
+    group that splits in two, a join that loses rows).
+    LEAVES OUT: values that cannot be repaired (a payload cut short, a missing quantity,
+    unit prices stored as text in the web feed): the validation episode. A date column
+    in two formats: the dates episode. NaN in a text column: the missing-data episode. Fuzzy
+    matching and Unicode normalisation: one sentence each; Company S has no non-ASCII text to
+    show them on.
+
+    THE DATASET — OPEN FOR THE OWNER. The curriculum says messy. The messy CSV has the
+    number defects (Freight "32,38" and "1.140,51"), but not one trailing space or case
+    variant: its 13 data rows cannot carry the trimming and matching half of the title.
+    Company S's orders.csv and customers.csv carry exactly that half, measured below. This
+    brief uses both: the messy CSV for text to number, Company S for trimming, splitting and
+    matching. Either the dataset field becomes "messy, northwind_co_s:files", or the
+    lesson drops one half.
+
+    THE PLAN:
+      1. The symptom first: a top-5 of orders per ship city where Tampere appears twice.
+      2. What is different: repr() of the two values; the trailing space shows.
+      3. Strip, and assign it. Count distinct values: 62, then 53. Casefold into a key
+         column: 46. Keep ShipCity as it was; the key is for grouping and joining.
+      4. Why not .str.title(): it gives "Rio De Janeiro" on 956 orders.
+      5. Matching against a clean list: the customers' cities, cleaned the same way; count
+         what matches before and after.
+      6. A value inside a sentence: the "Please call ahead: <name>, <phone>." notes; split
+         and str.extract, and the regex that looks right and misses 15.
+      7. Text to number: the messy CSV's Freight, the wrong replace and the right one.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s:files (orders.csv, customers.csv) and messy
+    (orders-export.csv).
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pandas 2.2.3); pandas 3.0.5 in
+    scratch gives the same counts, with the str dtype:
+      - orders.csv, 10,000 rows. ShipCity: 62 distinct values; 53 after strip; 46 after
+        strip and casefold. 797 rows have a space at an edge.
+      - Orders to "Tampere" exactly: 267. After strip and casefold: 945. The raw top 5 shows
+        "Tampere " fifth with 523; cleaned, Tampere is second with 945.
+      - The variants, for the lesson to show: "Tampere " and TAMPERE beside Tampere,
+        " Gothenburg", ANTWERP, CORDOBA, PORTO, munich, seville, stockholm.
+      - .str.title() changes "Rio de Janeiro" to "Rio De Janeiro" on 956 orders, besides the
+        fixes it is wanted for (munich 266, TAMPERE 155, ANTWERP 106, PORTO 61).
+      - customers.csv City: 58 distinct; 51 after strip; 45 after strip and casefold.
+        ContactName: 3 with a trailing space, 4 with a double space ("Maya  Rossi");
+        .str.split().str.join(" ") fixes all 7.
+      - Against the 45 cleaned customer cities: raw ShipCity matches 8,551 of 10,000 orders;
+        the key matches 9,967. The 33 left are all Turin, Italy: no customer lives there, a
+        real ship-to city, not a defect.
+      - A bare o.ShipCity.str.strip() with no assignment leaves 62 distinct values.
+      - DeliveryNotes: 526 non-empty. 54 read "Please call ahead: <name>, <phone>."
+        r"^Please call ahead: (?P<name>[^,]+), (?P<phone>[^.]+)\.$" extracts 39; the 15 it
+        misses have dots in the phone ("001.389.3236"). (?P<name>.+?), (?P<phone>.+)\.$
+        extracts 54. 3 of the names carry a double space.
+      - messy orders-export.csv (sep=";", encoding latin-1; one bad line skipped, 12 rows
+        load): Freight read as text. .replace(",", ".") on the Series changes 0 of 12 values
+        (it matches whole values); .str.replace(",", ".") changes 12, turns "1.140,51" into
+        "1.140.51", and to_numeric(errors="coerce") makes it NaN: sum 540.47. Removing the
+        dot first, then the comma: sum 1,680.98, max 1,140.51.
+        read_csv(..., decimal=",", thousands="."): float64, sum 1,680.98.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Trimming a whole column or frame — 1,963,047 views over 13 questions.
+          "Strip / trim all strings of a dataframe" (482,350)
+          "Strip whitespace from strings in a column" (280,106)
+          "How can I strip the whitespace from Pandas DataFrame headers?" (138,302)
+        HERE: .str.strip() on ShipCity, 62 to 53, and the same on the header names.
+      - The method ran and nothing changed — 182,904 views over 2 questions.
+          "Why doesn't calling a string method (such as .replace or .strip) modify (mutate)
+          the string?" (108,417)
+          "Why doesn't .strip() remove whitespaces?" (74,487)
+        HERE: the bare call that leaves 62. Assign it.
+      - replace that does not replace — 1,667,750 views over 8 questions.
+          "How to replace text in a string column of a Pandas dataframe?" (749,888)
+          "pandas applying regex to replace values" (197,310)
+          "replace() method not working on Pandas DataFrame" (133,543)
+        HERE: Series.replace changes 0 of 12, .str.replace changes 12.
+      - Text with a decimal comma into a number — 303,898 views over 4 questions.
+          "Replace comma with dot Pandas" (165,503)
+          "Strip all non-numeric characters (except for ".") from a string in Python" (85,568)
+        HERE: 540.47 against 1,680.98; the order of the two replaces is the lesson.
+      - Splitting and trimming the pieces — 856,020 views over 4 questions.
+          "How to split by comma and strip white spaces in Python?" (769,732)
+        HERE: the call-ahead notes, split on ", " into name and phone.
+      Left out: removing whitespace from a single Python string (21,536,098 views over 178
+      questions, led by "Remove all whitespace in a string", 3,115,253): the strings
+      episode's. NaN in text columns (4,640,515 views over 24): the missing-data episode's.
+
+    THE KOANS:
+      1. diagnose: orders per ship city, raw, with "Tampere" looked up; the blank is the
+         raw count (267), then the count after strip and casefold (945).
+      2. complete: build the key column; the koan asserts 46 distinct keys and that ShipCity
+         itself still holds "Rio de Janeiro".
+      3. complete: Freight from the messy CSV as text into numbers; the koan asserts the sum
+         is 1,680.98, and the blank is how many values the one-replace version turned to NaN
+         (1).
+      4. diagnose: the strict call-ahead regex; the blank is how many notes it extracted (39
+         of 54).
+
+    YOUR TURN: clean customers.csv City the same way (58 distinct values to 45), then fix
+    ContactName with split and join and count what changed (7).
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:diagnose
+      dataset: messy
+      koan file: tests/src/koans/python/series3/_60/test_text_cleaning.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it.
+    Tampere's 945 orders reported as 267 (or as two rows, 523 and 267): nothing errors, the
+    report is simply wrong. A count of distinct values before and after each step is how you
+    notice. */}
+
+TODO

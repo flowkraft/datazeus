@@ -1,0 +1,178 @@
+---
+title: "Modules & the Standard Library — import, Your Own Module and __main__"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "beginner"
+module: "series1-python-fundamentals"
+order: 55
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: move the functions of the last episodes out of one long script into a file other scripts
+    import, make that file still runnable on its own, use what ships with Python before writing it by
+    hand, and install one package from PyPI knowing which Python it went into.
+    TEACHES, in this order: import a module and call through its name (import statistics,
+    statistics.median); from ... import ...; import ... as ...; what the standard library is and how
+    to find out what is in it (the docs' module index); your own module: a .py file in the same folder
+    is importable by its name; import runs the file once, top to bottom; __name__, and
+    if __name__ == "__main__": so the file prints only when it is the one you ran; python valley.py
+    and python -m valley; a file named like a standard module hides that module; PyPI, and one
+    python -m pip install, and why `python -m pip` rather than `pip`.
+    BUILDS ON: the first-script episode (running a .py from a terminal), the functions episode
+    (total() moves into the module), the errors episode (reading ModuleNotFoundError and
+    AttributeError), the dictionaries episode (counting by hand, which Counter replaces), the
+    comprehensions episode (the orders as dicts), the values and types episode (float sums; Decimal).
+    LEAVES OUT: packages with __init__.py, relative imports, circular imports and sys.path (the
+    project structure episode in Series 4); virtual environments, requirements files and uv (the
+    environments episode in Series 4); reloading a module inside a running notebook (the notebooks
+    vs scripts episode in Series 3); command-line arguments (the CLI scripts episode in Series 4);
+    datetime beyond subtracting two dates (the dates episode in Series 2); publishing a package.
+
+    THE PLAN
+      1. The eight Valley Trading orders and total() from the last episodes go into valley.py, with
+         a print at the bottom. python valley.py prints "Valley Trading, December 2024: 13848.76".
+      2. report.py in the same folder: import valley, then print("report total",
+         valley.total(valley.ORDERS)). Running report.py prints two lines: the module's own print ran
+         when it was imported. Import it a second time in the same script: still two lines, because a
+         module runs once per program and the second import reuses it.
+      3. Put the print under if __name__ == "__main__":. python valley.py and python -m valley still
+         print the line; report.py now prints one line, "report total 13848.76". Print __name__ in
+         both cases: "__main__" for the file you ran, "valley" for the imported one.
+      4. The standard library instead of hand-written code, on the same orders: statistics.median of
+         the eight values is 1611.29 (the mean, 1731.095, sits higher because 9802 pulls it up);
+         collections.Counter of the channels gives Web 3, Phone 2, Sales rep 2, EDI 1, the counting
+         loop from the dictionaries episode in one line; math.fsum adds them to 13848.76;
+         Decimal("898.32") against Decimal(898.32); date(2024, 12, 25) - date(2024, 12, 2) is 23 days,
+         and 9 December 2024 was a Monday.
+      5. The two import mistakes on this page: import datetime, then datetime.now() raises
+         AttributeError (the module and the class share a name; from datetime import datetime is the
+         other form); statistics([1, 2]) raises TypeError: 'module' object is not callable.
+      6. Save a file as statistics.py or csv.py next to the script and the real module disappears.
+         Python 3.13 says so at the end of the error message (quoted below); older versions do not.
+      7. A package that does not ship with Python: import tabulate raises ModuleNotFoundError. PyPI,
+         then python -m pip install tabulate in JupyterLab's terminal (or python.org's Python's),
+         then the orders as a table. `python -m pip` installs into the Python that `python` starts; a
+         bare `pip` may belong to another one ("installed but cannot import", below). Name
+         externally-managed-environment and point to the environments episode.
+
+    THE DATA — WHICH, AND HOW. Literals: Valley Trading's (VALL1) eight December 2024 Northwind
+    Company S orders, as the comprehensions episode typed them (id, date, freight, value, channel),
+    now living in valley.py:
+        ORDERS = [{"id": 9759, "date": "2024-12-02", "freight": 28.66, "value": 900.11, "channel": "Web"},
+                  ... the same eight dicts ...]
+        def total(orders):
+            return round(sum(o["value"] for o in orders), 2)
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pip 26.2.1), on files written to a
+    scratch folder and run as subprocesses; the rows were looked up read-only in the copy of
+    northwind_co.duckdb, schema northwind_co_s:
+      - No guard: python valley.py prints "Valley Trading, December 2024: 13848.76"; report.py,
+        importing it twice, prints 2 lines (that line once, then "report total 13848.76"). With the
+        guard: report.py prints 1 line; python valley.py and python -m valley print the line.
+      - statistics.median: 1611.29. statistics.mean: 1731.095 (f"{:.2f}" gives 1731.10). Median
+        freight: 46.93.
+      - Counter: Counter({'Web': 3, 'Phone': 2, 'Sales rep': 2, 'EDI': 1}); most_common(1) is
+        [('Web', 3)].
+      - math.fsum of the values: 13848.76. Decimal sum of the values typed as strings: 13848.76.
+        Decimal(898.32): 898.3200000000000500222085975110530853271484375.
+      - date(2024, 12, 25) - date(2024, 12, 2): 23 days, 0:00:00. date(2024, 12, 9).strftime("%A"):
+        Monday.
+      - import datetime; datetime.now(): AttributeError: module 'datetime' has no attribute 'now'.
+        import statistics; statistics([1, 2]): TypeError: 'module' object is not callable.
+      - A statistics.py next to the script: AttributeError: module 'statistics' has no attribute
+        'median' (consider renaming '.../statistics.py' since it has the same name as the standard
+        library module named 'statistics' and prevents importing that standard library module).
+        A script saved as csv.py: AttributeError: module 'csv' has no attribute 'reader', same hint.
+      - import tabulate in the koan image: ModuleNotFoundError: No module named 'tabulate'.
+      - In a throwaway koan-image container with network: python -m pip install tabulate installed
+        tabulate 0.10.0; tabulate(rows, headers=["Order", "Date", "Channel", "Value"],
+        floatfmt=".2f") prints the eight orders aligned, values right-aligned, 762.60 kept as such.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - "No module named ...", pip not found, installed but not importable — 13,740,690 views over
+        6 questions.
+          "'pip' is not recognized as an internal or external command" (3,506,639)
+          "Error "ImportError: No module named requests"" (3,120,199)
+          "How do I solve "error: externally-managed-environment" every time I use pip 3?" (2,294,041)
+          "Unable to import a module that is definitely installed" (783,177)
+        HERE: step 7. python -m pip, and one Python; the rest is the environments episode.
+      - Importing your own file — 6,607,328 views over 4 questions.
+          "How do I import other Python files?" (3,300,676)
+          "How do I call a function from another .py file?" (2,165,165)
+          "Python can't find module in the same folder" (556,860)
+        HERE: steps 1 and 2. The folder that counts is the one Python starts in.
+      - if __name__ == "__main__": — 5,192,131 views over 4 questions.
+          "What does if __name__ == "__main__": do?" (5,058,476)
+        HERE: steps 2 and 3, the extra printed line, gone.
+      - The module and the thing inside it, and a file that hides a module — 4,413,026 views over 5
+        questions.
+          "TypeError: 'module' object is not callable" (2,397,720)
+          "AttributeError: 'module' object has no attribute" (979,597)
+          "AttributeError: module 'datetime' has no attribute 'now'" (288,874)
+        HERE: steps 5 and 6.
+      Left out: "How do I unload (reload) a Python module?" (1,017,871; the notebooks vs scripts
+      episode), relative imports (the project structure episode), venv (the environments episode).
+
+    THE KOANS. run_tool() runs `python -m <module>` in a subprocess and has no folder argument, so
+    the koan writer must decide where the learner's valley.py lives and make it importable (the
+    folder pytest starts in, or PYTHONPATH).
+      1. koan:process:tool. The learner writes valley.py. The koan asserts run_tool("valley")
+         returns exit code 0 and the output "Valley Trading, December 2024: 13848.76".
+      2. koan:process:tool. report.py is given; it imports valley and prints one line. The koan
+         asserts run_tool("report") prints exactly ["report total 13848.76"]. Without the guard it
+         prints 2 lines; the learner moves valley's print under if __name__ == "__main__":.
+      3. koan:complete. The learner replaces hand-written code with the standard library: the median
+         of the eight values (1611.29) and the commonest channel ([('Web', 3)]) via Counter.
+
+    YOUR TURN: in JupyterLab's terminal, python -m pip install tabulate, then add a function to
+    valley.py that prints the orders as a table, called only under the __main__ guard. Not graded:
+    the koan image has no network and no tabulate.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:process:tool
+      koan:complete
+      dataset: literals
+      koan file: tests/src/koans/python/series1/_55/test_modules_and_the_standard_library.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

@@ -1,0 +1,169 @@
+---
+title: "Cleaning & Validation — Types, Ranges and Rows You Should Reject"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 65
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: check every record from the web shop's feed against written rules, decide out loud
+    what happens to each one that fails (reject it, repair it and count the repair, or stop the
+    job), and prove that kept plus rejected equals read and that the total reconciles with the
+    database.
+    TEACHES: a validate(record) function that returns a list of reasons, empty when the record
+    is good; a Counter of reasons as the job's report; the three decisions and who owns each;
+    types (is it a number), ranges (is it a plausible number), and rules across fields (a
+    Shipped order has a ShippedDate); why errors="coerce" and on_bad_lines="skip" are
+    decisions, not fixes; duplicates by key, not by whole row; reconciling with unrounded
+    numbers.
+    BUILDS ON: the text-cleaning episode (there the value could be repaired; here it cannot,
+    or should not be silently); the errors episode (an exception is information); the
+    CSV, JSON and Parquet episode (the feed is JSON Lines); the HTTP APIs episode (the same
+    feed, fetched); the missing-data episode (NaN and dtypes).
+    LEAVES OUT: logging the rejects and failing a scheduled job: the logging-and-errors
+    episode. Testing validate() itself: the pytest episode. Validation libraries (pydantic,
+    pandera): one sentence; the curriculum names none, and a plain function shows the idea.
+    Encodings: the files-and-encodings episode.
+
+    THE PLAN:
+      1. Read web_orders.jsonl, one line at a time; json.loads fails on 2 lines. Keep the line
+         number and the text; those 2 are rejected, they cannot be repaired.
+      2. The types: unit_price is text on 293 items ("19,96"), qty on 253 ("12"). The trap
+         first: to_numeric(errors="coerce") turns them into NaN and the revenue quietly
+         drops 4.12%. Then the decision: the text is unambiguous, so repair it and count it.
+      3. A record with nothing to sell: 6 orders arrive with an empty items list. The
+         database has lines for them, the feed does not. Reject with a reason; the
+         reconciliation will need them.
+      4. A field that is missing but can be looked up: ship_to, absent or null on 145 orders.
+         Not a reject; the customer's country is in customers.csv (the Series 3 project does
+         it).
+      5. Ranges and cross-field rules on orders.csv: quantities, prices and discounts all
+         within bounds; 188 Shipped orders with no ShippedDate. A finding is reported, not
+         dropped: the revenue is real; the missing date is the warehouse's to fix.
+      6. The messy CSV, for the two silent drops: on_bad_lines="skip" loses order 10254 with
+         no message; duplicated() finds 0 duplicates in a file that has one.
+      7. Reconcile: feed total plus what was rejected equals the database's web revenue, to
+         the cent, compared before rounding.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s:files: web_orders.jsonl, orders.csv,
+    order_details.csv; and messy (orders-export.csv) for step 6.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pandas 2.2.3); pandas 3.0.5 in
+    scratch gives the same counts:
+      - web_orders.jsonl: 2,765 lines. 2 fail json.loads: line 547 (WEB-3652, cut at 226
+        characters, "Expecting property name enclosed in double quotes") and line 2180
+        (WEB-8535, cut at 140, "Expecting value"). 2,763 parse, holding 6,898 items.
+      - unit_price: a float on 6,605 items, text on 293 (in 281 orders), always a decimal
+        comma ("99,99" shape 240, "9,99" shape 53). qty: an int on 6,645, text on 253.
+        480 orders have a text price or qty.
+      - float("19,96"): ValueError. In a DataFrame: qty * unit_price raises TypeError
+        ("can't multiply sequence by non-int of type 'float'"); astype(float) raises
+        ValueError.
+      - to_numeric(errors="coerce") on unit_price: 293 NaN, revenue 3,940,221.39, which is
+        169,372.19 (4.12%) short of the repaired 4,109,593.57. No error, no warning.
+      - Empty items: 6 orders (WEB-1211, WEB-5001, WEB-6601, WEB-6683, WEB-7700, WEB-8202).
+        The database holds 17 lines for them, 11,445.01 of revenue.
+      - ship_to: absent on 111 orders, null on 34. Where present, its country always equals
+        the customer's Country.
+      - Ranges in the feed: qty 4 to 178, unit_price 6.0 to 81.0, discount 0 to 0.15. Every
+        customer and sku exists; no order_ref twice.
+      - orders.csv: Freight 0.81 to 726.54; order_details Quantity 4 to 186, Discount 0 to
+        0.15. ShippedDate empty on 468 orders = 188 Shipped + 175 Cancelled + 105 Open. No
+        order shipped before it was ordered; no Cancelled or Open order has a ShippedDate.
+      - Reconciliation, web channel: the repaired feed 4,109,593.5730; the database
+        4,122,791.5355; the difference 13,197.9625 is exactly the 2 cut-short orders
+        (1,585.60 and 167.352 in the database) plus the 6 empty ones (11,445.0105).
+        Rounding each figure first and adding gives 4,122,791.53: one cent off.
+      - messy orders-export.csv: the default parser stops with "Expected 7 fields in line 8,
+        saw 8". on_bad_lines="skip": 12 rows, 10254 gone, no message. duplicated(): 0;
+        OrderID.duplicated(): 1 (10248, whose second copy's Notes say "duplicate of row 1").
+        Missing: OrderDate 1, Qty 1, Notes 6; dropna() keeps 4 of 12 rows,
+        dropna(subset=["Qty", "OrderDate"]) keeps 10.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Finding and dropping duplicates — 2,869,629 views over 38 questions.
+          "How do I get a list of all the duplicate items using pandas in python?" (726,396)
+          "Drop all duplicate rows across multiple columns in Python Pandas" (599,203)
+          "How to count duplicate rows in pandas dataframe?" (338,608)
+        HERE: duplicated() finds 0 in the messy file; by OrderID it finds 1. A duplicate is
+        defined by a key, and you choose it.
+      - Is this text a valid date or number — 726,129 views over 12 questions.
+          "How do I validate a date string format in python?" (454,586)
+          "How do I fix invalid literal for int() with base 10 error in pandas" (88,687)
+        HERE: "19,96" and "12" as text; the ValueError is information, coerce hides it.
+      - Checking a record's structure — 755,533 views over 19 questions.
+          "Validate JSON data using python" (138,837)
+          "How to validate more than one field of a Pydantic model?" (106,498)
+          "How to validate structure (or schema) of dictionary in Python?" (89,374)
+        HERE: validate(record) returning reasons; a missing ship_to and an empty items list
+        are different decisions.
+      Left out: duplicate index values (2,931,269 views over 39 questions): pandas indexes,
+      the pandas course's. UnicodeDecodeError (1,089,196 views over 16): the files-and-encodings
+      episode's.
+
+    THE KOANS:
+      1. diagnose: unit_price through to_numeric(errors="coerce"); the blanks are how many
+         became NaN (293) and the revenue lost (169,372.19).
+      2. complete: write validate(record). The koan asserts kept + rejected == 2,765, and the
+         blanks are the reason counts (2 cut short, 6 with no items).
+      3. diagnose: the messy CSV read with on_bad_lines="skip"; the blank is the missing
+         OrderID (10254), then what duplicated() returns (0).
+      4. complete: the reconciliation. The koan asserts feed + rejected == database with
+         math.isclose on unrounded values; the blank is how many orders explain the gap (8).
+
+    YOUR TURN: add the cross-field rule to orders.csv, Status "Shipped" requires a
+    ShippedDate, and count the orders that break it (188).
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:diagnose
+      koan:complete
+      dataset: northwind_co_s:files
+      koan file: tests/src/koans/python/series3/_65/test_cleaning_and_validation.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it.
+    errors="coerce" makes web revenue 169,372.19 too low with no message; on_bad_lines="skip"
+    loses an order with no message. kept + rejected == read, and a reconciliation to the
+    database, are how you notice. */}
+
+TODO

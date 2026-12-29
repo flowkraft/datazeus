@@ -1,0 +1,150 @@
+---
+title: "Conditionals & Truthiness — if, elif, and What Python Counts as False"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "beginner"
+module: "series1-python-fundamentals"
+order: 25
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: write the decisions a data script makes about each row (which band, shipped or not, which
+    countries) so that every row lands where it should, and know when a 0 or an empty value is a real
+    value and not a missing one.
+    TEACHES, in this order: comparisons give True or False; if, elif, else, and that the first true
+    branch wins, so order matters; and, or, not; `in` with a tuple of allowed values; the one-line
+    form `a if cond else b`; truthiness: 0, 0.0, "", None, [] and {} count as false in an `if`, and
+    "0", "False", " " and [0] count as true; `is None` when "missing" is what you mean; the `x or
+    default` shortcut and when it lies.
+    BUILDS ON: the values and types episode (bool, None, `is None`), the lists and dictionaries
+    episodes (the day's orders, order 9802's lines).
+    LEAVES OUT: if inside a comprehension (the comprehensions and sorting episode); `if __name__ ==
+    "__main__"` (the modules episode); exceptions as the other way to decide (the errors episode);
+    match/case (not used in this course, named once); pandas boolean masks and "the truth value of a
+    Series is ambiguous" (the pandas episodes in Series 3).
+
+    THE PLAN
+      1. Dune Traders' four December 2024 orders (below). A freight band per order: heavy from 100,
+         medium from 30, light below. Written with the conditions in the right order: medium, heavy,
+         light, medium.
+      2. The same rule with the two conditions swapped: freight >= 30 first. 117.82 is "medium" now;
+         no order is heavy. Nothing raised. First true branch wins.
+      3. Not shipped yet: two orders have no ShippedDate (None). `if not shipped:` finds them, and so
+         does `if shipped is None:`. Say why the second is the one to keep (next step).
+      4. Truthiness table, typed in a notebook cell with bool(): 0, 0.0, "", None, [], {} are False;
+         " ", "0", "False", [0] are True. bool("False") is True is the one that bites a CSV reader.
+      5. The trap with real money. Order 9802's lines: two have discount 0.0. A script meant "use 5%
+         when the discount is missing" and wrote `d = discount or 0.05`. The 0.0 lines got 5% too:
+         the order comes to 3146.97, not 3182.03. Fix: `0.05 if discount is None else discount`.
+      6. Several conditions: the day's seven orders (the dictionaries episode), German-speaking
+         countries. `country == "Germany" or "Austria"` keeps all 7, because "Austria" alone is true.
+         `country in ("Germany", "Austria")` keeps 1. Then and / or / not with brackets.
+      7. The one-line form for a label: "shipped" if shipped else "open".
+
+    THE DATA — WHICH, AND HOW. Literals from Northwind Company S: Dune Traders' (DUNET, Munich) four
+    orders of December 2024; order 9802's discounts; the seven orders of 2024-12-03 from the
+    dictionaries episode. Typed in:
+        dune = [(9820, "Shipped", "2024-12-16", 99.20), (9923, "Shipped", "2024-12-26", 117.82),
+                (9960, "Open", None, 4.14), (9978, "Open", None, 33.52)]
+        discounts_9802 = [0.00, 0.05, 0.15, 0.00, 0.05]   # with the prices and quantities from
+                                                          # the values and types episode
+    Measured 2026-12-29 in the koan image (Python 3.13.15), rows looked up read-only in the copy of
+    northwind_co.duckdb, schema northwind_co_s:
+      - Bands, right order: medium, heavy, light, medium (1 heavy). Swapped: medium, medium, light,
+        medium (0 heavy).
+      - Orders without a ship date: 9960 and 9978, both Open, placed 2024-12-26 and 2024-12-29.
+        Company S has 468 orders with no ShippedDate out of 10,000 (Status: 9,720 Shipped,
+        175 Cancelled, 105 Open).
+      - Order 9802: 3182.03 with its real discounts; 3146.97 with `discount or 0.05`; 35.06 too
+        little. 12,674 of Company S's 25,233 order lines have discount 0, so the trap hits half the
+        lines of a real file.
+      - On the day's 7 orders: `country == "Germany" or "Austria"` counts 7; `in ("Germany",
+        "Austria")` counts 1 (Bramble Grocers, 9766).
+      - bool() of 0, 0.0, "", None, [], {}: False. Of " ", "0", "False", [0]: True.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Is it empty: lists, strings, dicts — 10,904,707 views over 4 questions.
+          "How do I check if a list is empty?" (5,425,934)
+          "How to check if the string is empty in Python?" (3,572,931)
+          "How to check if a dictionary is empty?" (1,284,711)
+        HERE: step 4. `if not orders:` is the idiom; it is right for empty and wrong for 0.
+      - Combining conditions: and, or, `in` — 8,451,215 views over 4 questions.
+          "Fastest way to check if a value exists in a list" (3,087,405)
+          "What is Python's equivalent of && (logical-and) in an if-statement?" (3,081,841)
+          "Check if something is (not) in a list in Python" (2,262,658)
+        HERE: step 6, the country filter that kept 7 of 7.
+      - One-line if — 4,289,349 views over 2 questions.
+          "Putting a simple if-then-else statement on one line" (2,792,525)
+          "How to write inline if statement for print?" (1,496,824)
+        HERE: step 7, one line; and the discount fix in step 5 is the same form.
+      - None, 0 and "False": which one did you test — 2,714,905 views over 6 questions.
+          "Converting from a string to boolean in Python" (1,540,816)
+          "In Python how should I test if a variable is None, True or False" (752,290)
+          "Check if any item in Python list is None (but include zero)" (162,018)
+        HERE: steps 3 to 5. The third title is order 9802's 0.0 discounts exactly.
+      Left out: `if __name__ == "__main__"` (the modules episode), "does this file exist" (the files
+      episode), if/else inside a comprehension (the comprehensions and sorting episode), empty
+      DataFrames and NaN checks (the pandas episodes).
+
+    THE KOANS
+      1. koan:predict. The band function with the conditions swapped, run on Dune Traders' four
+         orders: how many came out "heavy"? ___ is 0. (Right order: 1.)
+      2. koan:diagnose. `discount or 0.05` on order 9802. The koan shows the total and asks for it:
+         ___ is 3146.97. Then the learner fixes the line and the koan asserts 3182.03, SQL's figure.
+      3. koan:diagnose. The country filter written with `== ... or "Austria"`: it kept ___ of the
+         day's orders (7). The learner fixes it; the koan asserts 1.
+      4. koan:predict. How many of Dune Traders' orders does `if not shipped:` count as unshipped?
+         ___ is 2.
+
+    YOUR TURN: print one line per Dune Traders order: "shipped" or "open" (from the ship date, tested
+    with `is None`), plus its freight band. Expected: 9923 is the only shipped heavy order.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:predict
+      koan:diagnose
+      dataset: literals
+      koan file: tests/src/koans/python/series1/_25/test_conditionals_and_truthiness.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

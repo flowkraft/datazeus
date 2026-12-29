@@ -1,0 +1,154 @@
+---
+title: "Inheritance vs Composition — When a Subclass Helps and When It Traps You"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series2-intermediate-python"
+order: 15
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: decide between "is a" (a subclass) and "has a" (an attribute) for an order, and fix the
+    two errors subclasses produce most often.
+    TEACHES, in this order: a subclass and what it inherits; super().__init__ and what breaks
+    without it; isinstance; the method resolution order, read once; subclassing a built-in list
+    and the three ways it quietly turns back into a plain list; composition (an Order that holds a
+    list); dataclass subclasses and the "non-default argument follows default argument" error,
+    fixed with kw_only=True or by composition.
+    Not core (the curriculum marks it so). The decision is what matters; nobody needs to write a
+    class hierarchy to use the libraries in this course.
+    BUILDS ON: the objects and classes episode (Order and OrderLine), the dataclasses episode
+    (fields with defaults), the dunder methods episode (an Order that answers len() without being a
+    list), the errors and tracebacks episode.
+    LEAVES OUT: multiple inheritance beyond the one-line warning; abstract base classes; Protocol
+    (the type hints episode names it at most); mixins.
+
+    THE PLAN:
+      1. A web order is an order plus where it came from: placed_at and the client IP. WebOrder
+         (Order) with super().__init__: total() is inherited, 1099.29 for WEB-7657, and
+         isinstance(w, Order) is True. This is the subclass that helps.
+      2. The same subclass with super().__init__ left out: the object is built without complaint
+         and fails on the first total() (message below). Read the traceback, add the line.
+      3. WebOrder.__mro__ printed once: WebOrder, Order, object. One sentence on multiple
+         inheritance and the MRO error, and the advice: prefer holding an object to inheriting
+         from two.
+      4. The subclass that traps: OrderLines(list) with a total() method looks free (len, append,
+         slicing all come with it). Then: the first two lines by slicing are a plain list with no
+         total(); adding two OrderLines gives a plain list; a comprehension gives a plain list;
+         append() accepts a string, and total() breaks on it later.
+      5. Composition: Order holds self.lines (a list) and writes the few methods it needs, len()
+         from the dunder methods episode included. The first two lines total 790.33.
+      6. Dataclasses: Order has channel = "Phone" as a default; WebOrder(Order) adds placed_at and
+         fails at class creation. kw_only=True on the subclass, or WebOrder holding an Order.
+      7. The rule of thumb, as a question: will every place that uses an Order also accept this
+         thing, unchanged? Then a subclass. Otherwise hold it.
+
+    THE DATA — WHICH, AND HOW. Literals from Company S: order 7657's three lines (as in the
+    objects episode) and the web order that carries them, WEB-7657 in WebOrders:
+        placed_at "2024-01-10T10:51", ClientIP "2001:db8:abdb:ca45::3a", customer AMBE2
+        OrderLine("Rustic Toffee", 15.50, 18, 0.05)
+        OrderLine("Heritage Butter", 9.38, 56)
+        OrderLine("Rustic Dried Pears", 38.62, 8)
+    and one line of order 7741 for the + example: OrderLine("Highland Cider", 7.27, 81).
+    Orders.Channel is really "Web" for 7657 and "Phone" for 7741; the default "Phone" is the
+    lesson's choice, say so.
+    Measured 2026-12-29 in the koan image (Python 3.13.15) on these literals:
+      - WebOrder with super().__init__: total() 1099.29; isinstance(w, Order) True; MRO
+        ['WebOrder', 'Order', 'object'].
+      - Without super().__init__: "'WebOrderForgot' object has no attribute 'lines'" at total().
+      - OrderLines(list): total() 1099.29 and len 3, but ol[:2] is a list ("'list' object has no
+        attribute 'total'"); ol + OrderLines([...]) is a list; a comprehension over it is a list;
+        after ol.append("Heritage Butter x 56"), total() fails: "'str' object has no attribute
+        'total'".
+      - Composition: Order(...).total() 1099.29, len 3; the first two lines in a new Order total
+        790.33.
+      - Dataclass subclass: TypeError "non-default argument 'placed_at' follows default argument
+        'channel'". With kw_only=True: WebOrderK(order_id=7657, customer_id='AMBE2',
+        channel='Web', placed_at='2024-01-10T10:51').
+      - class C(A, B) where B inherits A: "Cannot create a consistent method resolution order
+        (MRO) for bases A, B".
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Calling the parent's __init__ — 5,988,174 views over 11 questions.
+          "Understanding Python super() with __init__() methods" (2,991,165)
+          "How do I call a parent class's method from a child class in Python?" (987,958)
+          "How to invoke the super constructor in Python?" (436,527)
+        HERE: steps 1 and 2, the missing lines attribute and the one line that fixes it.
+      - Multiple inheritance and the MRO — 1,255,960 views over 6 questions.
+          "How does Python's super() work with multiple inheritance?" (708,572)
+          "TypeError: Cannot create a consistent method resolution order (MRO)" (158,211)
+        HERE: step 3 only, read once, and the advice to hold rather than inherit twice.
+      - Subclassing a list or dict, and composition — 417,447 views over 5 questions.
+          "A Python class that acts like dict" (280,727)
+          "composition and aggregation in python" (48,306)
+          "inheritance from str or int" (41,740)
+        HERE: steps 4 and 5, the slice that loses total() and the 790.33 that composition keeps.
+      - A dataclass subclass and its defaults — 339,898 views over 4 questions.
+          "Overriding default values when using inheritance in dataclasses" (259,775)
+          "How to create an optional field in a dataclass that is inherited?" (56,960)
+        HERE: step 6, the message, kw_only=True, and the composed version.
+      Left out: Python 2's super() errors, Django and SQLAlchemy model inheritance, metaclasses,
+      and "super user" hits about sudo and Django admin: not this episode.
+
+    THE KOANS (tests/src/koans/python/series2/_15/test_inheritance_and_composition.py):
+      1. choose — "the first two lines of order 7657 cost how much?" The koan offers the
+         OrderLines(list) design and the composed Order; the learner names one, the koan slices
+         and calls total(). Only the composed one reaches 790.33.
+      2. diagnose — WebOrder without super().__init__, as written in step 2. The koan asserts
+         WEB-7657's total is 1099.29; the learner reads the AttributeError and adds the line.
+      3. diagnose — the dataclass WebOrder that will not even be created. The koan asserts the
+         web order prints with channel 'Web' and placed_at '2024-01-10T10:51'; kw_only=True or
+         composition both pass.
+
+    YOUR TURN: Company S also takes orders by EDI. Decide whether an EDI order is a subclass of
+    Order or an Order with an extra attribute, write it, and say in one sentence why.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:choose
+      koan:diagnose
+      dataset: literals
+      koan file: tests/src/koans/python/series2/_15/test_inheritance_and_composition.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

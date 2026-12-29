@@ -1,0 +1,149 @@
+---
+title: "argparse & CLI Scripts — Turning a Notebook Into a Job You Can Run"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "advanced"
+module: "series4-python-that-ships"
+order: 10
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: turn the freight report from a notebook into a command that takes its file and
+    options from the command line and says through its exit code whether it worked.
+    TEACHES: sys.argv first (what the shell hands Python), then argparse: a positional
+    argument, an option with a default, type= for conversion, nargs for lists, a true on/off
+    flag (BooleanOptionalAction, or store_true), --help for free; exit codes (0 worked, 1 your
+    job failed, 2 argparse's "you called it wrong"); stderr for messages, stdout for results;
+    "-" as stdin where a pipe is natural; the contract that makes it testable: a function
+    run(argv) -> int holds the work, and if __name__ == "__main__": sys.exit(run()) is one line.
+    BUILDS ON: the Series 1 project (the messy-export parser this command wraps); the Series 1
+    episode about modules (__main__); the project structure episode (python -m nwjob); the
+    notebooks-and-scripts episode in Series 3, which decided this code belongs in a script.
+    LEAVES OUT: reading settings and secrets from the environment (the config episode, next);
+    logging instead of print (the logging episode); an installed command name such as nw-load
+    (the packaging episode); scheduling the command (Data Ops); click and typer (named once:
+    both wrap the same ideas, and argparse is in the standard library).
+
+    THE PLAN:
+      1. The notebook cell that totals freight from orders-export.csv, with the path and the
+         country typed into it. Someone asks for Germany instead. Editing the cell is the
+         problem this episode removes.
+      2. sys.argv: print it, run the script with two words after it. Everything arrives as
+         text, in order, with no help and no checking.
+      3. argparse: the path as a positional (type=Path), --country with nargs="+", --encoding
+         with a default of latin-1 (the files episode's finding about this file).
+      4. The trap: --dedupe declared with type=bool. --dedupe False deduplicates anyway,
+         because bool("False") is True. Replace it with BooleanOptionalAction (--dedupe /
+         --no-dedupe).
+      5. Exit codes: a missing file prints one line to stderr and returns 1; a missing argument
+         is argparse's exit 2 with the usage line; success returns 0. echo $? after each.
+      6. run(argv) -> int and the one-line __main__. Show why: a test can call run([...]) or run
+         the module as a process, and neither needs the shell.
+      7. The finished command, run three ways from the JupyterLab terminal.
+
+    THE DATA — WHICH, AND HOW. datasets/messy/orders-export.csv (dataset: messy), the same file
+    as the Series 1 project, so the parsing is already understood and the new thing is only the
+    command around it. Latin-1, ";" delimiter, decimal comma, one ragged row, one duplicate.
+    Measured 2026-12-29 in the koan image (Python 3.13.15) on a copy of the file, read with the
+    csv module (encoding latin-1, delimiter ";"), Freight parsed as text.replace(".", "")
+    .replace(",", "."):
+      - 14 lines: a header and 13 data rows; field counts 7 and 8 (OrderID 10254 has 8).
+      - Read as UTF-8 it fails: 'utf-8' codec can't decode byte 0xe4 in position 144. With
+        --encoding utf-8 the prototype command died with that UnicodeDecodeError, exit 1.
+      - All 13 rows: freight 1,703.96. Deduplicated on OrderID (10248 appears twice): 12 rows,
+        1,671.58.
+      - --dedupe False with type=bool: 12 rows, 1,671.58, dedupe=True. --no-dedupe with
+        BooleanOptionalAction: 13 rows, 1,703.96.
+      - --country France Germany: 4 rows, 117.71. --country France --dedupe: 2 rows, 73.72.
+      - nope.csv: "error: no such file: nope.csv" on stderr, exit 1. No arguments: argparse's
+        usage plus "error: the following arguments are required: path", exit 2.
+      - The file has no CRLF line endings in this copy (0 occurrences of \r\n), although
+        datasets/messy/README.md lists CRLF among its defects. The lesson must not claim it.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Getting arguments into a script at all — 4,378,858 views over 5 questions.
+          "User input and command line arguments" (1,558,403)
+          "How do I access command line arguments?" (1,050,852)
+          "How can I read and process (parse) command line arguments?" (837,893)
+        HERE: step 2's sys.argv, then the same script with argparse in fewer lines.
+      - On/off flags and booleans — 1,898,831 views over 5 questions.
+          "Parsing boolean values with argparse" (1,049,016)
+          "Python argparse command line flags without arguments" (343,333)
+          "argparse store false if unspecified" (229,321)
+        HERE: --dedupe False kept 12 rows, not 13; the flag that says what it does.
+      - Lists and optional positionals — 1,642,796 views over 4 questions.
+          "How can I pass a list as a command-line argument with argparse?" (822,938)
+          "Argparse optional positional arguments?" (517,562)
+        HERE: --country France Germany gives 4 rows; nargs="?" with "-" for stdin, one line.
+      - Calling a function from the command line, and testing it — 1,212,068 views over 2.
+          "Run function from the command line" (1,063,533)
+          "How do you write tests for the argparse portion of a python module?" (148,535)
+        HERE: run(argv) -> int, the contract the koans use.
+      Left out: running other programs from Python (subprocess, not this course); Windows PATH
+      and "python is not recognized" (Series 1); passing arguments to pytest (the pytest
+      episode); the shebang line (one sentence here, the rest is packaging's installed command).
+
+    THE KOANS (process:tool, through conftest.run_tool, which runs python -m <module> and returns
+    the exit code and the combined output). The file path inside the runner is
+    /datasets/messy/orders-export.csv.
+      1. The learner's freight_report on the whole file. Blanks: rows (13) and freight
+         (1703.96) as printed.
+      2. The boolean trap, kept in a provided buggy copy: --dedupe False. Blank: how many rows
+         did it keep? (12) Then the learner's own command with --no-dedupe must print 13.
+      3. --country France Germany. Blank: freight (117.71).
+      4. A file that is not there. Blank: the exit code (1), and the koan asserts the output
+         names the path. A call with no arguments must exit 2; that one is asserted, not
+         blanked, because it is argparse's contract, not the data's.
+
+    YOUR TURN: add --since YYYY-MM-DD to the command, typed with date.fromisoformat, and decide
+    what happens to OrderID 10249 (04/07/2026) and 10256 (no date): skipped with a count on
+    stderr, or exit 1. Say which, and why, in the --help text.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:process:tool
+      dataset: messy
+      koan file: tests/src/koans/python/series4/_10/test_cli_scripts.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

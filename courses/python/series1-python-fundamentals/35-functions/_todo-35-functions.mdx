@@ -1,0 +1,152 @@
+---
+title: "Functions — Parameters, Defaults, *args, **kwargs and Scope"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "beginner"
+module: "series1-python-fundamentals"
+order: 35
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: put a calculation the scripts keep repeating (the value of an order line, the value of an
+    order) into a function with a name, call it on two real orders, and get the database's figures.
+    TEACHES, in this order: def, parameters and return; calling with positions and with names;
+    return is not print (a function that prints hands back None); default values, and a mutable
+    default ([] or {}) that remembers every call; *args for "any number of values" and calling with a
+    list spread out by *; **kwargs for optional named extras; local and global names: a function
+    reads an outer name but assigning to it makes a new local one, so pass values in and return
+    results out; a docstring.
+    BUILDS ON: the values and types episode (the line value formula, rounding once), the loops
+    episode (a running total), the conditionals episode (None as "not given").
+    LEAVES OUT: lambda (the comprehensions and sorting episode, where sorted(key=) needs it); type
+    hints on parameters (the type hints episode in Series 2); closures and decorators (the decorators
+    episode in Series 2); functions in another file (the modules episode); raising errors from a
+    function (the errors episode); recursion (not needed in this course).
+
+    THE PLAN
+      1. Order 9802's line value has been typed three times by now. def line_value(unit_price,
+         quantity, discount=0.0) with return. Called on the five lines, summed, rounded: 3182.03.
+      2. Calls by position and by name: line_value(9.38, 94, 0.05) and
+         line_value(quantity=94, unit_price=9.38, discount=0.05). The default used when a line has
+         no discount: line_value(24.07, 15) is 361.05.
+      3. Return against print. A version that prints its result: the order total then fails with
+         TypeError: unsupported operand type(s) for +: 'int' and 'NoneType'. The printout looked
+         right; the function returned None.
+      4. order_value(*values) with *args: order_value(361.05, 837.63, ...) and order_value(*a_list).
+         Then report_line(order_id, value, **extra): '9802 3,182.03 channel=Phone lines=5'.
+      5. The mutable default. add_line(line, order_lines=[]) collects order 9802's five lines, then
+         order 9825's three: the second order comes back with 8 lines worth 5692.44 instead of 3
+         worth 2510.41. The default list was made once, when def ran. Fix: order_lines=None, and a
+         new list inside.
+      6. Scope. A counter of discounted lines kept in a global and changed with += inside a function:
+         UnboundLocalError. The fix is not `global`; it is a function that returns the count: 3 for
+         order 9802.
+      7. Parameter order: a parameter without a default after one with a default is a SyntaxError.
+
+    THE DATA — WHICH, AND HOW. Literals: order 9802's five lines (from the values and types episode)
+    and order 9825's three, both Valley Trading, December 2024, Northwind Company S. Typed in:
+        lines_9802 = [("Classic Tonic", 24.07, 15, 0.00), ("Heritage Butter", 9.38, 94, 0.05),
+                      ("Island Sausages", 58.42, 15, 0.15), ("Nordic Tomatoes", 11.73, 29, 0.00),
+                      ("Stone Mussels", 39.40, 24, 0.05)]
+        lines_9825 = [("Classic Gingerbread", 49.17, 20, 0.10), ("Heritage Butter", 9.38, 107, 0.00),
+                      ("Nordic Tomatoes", 11.73, 53, 0.00)]
+    Measured 2026-12-29 in the koan image (Python 3.13.15), rows looked up read-only in the copy of
+    northwind_co.duckdb, schema northwind_co_s:
+      - round(sum of line_value over the lines, 2): 9802 is 3182.03, 9825 is 2510.41; SQL's
+        round(sum(UnitPrice*Quantity*(1-Discount)), 2) gives the same two figures.
+      - Mutable default: the second call's list holds 8 lines, worth 5692.44 (3182.03 + 2510.41).
+      - A printing version returns None; adding it to 0 raises TypeError: unsupported operand type(s)
+        for +: 'int' and 'NoneType'.
+      - order_value(28.66, 23.24, 149.19) is 201.09 (the first three freights of the month).
+      - report_line(9802, 3182.03, channel="Phone", lines=5) is '9802 3,182.03 channel=Phone lines=5'.
+      - `counter += 1` inside a function, counter global: UnboundLocalError: cannot access local
+        variable 'counter' where it is not associated with a value. Discounted lines on 9802: 3.
+      - def f(discount=0.0, quantity): SyntaxError: parameter without a default follows parameter
+        with a default. (Older Pythons said "non-default argument follows default argument", the
+        wording in the Stack Overflow titles below.)
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Global variables inside a function — 7,080,853 views over 10 questions.
+          "How can I use a global variable in a function?" (4,284,546)
+          "Why do I get a "referenced before assignment" error when assigning to a global variable in
+           a function?" (301,121)
+          "Function not changing global variable" (117,272)
+        HERE: step 6. Show `global` exists, then return the count instead.
+      - *args and **kwargs — 1,581,246 views over 5 questions.
+          "Use of *args and **kwargs" (999,288)
+          "Converting list to *args when calling function" (181,738)
+        HERE: step 4, both directions of the *.
+      - Defaults: the one that remembers, and the order rule — 1,217,742 views over 6 questions.
+          ""Least Astonishment" and the Mutable Default Argument" (303,160)
+          "SyntaxError: non-default argument follows default argument" (300,813)
+          "Why is the empty dictionary a dangerous default value in Python?" (161,523)
+        HERE: steps 5 and 7; koan 2 is the 8-line order.
+      - return, return None, and no return — 785,437 views over 3 questions.
+          "python: return, return None, and no return at all -- is there any difference?" (605,488)
+          "Why does my recursive function return None?" (140,238)
+        HERE: step 3, the printed total that was None.
+      Left out: "default Python version" questions caught by the word default (the environments
+      episode), defaults in dataclasses (the dataclasses episode), type annotations for *args (the type
+      hints episode), Django and SQLAlchemy defaults (not in this course).
+
+    THE KOANS
+      1. koan:complete. The learner writes line_value with its default; the koan asserts order 9802
+         comes to 3182.03 and order 9825 to 2510.41, the database's figures.
+      2. koan:diagnose. add_line with a list default, called for 9802 and then 9825. How many lines
+         did order 9825 end up with? ___ is 8. The learner fixes the default; the koan asserts 3 lines
+         and 2510.41.
+      3. koan:diagnose. A global counter raises UnboundLocalError. The learner rewrites it as a
+         function that returns the count; the koan asserts 3 discounted lines on order 9802.
+
+    YOUR TURN: write order_value(lines) that takes a list of line tuples and returns the rounded total,
+    and use it to print both orders' values in one f-string line each.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:diagnose
+      dataset: literals
+      koan file: tests/src/koans/python/series1/_35/test_functions.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

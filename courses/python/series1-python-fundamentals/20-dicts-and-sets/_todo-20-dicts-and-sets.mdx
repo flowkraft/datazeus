@@ -1,0 +1,153 @@
+---
+title: "Dicts & Sets — Looking Up, Counting and Grouping by Hand"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "beginner"
+module: "series1-python-fundamentals"
+order: 20
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: total, count and group a day's orders by hand with a dict, and answer "who did not order"
+    with sets. The curriculum's reason for it: a dict of totals is what SQL's GROUP BY and pandas'
+    groupby do for you later, and seeing it once makes both readable.
+    TEACHES, in this order: a dict maps a key to a value; looking up, and the KeyError a missing key
+    raises; `in` on a dict; get() with a default; adding and updating; the totals pattern
+    totals[k] = totals.get(k, 0) + amount, and the counting pattern with + 1; walking a dict with
+    .items(); a row as a dict ({"id": 9762, "country": "Belgium", ...}); a set holds each value once;
+    set() of a column gives its distinct values; difference, intersection, union.
+    BUILDS ON: the lists episode (a list of tuples, unpacking a tuple) and the values and types
+    episode (float totals, rounding once at the end). A for loop appears here in its simplest form,
+    `for order in day:`, and is taught properly in the loops episode right after.
+    LEAVES OUT: sorting a dict by its values (the comprehensions and sorting episode);
+    collections.Counter and defaultdict (the modules episode, as the short form of what is done by
+    hand here); dicts to and from JSON (the files episode); pandas groupby (the pandas groupby
+    episode in Series 3).
+
+    THE PLAN
+      1. Seven orders placed on 2024-12-03, as a list of tuples (below). Question from the business:
+         freight per country that day.
+      2. Looking up first: the customers dict; customers["YARR4"] works, customers["YARR5"]
+         raises KeyError. `in` and get(key, default) as the two safe ways.
+      3. The totals pattern, one order at a time. Finland gets two orders (Yarrow Pantry ordered
+         twice): 137.24 + 10.81 = 148.05. Six countries in the dict; SQL's GROUP BY ShipCountry for
+         that day returns the same six rows and the same sums.
+      4. The bug everyone writes once: totals[country] = freight. Finland shows 10.81, the second
+         order replaced the first. Nothing raised.
+      5. Counting with the same shape: orders per customer that day; YARR4 is the only 2.
+      6. Walking the result with .items() and printing one line per country (the strings episode's
+         f-string). Insertion order is kept, so the countries print in the order first seen.
+      7. Sets. The distinct countries of the day: 6. Then a question SQL answers with a LEFT JOIN:
+         which of the 9 German customers placed no order in December 2024? german - ordered_december.
+
+    THE DATA — WHICH, AND HOW. Literals: every Northwind Company S order placed on 2024-12-03 (7 rows),
+    and two sets of German customer ids. Typed in:
+        day = [(9762, "WILL2", "Belgium", 47.96), (9763, "YARR4", "Finland", 137.24),
+               (9764, "YARR4", "Finland", 10.81), (9765, "NORDI", "USA", 18.77),
+               (9766, "BRAM2", "Germany", 9.41), (9767, "FJOR4", "Norway", 77.02),
+               (9768, "OLIV2", "Spain", 12.12)]
+        customers = {"WILL2": "Willow Grocers", "YARR4": "Yarrow Pantry", "NORDI": "Nordic Foods",
+                     "BRAM2": "Bramble Grocers", "FJOR4": "Fjord Foods", "OLIV2": "Olive Foods"}
+        german = {"AMBE2", "BRAM2", "COAS1", "DUNET", "IBERI", "PAMPA", "QUAY4", "VALL1", "WILL3"}
+        ordered_december = {"AMBE2", "BRAM2", "DUNET", "IBERI", "QUAY4", "VALL1"}
+    Measured 2026-12-29 in the koan image (Python 3.13.15), rows looked up read-only in the copy of
+    northwind_co.duckdb, schema northwind_co_s:
+      - The totals dict: Belgium 47.96, Finland 148.05, USA 18.77, Germany 9.41, Norway 77.02,
+        Spain 12.12. SQL, GROUP BY ShipCountry on OrderDate = '2024-12-03': the same six rows and
+        sums (Finland 2 orders, the rest 1 each).
+      - Overwriting instead of adding leaves Finland at 10.81.
+      - Orders per customer: YARR4 2, the other five 1.
+      - The day's freight adds to 313.33 with sum(); a loop adding with += gives 313.33000000000004
+        (the loops episode explains it; round once at the end).
+      - len(set of countries) is 6. german - ordered_december is {"COAS1", "PAMPA", "WILL3"}
+        (Coastal Foods, Pampas Supermarket, Willow Market); 6 German customers did order. Company S
+        has 9 German customers, the most of any country with Spain.
+      - customers["YARR5"]: KeyError: 'YARR5'. Yarrow Supermarket (YARR5, Denmark) is the one Company S
+        customer with no order at all; Learn SQL's joins episode finds the same customer.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Is the key there: KeyError, `in`, get() with a default — 11,166,170 views over 6 questions.
+          "Check if a given key already exists in a dictionary" (7,363,008)
+          "I'm getting Key error in python" (1,361,422)
+          "Return a default value if a dictionary key is not available" (754,899)
+          "Check if a given key already exists in a dictionary and increment it" (412,474)
+        HERE: steps 2 and 3. The last title is the totals pattern itself.
+      - Walking a dict, and building one with many values per key — 9,010,726 views over 4 questions.
+          "Iterating over a dictionary using a 'for' loop, getting keys" (6,192,327)
+          "How do I print the key-value pairs of a dictionary in python" (1,319,010)
+          "append multiple values for one key in a dictionary" (856,335)
+        HERE: step 6, .items(); and YOUR TURN, a dict of lists (order ids per country).
+      - Distinct values, and what is in one list but not the other — 6,075,124 views over 4 questions.
+          "Get unique values from a list in python" (3,116,667)
+          "Get difference between two lists with Unique Entries" (1,572,150)
+          "How to find list intersection?" (610,877)
+        HERE: step 7. Say once that a set has no order, so the result prints in any order.
+      - Counting how often each value occurs — 4,695,478 views over 4 questions.
+          "How do I count the occurrences of a list item?" (3,179,871)
+          "How to count the frequency of the elements in an unordered list?" (729,605)
+        HERE: step 5 by hand; Counter is named as the short form the modules episode uses.
+      Left out: sorting a dict by value (the comprehensions and sorting episode), pandas
+      value_counts and groupby (the pandas episodes), dicts and JSON (the files episode), "dictionary
+      changed size during iteration" (the loops episode).
+
+    THE KOANS
+      1. koan:complete. The learner writes the totals line inside the loop; the koan asserts
+         totals["Finland"] == 148.05 (rounded) and len(totals) == 6, the GROUP BY figures.
+      2. koan:diagnose. A loop that assigns instead of adding. The koan shows its result and asks
+         what Finland came out as: ___ is 10.81. Then the learner fixes the line and the koan
+         asserts 148.05.
+      3. koan:complete. The learner writes the set expression; the koan asserts the result is
+         {"COAS1", "PAMPA", "WILL3"}.
+
+    YOUR TURN: build a dict that maps each country to the list of that day's order ids, and print the
+    countries that had more than one order (Finland: [9763, 9764]).
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:diagnose
+      dataset: literals
+      koan file: tests/src/koans/python/series1/_20/test_dicts_and_sets.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

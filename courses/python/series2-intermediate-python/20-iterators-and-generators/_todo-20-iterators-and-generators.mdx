@@ -1,0 +1,158 @@
+---
+title: "Iterators & Generators — yield, and Reading a File Too Big for Memory"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series2-intermediate-python"
+order: 20
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: total a million-row CSV while holding one row at a time, and know why the same generator
+    gives nothing the second time.
+    TEACHES, in this order: what a for loop really does (iter(), then next() until StopIteration);
+    an iterable against an iterator; a generator function (yield pauses it, the next next()
+    resumes it); a generator expression; what a generator cannot do (len(), [i], a second pass);
+    itertools.islice for "the first five"; a with block inside a generator.
+    BUILDS ON: the loops episode, the files and encodings episode (csv.DictReader), the
+    comprehensions episode (a generator expression is a comprehension in round brackets), the
+    dunder methods episode (a for loop calls __iter__ and __next__; a generator writes both).
+    LEAVES OUT: chunked pandas and polars reading (the performance episode in Python That Ships,
+    the lazy queries episode in Python for Data); async generators; send() and yield from beyond a
+    sentence; type hints for generators (the type hints episode).
+
+    THE PLAN:
+      1. A list of three Company S order IDs in a for loop, then the same loop written by hand
+         with iter() and next(), ending in StopIteration. That is all a for loop is.
+      2. The big file: run make_big_orders.py; 1,000,000 rows, 40 MB on disk. Load it the way the
+         files episode did, list(csv.DictReader(f)): the answer comes, and the rows held in
+         memory are all of them.
+      3. read_rows(path) as a generator: open, DictReader, yield each row. The same totals, one
+         row held at a time. Show the memory figure once as a planning number, and say the koan
+         counts rows instead, because memory and time differ from machine to machine.
+      4. Used up: run sum(1 for _ in g) twice on the same generator: 1,000,000, then 0. Call
+         read_rows() again to start over. len(g) and g[0] both fail; islice gives the first five;
+         list(g) is how you look at a small one in a notebook.
+      5. Generator expression against list comprehension, on the qty column: a few hundred bytes
+         against eight megabytes for the list alone.
+      6. One sentence ahead: a generator that stops early leaves its file open until it is closed
+         (measured below). The context managers episode explains the with block; the Series 2
+         project meets this again.
+
+    THE DATA — WHICH, AND HOW. dataset: generated. datasets/generated/make_big_orders.py (tier 3,
+    seed 20260824), copied to scratch and run there. This is the one Series 2 episode that needs
+    volume, and the one whose data is NOT Company S: the datasets README says its product IDs and
+    dates are its own and do not join to Northwind, so none of its figures match Learn SQL. Say so
+    in the lesson. Columns: order_id, order_date, country, product, qty, unit_price; first data
+    rows "1,2025-04-11,Sweden,P0171,2,100.47" and "2,2025-04-08,UK,P0008,19,173.23".
+    Measured 2026-12-29 in the koan image (Python 3.13.15) on big_orders.csv (md5
+    b111fbd6830e2d8e71bbc5c9e5940775):
+      - 1,000,000 rows, 40,461,781 bytes (the script prints "40 MB"; its docstring says ~60MB, see
+        the report). The Parquet twin it also writes: 11,597,538 bytes. Generating both took 7.1 s
+        on internalsystems: a planning figure, never a koan.
+      - Total qty 12,501,388; rows with country Germany 125,000; revenue sum(qty * unit_price)
+        1,573,302,786.26 (float). The list way and the generator way give the same three numbers.
+      - RowSink: list(...) "saw 1000000 rows, held at most 1000000 at once"; generator "saw 1000000
+        rows, held at most 1 at once".
+      - tracemalloc peak: 544.2 MB for the list of dicts, 48.7 KB for the generator. A 40 MB file
+        becomes over half a gigabyte of Python objects.
+      - Same generator twice: 1,000,000 then 0. len(g): "object of type 'generator' has no len()";
+        g[0]: "'generator' object is not subscriptable"; print(g) shows "<generator object
+        <genexpr> at 0x...>".
+      - sys.getsizeof: the generator expression 216 bytes, the list of 1,000,000 qty values
+        8,448,728 bytes.
+      - Country counts: Austria 125,222, Brazil 124,842, France 125,669, Germany 125,000, Mexico
+        125,254, Sweden 124,617, UK 124,091, USA 125,305.
+      - After one next() the generator's file is still open (closed is False); after g.close() it
+        is closed.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - What yield does, and iterator against iterable — 4,777,532 views over 6 questions.
+          "What does the "yield" keyword do in Python?" (3,508,919)
+          "How to build a basic iterator?" (526,886)
+          "What are iterator, iterable, and iteration?" (434,882)
+        HERE: steps 1 and 3: next() by hand, then read_rows paused at each yield.
+      - Reading a file too big to load — 1,304,510 views over 3 questions.
+          "How to read a large file - line by line?" (883,461)
+          "Lazy Method for Reading Big File in Python?" (391,605)
+        HERE: steps 2 and 3: one row held against a million, same 12,501,388.
+      - No len, no index, and empty the second time — 1,268,566 views over 9 questions.
+          "Getting number of elements in an iterator in Python" (273,736)
+          ""'generator' object is not subscriptable" error" (173,231)
+          "Resetting generator object in Python" (138,126)
+        HERE: step 4: 1,000,000 then 0, and calling read_rows() again.
+      - Generator expressions against list comprehensions — 979,276 views over 4 questions.
+          "Convert generator object to list for debugging" (268,290)
+          "How to print a generator expression?" (249,912)
+          "Generator expressions vs. list comprehensions" (245,306)
+        HERE: step 5, 216 bytes against 8,448,728.
+      Left out: random number and password "generators", async generators, numpy arrays and tqdm
+      bars from generators, Django's iterator(), and generator type hints (the type hints episode).
+
+    THE KOANS (tests/src/koans/python/series2/_20/test_iterators_and_generators.py):
+      1. count:rows-held — the list version is written. Blanks: sink.peak_held after loading the
+         file (1,000,000) and the total qty (12,501,388). Then the generator version, already
+         written: sink.peak_held (1) and sink.seen (1,000,000). Same answer, the counter tells
+         them apart.
+      2. complete — the learner writes read_rows with yield. The koan counts Germany rows through
+         it (125,000) and asserts peak_held == 1, so a list in disguise fails.
+      3. complete — the second pass: the koan sums qty twice over one generator and asserts the
+         learner's fix (calling read_rows() again) gives 12,501,388 both times.
+      OPEN, for the owner: where the koan gets big_orders.csv. The generator writes beside itself,
+      into datasets/generated/, which the koan runner mounts read-only at /datasets; and a learner
+      has no Python on the host by design. Either zeus runs the generator before mounting, or a
+      koan fixture writes the file to a temporary folder inside the container (7.1 s on
+      internalsystems).
+
+    YOUR TURN: write a generator that yields only the rows of one country, and use it to total
+    the qty sold in France without ever holding more than one row.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:count:rows-held
+      koan:complete
+      dataset: generated
+      koan file: tests/src/koans/python/series2/_20/test_iterators_and_generators.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

@@ -1,0 +1,155 @@
+---
+title: "Dunder Methods — Why len(), == and print() Work on Your Own Objects"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series2-intermediate-python"
+order: 10
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: make an order print readably, answer len(), [] and in, compare and sort its lines, and
+    know that this is what pandas does when you write len(df) or df["Country"].
+    TEACHES, in this order: print() and f-strings call __str__, the notebook and a printed list
+    call __repr__; len() calls __len__, order[0] calls __getitem__, "x in order" calls __contains__;
+    == calls __eq__, and writing __eq__ makes the object unhashable until __hash__ is written too;
+    < calls __lt__, which is what sorted() and max() need.
+    Not core (the curriculum says why): a reader can use every library in this course without
+    writing one. The value is reading other people's classes, pandas first.
+    BUILDS ON: the objects and classes episode (OrderLine and Order, and the address print left
+    unexplained there), the dataclasses episode (a dataclass writes __repr__ and __eq__ for you,
+    and frozen=True writes __hash__), the comprehensions and sorting episode (sorted with key=).
+    LEAVES OUT: arithmetic dunders (__add__ and the rest) beyond one sentence; __iter__ written by
+    hand, which the generators episode does with yield; __enter__ and __exit__ (the context
+    managers episode); __call__ (one sentence in the decorators episode).
+
+    THE PLAN:
+      1. print(lines[0]) from the objects episode: an address. Write __repr__ (for the developer:
+         looks like the code that made it) and __str__ (for the report line). print(line), an
+         f-string and print(lines), side by side: the list uses __repr__ for its items.
+      2. An Order that holds its lines: len(order) is 3 after __len__; order[0] and order[-1] after
+         __getitem__, and a for loop works with nothing else written; slicing comes free too.
+         "Heritage Butter" in order after __contains__. One line: an order with no lines is falsy
+         once __len__ (or __bool__) exists.
+      3. Comparing lines. Two equal lines are not == until __eq__. With __eq__ the repeated line is
+         counted twice by list.count(); set() then fails, and the reason is one attribute: __hash__
+         became None. A frozen dataclass from the dataclasses episode wrote both for you.
+      4. Sorting lines. sorted(lines) fails before __lt__. Usually key= (the sorting episode) is
+         the better answer; __lt__ is for objects with one natural order. With __lt__ by total,
+         max(lines) is the line with the largest total.
+      5. The payoff: pandas, read with this episode's eyes. len(df) is DataFrame.__len__ and
+         df["Country"] is DataFrame.__getitem__. And one surprise worth carrying into Python for
+         Data: "Germany" in df["Country"] is False even when Germany is in the column, because a
+         Series' __contains__ looks at the index labels, not the values.
+
+    THE DATA — WHICH, AND HOW. Literals: Company S order 7657 (AMBE2, Amber Grocers, Cologne) as
+    in the objects episode, with one repeated line standing for the messy file's duplicate:
+        OrderLine("Rustic Toffee", 15.50, 18, 0.05)
+        OrderLine("Heritage Butter", 9.38, 56)
+        OrderLine("Rustic Dried Pears", 38.62, 8)
+    For step 5 only, a four-row frame typed as literals (no file): CustomerID AMBE2, BRAM2, ALPI3,
+    BALT2 with Country Germany, Germany, Spain, USA (real Company S customers).
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pandas 2.2.3) on these literals:
+      - Before: "<__main__.OrderLine object at 0x...>". After: str "18 x Rustic Toffee = 265.05",
+        repr "OrderLine('Heritage Butter', 9.38, 56, 0.0)"; print(lines) shows the three reprs.
+      - len(order) 3; order[-1] "8 x Rustic Dried Pears = 308.96"; for works through __getitem__
+        alone; order[0:2] gives the first two lines; "Heritage Butter" in order True,
+        "Highland Cider" in order False; an Order with no lines is falsy.
+      - Before __eq__: two Heritage Butter lines with the same values are not == (False), and a
+        set of the two keeps both (2): the repeat is silently counted. With __eq__: count of the
+        repeated line 2; set() gives "unhashable type: 'Eq'" (the probe's class name); Eq.__hash__
+        is None.
+      - sorted(lines) before __lt__: "'<' not supported between instances of 'OrderLine' and
+        'OrderLine'". With __lt__ by total: Rustic Toffee, Rustic Dried Pears, Heritage Butter;
+        max(lines) is Heritage Butter (525.28).
+      - pandas: len(df) == df.__len__() == 4; df["Country"].equals(df.__getitem__("Country")) True;
+        "Country" in df True; "Germany" in df["Country"] False; 0 in df["Country"] True;
+        "Germany" in df["Country"].values True. Same four answers in pandas 3.0.5 (installed in a
+        throwaway container from the koan image), where the column's dtype is str, not object.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - print() shows an address; __str__ against __repr__ — 3,953,073 views over 8 questions.
+          "How to print instances of a class using print()?" (1,538,756)
+          "What is the difference between __str__ and __repr__?" (1,107,756)
+          "Does Python have a toString() equivalent, and can I convert a class to String?" (432,066)
+        HERE: step 1, including the printed list that uses __repr__ (124,574 views on that alone:
+        "How to make print call the __str__ method of Python objects inside a list?").
+      - Sorting your own objects — 1,905,325 views over 3 questions.
+          "How do I sort a list of objects based on an attribute of the objects?" (1,076,146)
+          "Sort a list by multiple attributes?" (659,515)
+        HERE: step 4: the TypeError, then key= first, __lt__ second.
+      - len(), [] and in on your own object — 868,013 views over 4 questions.
+          "Understanding __getitem__ method in Python" (394,643)
+          "Why does Python code use len() function instead of a length method?" (199,938)
+          "How to implement __iter__(self) for a container object (Python)" (196,826)
+        HERE: step 2, and step 5's pandas lines.
+      - == and hashing — 466,980 views over 8 questions.
+          "How is __eq__ handled in Python and in what order?" (196,281)
+          "Making a python user-defined class sortable, hashable" (103,890)
+        HERE: step 3, the repeated line counted twice, then the set that refuses it.
+      Left out: "Does Python have a string 'contains' substring method?" (7,573,170) is the
+      strings episode's: the answer is in, and here in is just __contains__. The survey's word
+      "method" also caught mocking, static methods and subprocess: not this episode.
+
+    THE KOANS (tests/src/koans/python/series2/_10/test_dunder_methods.py):
+      1. complete — write __len__, __getitem__ and __str__ on Order and OrderLine so that
+         len(order) == 3, [str(l) for l in order] lists the three report lines, and
+         order[-1].product == "Rustic Dried Pears".
+      2. predict — __eq__ is written; the four lines include the repeat. Blanks: how many times
+         lines.count() finds the Rustic Toffee line (2), and which product max(lines) returns once
+         __lt__ compares totals ("Heritage Butter").
+      3. predict — the pandas surprise as a forward look: "Germany" in df["Country"] on the
+         four-row literal frame (False) and "Germany" in df["Country"].values (True).
+
+    YOUR TURN: give Order a __contains__ that also accepts a ProductID-style SKU such as "P0028"
+    (the web shop's spelling in WEB-7657's payload) as well as the product name.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:predict
+      koan:complete
+      dataset: literals
+      koan file: tests/src/koans/python/series2/_10/test_dunder_methods.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

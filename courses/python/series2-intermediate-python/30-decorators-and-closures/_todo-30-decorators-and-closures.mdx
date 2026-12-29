@@ -1,0 +1,156 @@
+---
+title: "Decorators & Closures — A Retry You Can Put on Any Function"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series2-intermediate-python"
+order: 30
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: write @retry(times=3) once and put it on any function that talks to something
+    unreliable, and know what the @ line does.
+    TEACHES, in this order: functions are values (pass one, return one); a closure (an inner
+    function that keeps a variable of the outer one) and nonlocal; a decorator is a function that
+    takes a function and returns a replacement, and @ is shorthand for f = decorator(f), run once
+    when the def runs; a decorator with arguments is one more layer; functools.wraps; which errors
+    deserve a retry and which do not; decorators Python already ships (functools.cache, @property,
+    and the @dataclass met earlier).
+    BUILDS ON: the functions episode (*args, **kwargs, scope), the errors and tracebacks episode
+    (catching one kind of error, raising again), the dataclasses episode (@dataclass was already a
+    decorator), the objects and classes episode (OrderLine, for the @property line).
+    LEAVES OUT: real HTTP: the HTTP API episode in Python for Data puts this same retry around a
+    real request, with waiting between tries and rate limits. Also left out: class decorators,
+    decorators on methods, async, and web-framework decorators (Flask, FastAPI: not in the
+    academy).
+
+    No network and no data file, by the curriculum's decision: the decorated function is a pretend
+    fetch that fails twice and then answers. The answer it returns is Company S's order count,
+    10,000 (the curriculum's figure), so the result is still a real fact.
+
+    THE PLAN:
+      1. A closure first, without decorators: make_counter() returns tick(); two counters keep
+         their own counts. Without nonlocal, the first tick() fails (message below); with it, they
+         count 3 and 2.
+      2. The pretend fetch: a function that raises ConnectionError on its first two calls and
+         returns 10_000 on the third, built by a closure so each koan gets a fresh one. Called
+         plainly, it fails on call 1.
+      3. A loop that retries, written inline. Then lifted out: retry(func) returns wrapper, which
+         loops. fetch = retry(fetch): 10,000 after 3 calls. Then the same with @.
+      4. Arguments: @retry(times=3) is retry(times=3) returning the real decorator. Three
+         layers, one sentence each. With times=2 it gives up after 2 calls and the error comes
+         out. Forgetting the parentheses, @retry with no call, gives the strange error below:
+         read it once.
+      5. Only some errors deserve another try. The wrapper catches ConnectionError, never
+         ValueError: float("19,96") fails the same way every time (the context managers episode's
+         web order), so retrying it wastes calls. 1 call, error raised.
+      6. functools.wraps: without it the decorated function reports its name as "wrapper" and loses
+         its docstring; with it, fetch_order_count keeps both.
+      7. Decorators you will meet: @functools.cache on a customer-country lookup (6 lookups, 3
+         real calls), @property turning line.total() into line.total, @dataclass. Stacking two
+         decorators: the one nearest the def is applied first, so its wrapper sits inside.
+
+    THE DATA — WHICH, AND HOW. dataset: none. The pretend fetch returns 10_000, Company S's order
+    count as quoted in the curriculum header. The cache example uses four real Company S customers
+    and their countries as a dict literal: AMBE2 Germany, BRAM2 Germany, ALPI3 Spain, BALT2 USA,
+    looked up in the order AMBE2, BRAM2, AMBE2, AMBE2, BALT2, BRAM2.
+    Measured 2026-12-29 in the koan image (Python 3.13.15):
+      - retry(times=3) on a fetch that fails twice: returns 10000 after 3 calls. times=2: gives
+        up, raises "pretend network error on call 2", after 2 calls. Undecorated: fails on call 1.
+      - The decorated function called a second time (its counter at 3): answers on call 4.
+      - A ValueError from float("19,96") inside the decorated function: 1 call, not retried.
+      - Without nonlocal: UnboundLocalError "cannot access local variable 'count' where it is not
+        associated with a value". With nonlocal: two counters at 3 and 2; a.__closure__[0]
+        holds 3.
+      - Without functools.wraps: __name__ "wrapper", __doc__ None. With it: "fetch_order_count",
+        docstring kept.
+      - @retry without parentheses: the name now refers to "decorate"; calling it gives
+        "retry.<locals>.decorate() missing 1 required positional argument: 'func'".
+      - A decorator that logs when it runs: one log entry for one def, however often the function
+        is called afterwards. Stacked @tag("outer") @tag("inner"): "outer(inner(10000))".
+      - functools.cache: 6 lookups, 3 real calls; CacheInfo(hits=3, misses=3, maxsize=None,
+        currsize=3).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - The decorators Python already ships — 1,208,798 views over 2 questions.
+          "How does the @property decorator work in Python?" (918,960)
+          "Is there a decorator to simply cache function return values?" (289,838)
+        HERE: step 7: @property on OrderLine.total, functools.cache counting 3 real calls.
+      - Retrying after an error — 1,003,466 views over 5 questions.
+          "How to retry after exception?" (640,856)
+          "How to implement retry mechanism into Python Requests library?" (188,230)
+          "General decorator to wrap try except in python?" (88,224)
+        HERE: steps 3 to 5; the requests-specific half belongs to the HTTP API episode in Python
+        for Data.
+      - Decorators that take arguments — 963,675 views over 7 questions.
+          "Decorators with parameters?" (633,615)
+          "How do I pass extra arguments to a Python decorator?" (116,938)
+        HERE: step 4, the three layers and the missing-parentheses error.
+      - Closures and the variable they keep — 430,694 views over 4 questions.
+          "Why does this UnboundLocalError occur (closure)?" (338,109)
+          "Why can't Python increment variable in closure?" (21,832)
+        HERE: step 1, the counter with and without nonlocal.
+      Left out: Flask, Django, FastAPI and Celery decorators (web apps are not in the academy);
+      mock.patch as a decorator (the pytest episode in Python That Ships); typing a decorator;
+      timing decorators (this course never asserts time).
+
+    THE KOANS (tests/src/koans/python/series2/_30/test_decorators_and_closures.py):
+      1. complete — the learner writes retry(times). The koan decorates a fresh pretend fetch and
+         asserts it returns 10000 and that the fetch's own counter says 3 calls.
+      2. predict — the same fetch under @retry(times=2), already written. Blanks: the calls made
+         (2) and the type of error that came out (ConnectionError). Then the "19,96" fetch: calls
+         made (1).
+      3. predict — functools.cache over the six lookups. Blank: real calls (3).
+
+    YOUR TURN: add a log of attempts to your retry (a list the decorator appends to, kept in a
+    closure) and show it after the pretend fetch: which call failed and which answered.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:predict
+      dataset: none
+      koan file: tests/src/koans/python/series2/_30/test_decorators_and_closures.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

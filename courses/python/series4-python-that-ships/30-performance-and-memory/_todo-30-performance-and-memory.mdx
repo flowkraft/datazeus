@@ -1,0 +1,168 @@
+---
+title: "Performance & Memory — Chunking, Vectorizing, and When to Push It Back to SQL"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "advanced"
+module: "series4-python-that-ships"
+order: 30
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: find what makes a job fat or slow on a million rows, measured by counters (rows held
+    at once, bytes per column, Python calls made, rows handed to Python), and fix that thing.
+    TEACHES: measure before changing anything; memory_usage(deep=True) and which column costs
+    what; text columns are the fat ones, and dtypes (category, usecols) shrink them; reading in
+    chunks with chunksize, and combining chunk results correctly (sums and counts combine,
+    means do not); row-by-row code (apply with axis=1, iterrows) calls Python once per row,
+    a vectorised column calls it zero times; iterrows changes types; pushing the grouping into
+    DuckDB so 8 rows reach Python instead of 1,000,000; the order to try things in.
+    BUILDS ON: the generators episode in Series 2 (RowSink, one row at a time); the pandas
+    episodes (whole columns, groupby, dtypes); the polars lazy-queries episode (the optimiser,
+    data bigger than memory); the DuckDB episode (SQL on files); the CLI episode (this becomes a
+    --chunksize option).
+    LEAVES OUT: profilers (cProfile, line_profiler, memray: named, not taught); multiprocessing
+    and Dask (named); threads (the next episode, which is about waiting, not computing);
+    tuning SQL itself (Learn SQL); every pandas performance option (the pandas course).
+
+    THE PLAN:
+      1. make_big_orders.py writes big_orders.csv: 1,000,000 rows, 40 MB on disk. pd.read_csv
+         loads it. memory_usage(deep=True): 191.4 MB. The file was 40 MB. Where did it go?
+      2. Per column: order_date 59.0 MB, country 54.4, product 54.0, each number column 8.0.
+         Text costs; 8 distinct countries stored a million times as Python strings.
+      3. Shrink without changing the answer: dtype category for country and product (86.0 MB),
+         usecols for the three columns the report needs (70.4 MB), both (17.0 MB).
+      4. Do not hold it at all: chunksize=100_000 and RowSink. Saw 1,000,000, held at most
+         100,000. The revenue is identical to the whole-file revenue. The csv module, one row at a
+         time, holds 1.
+      5. The chunking trap: averaging chunk averages. Unit price over chunks of 300,000:
+         125.766994 against the true 125.828549. Carry sums and counts, divide at the end.
+      6. Row by row: a counting function in apply(axis=1) over 200,000 rows is called 200,000
+         times; qty * unit_price as columns calls no Python function per row. iterrows on a
+         numbers-only frame hands back qty as 2.0, a float.
+      7. Push it back: DuckDB's GROUP BY on the CSV returns 8 rows to Python. Same per-country
+         totals as pandas, to the cent. That is the step to try first when the data starts in a
+         database or a file DuckDB can read.
+      8. The order to try things in, as a short list the learner keeps: measure; drop columns
+         and fix dtypes; vectorise; chunk; push to SQL or polars lazy.
+      Speed is shown live in the notebook with %time on the learner's own machine, and never
+      quoted as a figure or asserted in a koan: counters are the lesson.
+
+    THE DATA — WHICH, AND HOW. datasets/generated/make_big_orders.py (dataset: generated): a
+    seeded, byte-identical 1,000,000-row orders file plus its Parquet twin. Not Company S: it is
+    the volume file, because at 10,000 orders every approach looks the same.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pandas 2.2.3, duckdb 1.4.5) on a
+    fresh run of make_big_orders.py in a scratch folder (md5 of big_orders.csv
+    b111fbd6830e2d8e71bbc5c9e5940775):
+      - 1,000,000 rows; big_orders.csv 40,461,781 bytes, big_orders.parquet 11,597,538 bytes.
+        The generator's own docstring says "~60MB of CSV"; the file is 40 MB.
+      - Distinct values: country 8, product 200, order_date 730, qty 24, unit_price 24,851.
+      - memory_usage(deep=True): 191.4 MB in total (shallow: 48.0 MB). Category for country
+        and product: 86.0 MB. usecols country, qty, unit_price: 70.4 MB; plus category: 17.0 MB.
+      - Revenue sum(qty * unit_price): 1573302786.2599998 as a float, 1,573,302,786.26
+        rounded. Chunked (100,000 rows a chunk): the same float exactly; RowSink "saw 1000000
+        rows, held at most 100000 at once". Whole read: held at most 1,000,000.
+      - Per country, chunk results combined: identical to the whole-file groupby. France
+        197,534,374.92 is the largest, UK 194,852,643.29 the smallest.
+      - csv.DictReader streaming: held at most 1, revenue 1,573,302,786.26.
+      - apply(axis=1) with a counting function on 200,000 rows: 200,000 calls. iterrows on
+        200,000 rows: 200,000 Series made. First row via iterrows on df[["qty","unit_price"]]:
+        qty is np.float64(2.0); via iterrows on the full frame (mixed types): 2, an int, in an
+        object Series; via itertuples: 2, an int.
+      - DuckDB SELECT country, round(sum(qty*unit_price), 2) FROM read_csv(...) GROUP BY
+        country: 8 rows into Python, equal to the pandas totals; on the Parquet file the grand
+        total is the same 1,573,302,786.26.
+    PANDAS 2 vs 3: under pandas 3.0.5 (pyarrow-backed str by default) the same frame is
+    68.4 MB, not 191.4: order_date 18.0, country 13.4, product 13.0. The fat-text-column
+    lesson is a pandas 2 lesson in its numbers; the lesson must say which pandas it shows.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Reading a file too big to load — 1,247,426 views over 5 questions.
+          "How do I read a large csv file with pandas?" (587,414)
+          ""Large data" workflows using pandas" (358,454)
+          "Memory error when using pandas read_csv" (126,017)
+        HERE: chunksize and RowSink, 100,000 held instead of 1,000,000, same revenue.
+      - How much memory a DataFrame takes, and getting it back — 830,640 views over 4.
+          "How to delete multiple pandas (python) dataframes from memory to save RAM?" (307,782)
+          "How do I release memory used by a pandas dataframe?" (266,972)
+          "How to estimate how much memory a Pandas' DataFrame will need?" (230,168)
+        HERE: deep=True against shallow (191.4 against 48.0 MB), and the honest answer to
+        "release it": do not load what you do not need (17.0 MB with usecols and category).
+      - Row-by-row code that is slow — 88,464 views over 3 questions.
+          "Why apply sometimes isn't faster than for-loop in a Pandas dataframe?" (36,219)
+          "Faster alternative to iterrows" (16,048)
+        HERE: 200,000 calls against none. Few views, but it is the mistake this episode
+        catches most often in code a learner inherits.
+      - A query result too big for a DataFrame — 163,729 views over 2 questions.
+          "How to create a large pandas dataframe from an sql query without running out of memory?" (149,177)
+        HERE: 8 rows from DuckDB's GROUP BY. Ask the database for the answer, not the rows.
+      Left out: showing all columns in a notebook (display options, the pandas episodes);
+      reading Excel faster (the Excel episode); multiprocessing and Dask (named only).
+
+    THE KOANS (count:rows-held and diagnose). They read /datasets/generated/big_orders.csv,
+    which the learner writes once by running the generator on their machine (the runner
+    mounts /datasets read-only, so a koan cannot write it there). If it is missing, skip with
+    the command to run, the way conftest's northwind fixture does.
+      1. rows held: the learner's chunked revenue with RowSink. Blank: the most rows held at
+         once (100000), next to sink.seen == 1,000,000 and the revenue, so a small peak cannot be
+         bought by dropping rows.
+      2. diagnose: which column of the whole-file frame holds the most bytes? ("order_date", a
+         date kept as text, under pandas 2.2.3.) Then the learner's usecols plus category frame
+         must be under 20 MB, asserted.
+      3. diagnose: a provided iterrows loop writes qty into a report. Blank: the qty it wrote
+         for order 1 (2.0, not 2).
+      4. rows held: DuckDB groups. Blank: rows that reached Python (8).
+      Never wall-clock time, here least of all.
+
+    YOUR TURN: give the CLI episode's command a --chunksize option that reports revenue per
+    country with RowSink's peak printed at the end, and an average unit price that is right
+    whatever the chunk size.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:count:rows-held
+      koan:diagnose
+      dataset: generated
+      koan file: tests/src/koans/python/series4/_30/test_performance_and_memory.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

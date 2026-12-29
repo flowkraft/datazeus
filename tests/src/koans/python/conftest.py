@@ -1,5 +1,5 @@
 """
-Shared plumbing for every Python koan — the Python for Data counterpart to KoanBase.
+Shared plumbing for every Python koan — the Learn Python counterpart to KoanBase.
 
 ╔══════════════════════════════════════════════════════════════════════════╗
 ║  THE DECISIONS BEHIND THIS FILE — 2026-08-24. Read before extending it.  ║
@@ -29,16 +29,15 @@ and a reader who has met it will expect `assert 1 + 1 == ___`. That is not what 
     WRONG   assert type(df.groupby("c")) == ___
     RIGHT   12,000 order lines merged onto 4,000 orders — what is total revenue?
 
-WHO IS READING, stated exactly, because this file used to say "someone who can already write
-Python" while the curriculum said Series 1 was "from zero" and spent two episodes on types,
-loops and functions. Both cannot be true. The true one:
+WHO IS READING, stated exactly. Until 2026-12-29 this said "someone who can already PROGRAM
+... learning Python as a tool rather than as a first language", and Series 1 taught the language
+in two episodes. The course is now Learn Python, and Series 1 starts from zero:
 
-    Someone who can already PROGRAM — in SQL, in Excel formulas, in a bit of Java — and is
-    learning Python as a tool rather than as a first language.
+    Someone who may never have programmed, or who programs in something else and is new to
+    Python. Series 1 and 2 teach the language properly; Series 3 is the data job.
 
-So Series 1 · 05 and · 10 DO teach the language, fast and entirely on data, and they are the
-only two episodes that do. The koan rule does not bend for them: even there the blank is what
-the DATA did, never what the syntax means. "Which type did you get back" is a lookup; "your
+The koan rule does not bend for that reader: even in Series 1 the blank is what the DATA did,
+never what the syntax means — the data is simply small and typed into the code. "Which type did you get back" is a lookup; "your
 loop produced 89 rows from 91 orders — where did two go" is the same construct doing the work
 it was taught for. If a blank can be answered by reading the docs instead of the data, it is
 the wrong blank, in Series 1 as much as in Series 3.
@@ -99,7 +98,7 @@ def northwind():
 def nw_df(northwind):
     """Northwind tables as DataFrames, by name: `nw_df("Customers")`.
 
-    Most of Series 1 is DataFrame work, and loading a table should not be three lines of
+    Series 3 is DataFrame work, and loading a table should not be three lines of
     ceremony at the top of every koan.
     """
     def load(table: str):
@@ -245,7 +244,7 @@ def _koan_name(test_name):
 
 
 def _lesson_title(rel):
-    """series1/_15/test_files_and_encodings.py -> "series1 _15 Files And Encodings"."""
+    """series1/_45/test_files_and_encodings.py -> "series1 _45 Files And Encodings"."""
     parts = rel.split("/")
     stem = parts[-1]
     if stem.startswith("test_"):
@@ -293,7 +292,7 @@ _MOUNT_RE = re.compile(re.escape(MOUNT) + r"/([^\s\"']+)")
 def _to_host(text, host_root):
     """Rewrite any /koans/... path INSIDE a message to the learner's own path.
 
-    Python's own errors quote the file they choked on — `File "/koans/series1/_15/x.py",
+    Python's own errors quote the file they choked on — `File "/koans/series1/_45/x.py",
     line 49` — and that path is inside a container the learner does not know exists.
     """
     if not host_root or not text:

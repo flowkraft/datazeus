@@ -1,0 +1,180 @@
+---
+title: "PostgreSQL From Python — The Same DB-API Through One Driver"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 15
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: query Company S in PostgreSQL from Python with psycopg, using the same DB-API steps as
+    sqlite3, and keep the number of queries and connections small.
+    TEACHES: what changes from sqlite3: one package (psycopg), the connect line, %s and %(name)s
+    placeholders, and in this database the quoted names ("Orders"."OrderID"); what comes back:
+    Decimal and datetime; what is new because there is a server: a failed statement poisons the
+    transaction until rollback, a connection is worth reusing, and every query is a round trip, so
+    a query inside a loop is counted; with psycopg.connect() closes, unlike sqlite3; a transaction
+    block; fetchmany on a named cursor for a large result; sql.Identifier for a name.
+    BUILDS ON: the sqlite3 episode (the DB-API verbs), the parameters episode (placeholders,
+    commit and rollback), the Series 2 context managers episode. The SQL (LEFT JOIN, GROUP BY) is
+    Learn SQL's, on the same Company S.
+    LEAVES OUT: SQLAlchemy and any ORM (not covered, the curriculum's decision); connection pools
+    and async psycopg (not covered); COPY for bulk loads (named once; ETL & Data Pipelines);
+    passwords kept out of code (the Series 4 config-and-secrets episode); pandas' read_sql (named
+    once; the pandas episodes); query tuning (Learn SQL).
+
+    THE PLAN:
+      1. The connect line, and nothing else new: psycopg.connect("host=... dbname=... user=...
+         password=...") with options='-c search_path=northwind_co_s'; then conn.execute and fetch
+         exactly as in the sqlite3 episode.
+      2. The names: SELECT count(*) FROM Orders fails ("relation "orders" does not exist") because
+         PostgreSQL folds unquoted names to lower case and this database was created with quoted
+         CamelCase names. "Orders" works: 10,000. The HINT on OrderID says it in PostgreSQL's words.
+      3. What comes back: the first order as (1, 'VALLE', datetime, Decimal('38.4000'), datetime);
+         sum("Freight") is Decimal('693052.8800') and the revenue Decimal('15017031.15350000'),
+         exact where SQLite gave a float.
+      4. Placeholders: %s (not ?), a tuple of one, %(name)s, = ANY(%s) with a Python list (1,079),
+         LIKE %s with "Alpine%" (4), a literal % written %% when parameters are passed, never '%s'
+         in quotes, and sql.Identifier when the name itself must vary.
+      5. One error, then every statement fails: "current transaction is aborted, commands ignored
+         until end of transaction block" until conn.rollback(). This is the server's version of
+         the parameters episode's rollback, and it surprises everyone once.
+      6. Count the queries: orders per customer with a query per customer is 121 queries; the same
+         dict from one LEFT JOIN ... GROUP BY is 1 query. VALLE's lines order by order is 385
+         queries for 995 lines. One connection opened once, not one per query.
+      7. Writing, in the learner's own temporary table: executemany 25,233 rows, then rollback; a
+         conn.transaction() block whose third insert repeats a key leaves 0 rows.
+      8. A large result: a named cursor with fetchmany(1000) holds at most 1,000 rows and sees all
+         25,233.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s:postgres — Company S in DataPallas's academy
+    PostgreSQL, schema northwind_co_s, tables and columns as academy-northwind-co-install.groovy
+    creates them (quoted CamelCase, "Order Details" with a space). Reads only; writes go to TEMP
+    tables, which a read-only role may create.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, psycopg 3.2.3, libpq 17.0) against a
+    throwaway PostgreSQL 16.2 seeded by DataZeus's own install scripts at scale S (the way
+    DataPallas seeds it), connected as a SELECT-only role with search_path northwind_co_s:
+      - psycopg.paramstyle 'pyformat', apilevel '2.0'; autocommit False by default.
+      - FROM Orders -> UndefinedTable 'relation "orders" does not exist'; FROM "Orders" -> 10,000;
+        SELECT OrderID -> UndefinedColumn, HINT 'Perhaps you meant to reference the column
+        "Orders.OrderID".'; FROM order_details -> UndefinedTable; "Order Details" -> 25,233.
+      - First row types: int, str, datetime, Decimal, datetime. sum("Freight") Decimal('693052.8800');
+        sum(UnitPrice*Quantity*(1-Discount)) Decimal('15017031.15350000'). Status 9,720 / 175 / 105.
+      - %s with ("VALLE",) -> 384; %(cid)s and %(start)s -> 89; "?" -> ProgrammingError "the query
+        has 0 placeholders but 1 parameters were passed"; a bare "VALLE" -> TypeError "query
+        parameters should be a sequence or a mapping, got str"; LIKE 'Alpine%' plus a parameter ->
+        ProgrammingError "only '%s', '%b', '%t' are allowed as placeholders, got '%''"; 'Alpine%%'
+        -> 1 (the Alpine customer in Ireland); LIKE %s with "Alpine%" -> 4; '%s' in quotes ->
+        IndeterminateDatatype; FROM %s -> SyntaxError at "$1"; sql.Identifier("Order Details") ->
+        25,233; "CustomerID" = ANY(%s) with three IDs -> 1,079. f-string injection 120, placeholder 0.
+        A date passed as "2024-01-01" or as date(2024, 1, 1): 2,398 both.
+      - After one failed statement: InFailedSqlTransaction "current transaction is aborted,
+        commands ignored until end of transaction block", transaction status INERROR; after
+        rollback() the same query answers 10,000.
+      - DELETE as the read-only role: InsufficientPrivilege "permission denied for table Orders".
+      - Query count (a small wrapper counting execute calls): 1 + 120 = 121 queries for orders per
+        customer; one LEFT JOIN GROUP BY: 1 query, the same 120 answers. GROUP BY on "Orders" alone
+        returns 119 rows (YARR5 has no orders). VALLE: 384 orders, 995 lines, 385 queries.
+      - with psycopg.connect(...) as c: c.closed is True afterwards; sqlite3's with leaves the
+        connection open (measured side by side).
+      - TEMP table: executemany of the 25,233 CSV rows, rowcount 25,233, status INTRANS; rollback
+        removes the rows and the table made in that transaction. conn.transaction() with lines
+        (57, 60, 57): UniqueViolation, 0 rows kept.
+      - Named cursor, fetchmany(1000): at most 1,000 held, 25,233 seen. row_factory=dict_row:
+        {'OrderID': 1, 'Freight': Decimal('38.4000')}. Wrong password: 'FATAL: password
+        authentication failed for user "reader"'.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Installing the driver — 4,854,992 views over 25 questions.
+          "pg_config executable not found" (1,488,438)
+          "How to install psycopg2 with "pip" on Python?" (856,337)
+          "Error: No module named psycopg2.extensions" (262,299)
+        HERE: one line: psycopg 3 with its binary extra installs from a wheel that carries libpq,
+        so pg_config is not needed; the koan image already has psycopg 3.2.3. psycopg2 is the
+        older package most of these questions are about.
+      - Current transaction is aborted — 411,768 views over 1 question.
+          "DatabaseError: current transaction is aborted, commands ignored until end of transaction
+           block?" (411,768)
+        HERE: step 5, on the Orders-without-quotes mistake the learner just made.
+      - Placeholders the psycopg way: %s, IN, LIKE — 498,027 views over 6 questions.
+          "Psycopg2 Insert Into Table with Placeholders" (113,362)
+          "Parameterized queries with psycopg2 / Python DB-API and PostgreSQL" (110,884)
+          "psycopg2 TypeError: not all arguments converted during string formatting" (92,354)
+        HERE: %s, a tuple of one, = ANY(%s), %% beside a parameter.
+      - Connecting — 645,741 views over 8 questions.
+          "Connection refused with postgresql using psycopg2" (99,856)
+          "Connect to an URI in postgres" (99,408)
+          "How to connect Python to PostgreSQL" (95,761)
+        HERE: the one connect line, and the wrong-password error read aloud.
+      Left out: SQLAlchemy engines and sessions, Django (not covered); Docker host names (Data Ops);
+      bulk upserts and COPY (ETL & Data Pipelines); "psycopg2 not inserting" (205,258 views over 3
+      questions) is the parameters episode's forgotten commit, met again in a line.
+
+    THE KOANS (koan:complete and koan:count:queries):
+      1. complete — The connect line and the placeholder: complete the query with quoted names and
+         %(name)s; VALLE's orders from 2024-01-01 = ___ (89).
+      2. complete — The money comes back exact: the freight total = ___ (Decimal('693052.88'),
+         compared as a Decimal, so 693052.8800 equals it).
+      3. complete — After an error, roll back: the given code fails on Orders without quotes and
+         then on the correct query; the learner adds the rollback; orders = ___ (10,000).
+      4. count:queries — One query, not one per customer: the loop's query count = ___ (121); the
+         learner writes the LEFT JOIN version and the koan asserts 1 query and the same 120 answers.
+         koanlib's CountingConnection counts execute() calls on the object it wraps; it should wrap
+         a psycopg connection unchanged (not run yet: check it when writing the koan).
+
+    YOUR TURN: revenue per category in one query, the date range passed as two placeholders. Over
+    all five years Condiments must come back as an exact Decimal: 704,461.305 is the Decimal sum of
+    the CSV values and 704,461.31 Learn SQL's rounded figure (both measured, the first in Python,
+    the second in the DuckDB copy; run the query once in PostgreSQL to show the learner's Decimal).
+    The groupby-and-merge episode compares it with pandas' float total.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:count:queries
+      dataset: northwind_co_s:postgres
+      koan file: tests/src/koans/python/series3/_15/test_postgresql_from_python.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

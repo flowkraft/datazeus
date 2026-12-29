@@ -1,0 +1,158 @@
+---
+title: "Quick Plots — Looking at Your Data While You Work"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 70
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: draw a chart in one line, in a notebook, to see what a table of numbers hides: a
+    season, a crossover, a long tail, a category that is really two. The chart is for you,
+    while you work. It is thrown away afterwards.
+    TEACHES: why matplotlib is the one to know; DataFrame.plot and Series.plot with kind=
+    line, bar, barh and hist; the index becomes the x axis, so you shape the data first
+    (groupby, resample, value_counts) and plot second; figsize; ax= to put two plots side by
+    side; reading a plot for what is wrong with the data, not for how it looks.
+    WHY matplotlib SPREAD, checkable: pandas draws with it by default (pandas'
+    plotting.backend option is "matplotlib"; without it, .plot() raises an ImportError that
+    says so), and the DataPallas JupyterLab image ships it (its compose comment names
+    matplotlib 3.11.1). Its quintessence here: a Figure holds Axes, and every pandas .plot()
+    returns the Axes it drew on.
+    BUILDS ON: the pandas DataFrames episode (a column is a Series with an index); the
+    groupby-and-merge episode (the totals per group you are about to draw); the dates episode
+    (a date column that is still text); the text-cleaning episode (the city that is really
+    two).
+    LEAVES OUT: charts for other people (titles, colours, styling, saving to a file, a
+    dashboard): the BI & Data Visualization course. seaborn, plotly and the like: one
+    sentence. pyplot's own API beyond figsize, subplots and ax=: not needed to look.
+
+    NO KOAN — judged by eyes, deliberately. A plot is checked by looking at it; any number a
+    koan could assert is a number the groupby already gave, and that is graded in the pandas
+    episodes. The koan image also has no matplotlib, deliberately. The lesson ends each plot
+    with the sentence it made you say ("there is a dip every August") and the number that
+    confirms it.
+
+    THE PLAN (every step one cell in JupyterLab):
+      1. Orders per month over five years as a table: 60 numbers, nothing visible. The same
+         as a line: a peak every November and December, a dip every August.
+      2. Orders per channel per year as lines: Web crosses Sales rep in 2023.
+      3. Freight as a histogram: most orders are cheap to ship, a long tail is not. Then
+         freight against order revenue as a scatter, with ax= beside it.
+      4. Orders per ship city, raw, as barh: Tampere appears twice, Munich twice. The plot
+         finds what the text-cleaning episode fixes.
+      5. What breaks: a price column held as text ("no numeric data to plot"), and a date
+         column held as text (it plots, wrongly).
+      6. figsize, and two plots side by side with plt.subplots and ax=. Then stop.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s:files: orders.csv, order_details.csv,
+    products.csv, categories.csv, web_orders.jsonl for step 5.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pandas 2.2.3) with matplotlib
+    3.11.1 installed beside it in scratch (the version the JupyterLab compose comment names;
+    the JupyterLab image itself is not on internalsystems and was not pulled). The city
+    barh was rendered as a PNG and looked at; the rest are the numbers behind each plot:
+      - Orders per month, 2020-01 to 2024-12: 60 months, lowest 90 (2020-08), highest 277
+        (2024-11). Every year peaks in November and December and dips in August.
+      - Orders per year 1,638, 1,802, 1,982, 2,180, 2,398; revenue per year 2,474,139.21,
+        2,728,699.14, 2,903,360.34, 3,282,259.91, 3,628,572.55.
+      - Web orders per year from 159 (2020) to 985 (2024); Sales rep from 920 to 521. Web is
+        ahead from 2023 (738 against 683).
+      - Freight: median 46.77, mean 69.31. 5,346 of 10,000 orders at or below 50; 485 above
+        200; 114 above 500 (57 of those through a sales rep). The median order revenue of
+        those 114 is 1,857.08, against 1,320.88 for all orders; the correlation between
+        freight and order revenue is 0.411.
+      - Revenue per category: Meat/Poultry highest (3,077,564.58), Condiments lowest
+        (704,461.30).
+      - Raw ShipCity as barh: "Tampere " (523) and "Tampere" (267) are two bars; so are
+        Munich and munich.
+      - Web-feed unit_price with text values left in (object dtype): .plot.hist() raises
+        TypeError "no numeric data to plot".
+      - Orders grouped by the OrderDate text, then .plot(): 1,818 points, one per distinct
+        date string, no error and no monthly pattern.
+      - pandas without matplotlib: ImportError "matplotlib is required for plotting when the
+        default backend "matplotlib" is selected."
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - The plot does not show — 3,769,325 views over 5 questions (picked by hand from the
+        survey; the automatic grouping scattered them).
+          "How to make IPython notebook matplotlib plot inline" (1,390,892)
+          "Purpose of "%matplotlib inline"" (1,109,122)
+          ""UserWarning: Matplotlib is currently using agg, which is a non-GUI backend, so
+          cannot show the figure." when plotting figure with pyplot on Pycharm" (635,094)
+          "Pandas plot doesn't show" (186,314)
+        HERE: in JupyterLab the plot shows by itself; in a script it needs plt.show() or
+        savefig. Whether the DataPallas JupyterLab still needs %matplotlib inline is not
+        verified here (the image was not pulled): the writer checks it there.
+      - Making the figure bigger — 6,988,584 views over 2 questions.
+          "How do I change the size of figures drawn with Matplotlib?" (6,441,994)
+          "How to make inline plots in Jupyter Notebook larger?" (546,590)
+        HERE: figsize=(10, 4) on the monthly line, so 60 months are readable.
+      - What goes on the x axis, and one line per group — 1,628,248 views over 10 questions.
+          "Pandas dataframe groupby plot" (277,869)
+          "How to plot different groups of data from a dataframe into a single figure"
+          (247,453)
+          "Use index in pandas to plot data" (234,015)
+          "pandas DataFrame "no numeric data to plot" error" (154,333)
+        HERE: groupby, unstack, then plot: one line per channel. The index is the x axis.
+      - fig, ax and subplots — 1,830,989 views over 3 questions.
+          "How to plot in multiple subplots" (660,259)
+          "Why do many examples use `fig, ax = plt.subplots()`" (608,880)
+          "What does the argument mean in fig.add_subplot(111)?" (561,850)
+        HERE: plt.subplots(1, 2) and ax= for the histogram and the scatter.
+      Left out: styling (33,153,032 views over 46 questions) and saving (4,269,634 over 3):
+      charts for others, the BI & Data Visualization course's.
+
+    YOUR TURN: plot revenue per category as barh, sorted, and say which is highest and which
+    lowest (Meat/Poultry, Condiments); then the same with the web channel only.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      jupyter
+      dataset: northwind_co_s:files
+      NO KOAN — judged by eyes, deliberately. See the note above.
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it.
+    A table of 60 monthly counts hides the August dip; a table of 62 city names hides that
+    Tampere is counted twice. The plot is how you notice before the number goes out. */}
+
+TODO

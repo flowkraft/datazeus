@@ -1,0 +1,176 @@
+---
+title: "Dates, Times & Time Zones — Parsing, Comparing and Storing Moments Correctly"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series2-intermediate-python"
+order: 45
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: turn the messy file's OrderDate text into dates, decide the one date that can be read two
+    ways from the data around it, and store a web order's moment in UTC without moving it.
+    TEACHES, in this order: date, datetime and timedelta; date.fromisoformat for ISO text;
+    datetime.strptime with a format you choose; why "04/07/2026" parses both ways without an
+    error, and how the neighbouring orders decide it; parse before you sort or compare; an empty
+    date is a decision, not a crash to hide; the module datetime against the class datetime;
+    adding days (timedelta) and why there is no months=; naive against aware; zoneinfo, attaching
+    the customer's zone with replace(tzinfo=...) and converting with astimezone; store UTC with
+    its offset; datetime.now(timezone.utc), not utcnow().
+    BUILDS ON: the files and encodings episode and the Series 1 project (the same messy file, read
+    with csv, latin-1 and ";"), the strings episode (slicing a date string is what this replaces),
+    the errors and tracebacks episode.
+    LEAVES OUT: pd.to_datetime and the .dt accessor (the pandas episodes in Python for Data; see the
+    pandas note below); dateutil beyond one line that shows it guesses; time zones in databases
+    (the PostgreSQL episode in Python for Data can take timestamptz); Unix timestamps (none in this data); calendars and
+    business days; months arithmetic beyond saying where it lives (dateutil.relativedelta).
+
+    THE PLAN:
+      1. The OrderDate column of the messy file: 13 data rows, 11 ISO dates, one "04/07/2026" (order
+         10249) and one empty (order 10256). date.fromisoformat reads the ISO ones and stops on
+         the slash: "Invalid isoformat string: '04/07/2026'".
+      2. strptime with "%d/%m/%Y" gives 2026-07-04; with "%m/%d/%Y" it gives 2026-04-07. Neither
+         raises. Nothing in the text says which; the data does. Orders are numbered in order:
+         10248 is 2026-07-04 and 10250 is 2026-07-08, so 10249 is 4 July. Read month-first and
+         the column's span goes from 12 days to 100 days, with one order three months before the
+         one numbered just before it. dateutil's parse, shown once, picks 2026-04-07 unless told
+         dayfirst=True. Choose the format, write it down in the code, do not let a library guess.
+      3. Sorting the text puts "04/07/2026" first. Parse first, then sort and compare.
+      4. The empty date: strptime("", ...) raises "time data '' does not match format '%Y-%m-%d'".
+         Return None for it and count it; the Series 2 project rejects that row by name.
+      5. The two datetimes: "import datetime" then datetime.strptime fails ("module 'datetime' has
+         no attribute 'strptime'"); "from datetime import datetime" then datetime.datetime fails
+         the other way. Pick one import style for the whole lesson.
+      6. Arithmetic on Company S: every order's RequiredDate is its OrderDate plus 14 days.
+         date(2024, 1, 10) + timedelta(days=14) is 2024-01-24; the difference of two dates is a
+         timedelta of 14 days. timedelta(months=1) is a TypeError; a month has no fixed length.
+      7. Time zones, on three Company S web orders. The payload's placed_at has no zone. Its hours
+         are always between 08 and 17, which fits the customer's local office hours. Attach the
+         customer's zone, convert to UTC: the Cologne order stays on its day; the Seattle order
+         of a January afternoon moves to the next day in UTC; the Seattle order in June has
+         offset -07:00, not -08:00 (summer time). Across all web orders, 56 change date.
+      8. Naive and aware: comparing the naive 16:46 with its aware version raises TypeError, and
+         == says False. The same moment in Seattle and in Berlin compares equal. Store
+         isoformat() in UTC; it ends in "+00:00". utcnow() returns a naive value and warns. One
+         line on summer time: Berlin noon on 26 October 2024 plus 24 hours is noon the next day,
+         25 real hours later. Do the arithmetic in UTC.
+
+    THE DATA — WHICH, AND HOW. The messy file (datasets/messy/orders-export.csv), its OrderDate
+    column, all 13 data rows. For the time zones, three web orders from Company S typed as
+    literals (WebOrders joined to Orders and Customers):
+        ("WEB-7657", "AMBE2", "Cologne", "Europe/Berlin",       "2024-01-10T10:51")
+        ("WEB-7686", "JUNIP", "Seattle", "America/Los_Angeles", "2024-01-16T16:46")
+        ("WEB-8711", "JUNIP", "Seattle", "America/Los_Angeles", "2024-06-28T16:11")
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pandas 2.2.3, DuckDB 1.4.5,
+    python-dateutil as installed there) on the messy file and the database copy:
+      - The file has 14 lines, 13 data rows. OrderDate: 11 ISO, 1 slash, 1 empty. Order 10248
+        appears twice (line 2 and line 14).
+      - Day-first: 12 dates from 2026-07-04 to 2026-07-16, a span of 12 days. Month-first: the
+        earliest becomes 2026-04-07 and the span 100 days. Sorted as text, '04/07/2026' is first.
+        dateutil parse("04/07/2026"): 2026-04-07; with dayfirst=True: 2026-07-04.
+      - WEB-7657: +01:00, UTC 2024-01-10T09:51, same day. WEB-7686: -08:00, UTC
+        2024-01-17T00:46, next day. WEB-8711: -07:00, UTC 2024-06-28T23:11, same day.
+      - Web orders: placed_at equals ReceivedAt on all 2,763 readable payloads (2 are cut short);
+        hours 08 to 17 only; from 2020-01-04 08:20 to 2025-01-03 16:11. Taking each customer's city
+        zone (Portland read as Oregon, Montreal as America/Toronto), 56 of 2,765 web orders change
+        date in UTC: Seattle 19, Portland 20, Vancouver 17. The zone is our reading of the data.
+      - Naive < aware: "can't compare offset-naive and offset-aware datetimes"; naive == aware is
+        False. 2024-01-16T16:46-08:00 equals 2024-01-17T01:46+01:00. fromisoformat accepts "Z".
+        utcnow(): tzinfo None, "DeprecationWarning: datetime.datetime.utcnow() is deprecated and
+        scheduled for removal ...".
+      - timedelta(months=1): "__new__() got an unexpected keyword argument 'months'".
+        date(2024, 1, 24) - date(2024, 1, 10): "14 days, 0:00:00". Berlin 2024-10-26T12:00 + 24 h:
+        2024-10-27T12:00+01:00, 25.0 real hours.
+      - Company S: RequiredDate = OrderDate + 14 days on all 10,000 orders; OrderDate always 00:00.
+    PANDAS NOTE, for the owner and the pandas episodes, not taught here. pandas 2.2.3 (the koan
+    image), to_datetime on this column: no format raises ValueError; format="mixed" reads 10249
+    as 2026-04-07; adding dayfirst=True gets all 12 right; errors="coerce" makes the slash date
+    NaT silently. pandas 3.0.5 (a throwaway container): format="mixed", dayfirst=True gets 8 of
+    12 WRONG; it swaps day and month in ISO dates too ('2026-07-04' becomes 7 April). Check this
+    before the pandas pin moves to 3.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Text to a date — 9,283,432 views over 10 questions.
+          "Convert string "Jun 1 2005 1:33PM" into datetime" (4,737,493)
+          "How do I parse an ISO 8601-formatted date and time?" (795,297)
+          "Converting date between DD/MM/YYYY and YYYY-MM-DD?" (319,396)
+        HERE: steps 1 to 3, and the decision about 10249 made from its neighbours.
+      - Adding days and months — 4,580,594 views over 6 questions.
+          "How to subtract a day from a date?" (1,307,250)
+          "Adding days to a date in Python" (1,110,245)
+          "How do I calculate the date six months from the current date using the datetime Python
+          module?" (836,660)
+        HERE: step 6, RequiredDate, and no months=.
+      - Naive and aware, local and UTC — 3,847,192 views over 8 questions.
+          "How can I make a datetime object aware (not naive)?" (856,756)
+          "Convert UTC datetime string to local datetime" (671,530)
+        HERE: steps 7 and 8, the Seattle order that moves to the next day.
+      - The module and the class have the same name — 1,809,639 views over 4 questions.
+          "type object 'datetime.datetime' has no attribute 'datetime'" (709,195)
+          "AttributeError: 'datetime' module has no attribute 'strptime'" (521,413)
+        HERE: step 5, both errors, one import style.
+      Left out: pandas to_datetime and the .dt accessor (the pandas episodes in Python for Data);
+      Django and SQLAlchemy date fields; Unix epochs; file modification times; matplotlib date
+      ticks.
+
+    THE KOANS (tests/src/koans/python/series2/_45/test_dates_and_timezones.py):
+      1. predict — the koan parses the OrderDate column month-first and day-first; the learner
+         fills in the span in days each way (100 and 12) and the earliest date month-first
+         (2026-04-07).
+      2. predict — WEB-7686 and WEB-8711 converted to UTC: the learner fills in each UTC date
+         (2024-01-17 and 2024-06-28) and the June offset in hours (-7).
+      3. predict — the naive and the aware 2024-01-16T16:46: the learner fills in what == gives
+         (False), and whether the Seattle and Berlin versions of the same moment are equal (True).
+
+    YOUR TURN: write parse_order_date(text) that returns a date or None and decides the slash
+    format day-first, with a comment that says why. Run it over the 13 rows and print the orders
+    in date order. Then take your own city's zone and convert WEB-7686 to it.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:predict
+      dataset: messy
+      koan file: tests/src/koans/python/series2/_45/test_dates_and_timezones.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

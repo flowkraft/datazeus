@@ -1,0 +1,150 @@
+---
+title: "Strings & f-strings — Slicing, Methods and Formatting a Report Line"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "beginner"
+module: "series1-python-fundamentals"
+order: 10
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: clean the text fields a customer table really holds (stray spaces, wrong case), compare them
+    safely, take pieces out of them, and print one aligned report line with a money total in it.
+    TEACHES, in this order: a string and its length; indexing and slicing (the same [start:end] the
+    lists episode reuses); strings never change, so every method returns a new one; strip(), lower(),
+    upper(), title(), replace(); `in` and startswith(); split() and join(); comparing text only after
+    normalising it; f-strings, then their format part: width and alignment (<, >), thousands and
+    decimals (,.2f), a percentage (.0%).
+    BUILDS ON: the values and types episode (str is a type; a float total like 13848.759999999998).
+    LEAVES OUT: regular expressions (the regular expressions episode in Series 2); parsing "1.234,56"
+    and other repairable messy text at scale (the text-cleaning episode in Series 3); encodings and
+    bytes (the files episode); pandas' .str methods (the text-cleaning episode); %-formatting and
+    .format(), named once as what older code uses.
+
+    THE PLAN
+      1. The defect, before the method. Company S stores Valley Trading's city as "munich". Ask "how
+         many of our customers are in Munich?" with ==: the answer is 3, and it is 4.
+      2. Inspect, do not trust your eyes: len("Ravi Olsen ") is 11, len of the stripped name is 10. A
+         trailing space is invisible on screen and fatal to ==.
+      3. Methods that return a new string: strip(), title(), lower(), upper(), replace(). Normalise the
+         five contact names; then the four Munich cities, and count again: 4.
+      4. Pieces: "VALL1"[:4] is "VALL"; the email's domain by split("@")[1]; "Trading" in
+         "Valley Trading"; join() to put the five cleaned names back in one line. Point out that
+         title() is a guess for names (it would damage an inner capital); none of these five has one.
+      5. The report line with an f-string, built up one format part at a time:
+             f"{name:<20}{city:<12}{total:>12,.2f}"
+         gives 'Valley Trading      Munich         13,848.76', 44 characters. Show the same total with
+         str(): '13848.759999999998', the float the values and types episode met.
+      6. Discounts as percentages: f"{0.15:.0%}" is '15%'. An order id right-aligned: f"{9802:>8}".
+
+    THE DATA — WHICH, AND HOW. Literals: five real Northwind Company S customers whose text fields
+    carry the defects as stored (contact name, city), and Valley Trading's December 2024 total from the
+    values and types episode. Typed in:
+        contacts = ["Omar Hansen", "anna walsh", "YARA ANDERSEN", "Ravi Olsen ", "tessa schmidt"]
+        # VALL1 Valley Trading, BRAMB Bramble Wholefoods, DUNEF Dune Foods, UPLA2 Upland
+        # Supermarket, CEDAR Cedar Supermarket
+        munich_cities = ["Munich", "Munich", "munich", "Munich"]   # BRAM2, DUNET, VALL1, WILL3
+        email = "buying@valleytrading.example"
+    Measured 2026-12-29 in the koan image (Python 3.13.15), rows looked up read-only in the copy of
+    northwind_co.duckdb, schema northwind_co_s:
+      - Of 120 customers, 5 contact names are all lower case, 4 all upper case, 3 end in a space;
+        7 cities have a leading or trailing space and 2 are lower case ("munich", "stockholm").
+      - City = 'Munich' finds 3 customers; lower(trim(City)) = 'munich' finds 4. In Python,
+        munich_cities.count("Munich") is 3; after strip().title() it is 4.
+      - [n.strip().title() for n in contacts] gives Omar Hansen, Anna Walsh, Yara Andersen, Ravi Olsen,
+        Tessa Schmidt. (A comprehension; the lesson writes it as a loop of five lines or one at a
+        time, since comprehensions have their own episode.)
+      - len("Ravi Olsen ") is 11; stripped, 10.
+      - email.split("@")[1] is 'valleytrading.example'; "VALL1"[:4] is 'VALL'.
+      - f"{'Valley Trading':<20}{'Munich':<12}{13848.759999999998:>12,.2f}" is
+        'Valley Trading      Munich         13,848.76' (44 characters); str() of the same float is
+        '13848.759999999998'; f"{0.15:.0%}" is '15%'; f"{9802:>8}" is '    9802'.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Stray spaces and case: trimming, lower case, comparing without case — 11,529,901 views over
+        6 questions.
+          "How do I lowercase a string in Python?" (3,234,933)
+          "Remove all whitespace in a string" (3,115,252)
+          "How do I trim whitespace from a string?" (1,468,510)
+          "How do I do a case-insensitive string comparison?" (1,286,083)
+        HERE: steps 1 to 3, the Munich count. Note that "remove all whitespace" is not what you want
+        for a name: strip() trims the ends, replace(" ", "") would glue "Ravi Olsen" together.
+      - Does this text contain that text — 9,259,904 views over 3 questions.
+          "Does Python have a string 'contains' substring method?" (7,573,170)
+          "Check if a word is in a string in Python" (1,214,761)
+        HERE: step 4, `in`, one line.
+      - Taking a piece: slices, split and join — 8,761,695 views over 4 questions.
+          "How do I get a substring of a string in Python?" (4,190,427)
+          "How do I split a string into a list of words?" (2,061,390)
+          "Why is it string.join(list) instead of list.join(string)?" (1,583,328)
+        HERE: step 4, the id prefix and the email domain; join() back into one line.
+      - Putting numbers into text: f-strings, two decimals, widths — 7,309,479 views over 8 questions.
+          "How do I put a variable's value inside a string (interpolate it into the string)?" (1,518,812)
+          "String formatting: % vs. .format vs. f-string literal" (1,081,073)
+          "How to format a floating number to fixed width in Python" (1,062,781)
+        HERE: step 5, the report line. f-strings only; % and .format() named as older forms.
+      Left out: regular expressions (the regular expressions episode), parsing dates from text (the
+      dates episode), bytes and encodings (the files episode), pandas string columns (the
+      text-cleaning episode).
+
+    THE KOANS
+      1. koan:complete. munich_cities as stored; the learner writes the normalising expression inside
+         the count. The koan asserts the count is 4 (SQL's lower(trim(City)) figure). None of the four
+         Munich cities has a space, so koan 3 is where the space is counted.
+      2. koan:predict. The total as str() and as the f-string: "Total: " + str(total) is ___
+         ('Total: 13848.759999999998'); f"{total:,.2f}" is ___ ('13,848.76').
+      3. koan:predict. len("Ravi Olsen ") is ___ (11), and does "Ravi Olsen " == "Ravi Olsen"? ___
+         (False). The invisible space, counted.
+
+    YOUR TURN: print a three-line report, one line per customer (Valley Trading, Bramble Wholefoods,
+    Dune Foods), with the contact name cleaned and the name column 20 characters wide.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      koan:predict
+      dataset: literals
+      koan file: tests/src/koans/python/series1/_10/test_strings_and_f_strings.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

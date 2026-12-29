@@ -1,0 +1,143 @@
+---
+title: "Project Structure & Imports — From One File to a Real Package"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "advanced"
+module: "series4-python-that-ships"
+order: 5
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: turn one long script into a small package (src/nwjob/ with tests/ beside it) that
+    imports the same way from a terminal, from pytest and from another folder.
+    TEACHES: a package is a folder Python can import (and what __init__.py is for); absolute
+    imports inside your own package, and what a relative import is; why running a file inside
+    a package as a script breaks its imports, and python -m as the cure; sys.path[0] and why it
+    decides all of this; the src layout and why it exists; where tests go and how pytest finds
+    the package; finding a data file next to your code without trusting the working directory.
+    BUILDS ON: the Series 1 episode about modules (import, your own module, __main__); the Series
+    1 project, whose one-file script is what gets split here; the environments episode, whose
+    pyproject.toml this folder grows around.
+    LEAVES OUT: argparse and exit codes (the CLI episode, next); writing tests (the pytest
+    episode); building a wheel and shipping data files inside it (the packaging episode);
+    namespace packages and plugin entry points (not this course).
+
+    THE PLAN:
+      1. Start from the Series 1 project's script, one file. Split its money parser into
+         clean.py and its report into report.py. Run report.py the obvious way; watch it fail.
+      2. Read the two error messages and what sys.path[0] was in each case.
+      3. python -m nwjob.report from src/: it works. Then the same from the project root: it
+         does not, because src/ is not on the path. The src layout made that happen on purpose.
+      4. Make the package importable from anywhere the honest way: the environments episode's
+         uv project (uv sync installs the project itself in editable mode). Show the
+         pyproject.toml line pytest needs if the project is not installed (pythonpath).
+      5. tests/ next to src/, one test importing nwjob.clean. Run pytest from the root.
+      6. The data path: open("data/orders.csv") works only from one folder; a path built from
+         the module (importlib.resources for package data, an argument for input files) works
+         from any folder. Input files come from the command line, which is the next episode.
+      7. The tree the learner ends with, read top to bottom, each folder with one sentence.
+
+    THE DATA — WHICH, AND HOW. No dataset (dataset: none). The code being moved is the Series 1
+    project's parser for the messy export, so the one value used is its own: money("1.140,51")
+    returns 1140.51, the thousands-separator row from datasets/messy/orders-export.csv.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pytest 8.3.4) on a four-file package
+    in scratch: src/nwjob/__init__.py, clean.py (money), load_rel.py (from .clean import money),
+    load_abs.py (from nwjob.clean import money), and tests/test_clean.py:
+      - python src/nwjob/load_rel.py from the project root:
+        ImportError: attempted relative import with no known parent package
+      - python src/nwjob/load_abs.py from the project root:
+        ModuleNotFoundError: No module named 'nwjob'
+      - from src/: python -m nwjob.load_rel and python -m nwjob.load_abs both print ok 1140.51.
+      - from the project root: python -m nwjob.load_abs fails, "Error while finding module
+        specification for 'nwjob.load_abs' (ModuleNotFoundError: No module named 'nwjob')".
+      - pytest from the project root, package not installed: 1 error, "ImportError while
+        importing test module ... ModuleNotFoundError: No module named 'nwjob'". With
+        [tool.pytest.ini_options] pythonpath = ["src"] in pyproject.toml: 1 passed.
+      - Running a file inside src/nwjob/ directly from that folder: the absolute import fails
+        with No module named 'nwjob', because sys.path[0] is then src/nwjob itself.
+      - uv sync installs the project itself in editable mode: its venv's pip freeze lists
+        "-e file:///tmp/proj" (the environments episode's probe). An editable install of the
+        same kind of package ran its command from / with exit 0 (the packaging episode's probe).
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - A relative import fails when the file is run as a script — 4,565,404 views over 8.
+          "Relative imports - ModuleNotFoundError: No module named x" (1,200,687)
+          "How to resolve the Python error 'attempted relative import'" (787,426)
+          "Beyond top level package error in relative import" (782,318)
+        HERE: the two messages above, from the same two lines of code, and python -m.
+      - Where things go in a project — 1,918,517 views over 3 questions.
+          "What is the best project structure for a Python application?" (799,841)
+          "Python - Get path of root project structure" (639,169)
+          "Running unittest with typical test directory structure" (479,507)
+        HERE: the tree in step 7, and step 6's answer to "the root path": do not look for it.
+      - Your own package not found by the tests — 916,926 views over 4 questions.
+          "'ModuleNotFoundError' when trying to import module from imported package" (430,905)
+          "Python3.6 error: ModuleNotFoundError: No module named 'src'" (218,228)
+          "ModuleNotFoundError with pytest" (132,031)
+        HERE: the pytest error above, fixed by installing the project, not by sys.path.append
+        in the test; and why "import src.nwjob" is the wrong fix.
+      Left out: ModuleNotFoundError for a third-party package that is installed in another
+      environment (the environments episode); questions about data structures that the word
+      "structure" caught (trees, stacks, sorting).
+
+    THE KOANS: none. The one eyes episode in this series, deliberately: "where the code goes" is
+    a judgement a reader makes by looking, and a test bolted onto a folder tree would check that
+    folders exist, not that they make sense. The checks that can be automated (imports work
+    from another folder, tests import the package) are asserted for real in the packaging
+    episode and the series project, where they matter to a result.
+
+    YOUR TURN: split your own Series 1 project script into src/nwjob/ (clean.py for parsing,
+    report.py for the report, __main__.py calling report), add tests/test_clean.py with one
+    test of money("1.140,51"), and show three runs to a reviewer: python -m nwjob from the
+    project root, pytest from the project root, and python -m nwjob from your home folder.
+    The reviewer looks for: no sys.path edits anywhere, no path built from the current folder,
+    one reason per module.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      eyes
+      dataset: none
+      NO KOAN — judged by eyes, deliberately. See the note above.
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

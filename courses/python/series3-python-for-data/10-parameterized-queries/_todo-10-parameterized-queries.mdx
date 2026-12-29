@@ -1,0 +1,167 @@
+---
+title: "Parameters, Transactions & Errors — Placeholders, Not f-strings, and commit or rollback"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 10
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: put a value into a query with a placeholder, never an f-string, and make a group of
+    writes land together or not at all.
+    TEACHES: ? and :name placeholders and what the driver does with them; one value is a tuple of
+    one; what a placeholder cannot hold (a table name, a whole list); transactions: commit, rollback
+    and with con:; the errors a write raises (IntegrityError, OperationalError); one writer at a
+    time in SQLite.
+    BUILDS ON: the sqlite3 episode (the learner's own database, and the "?" it used without
+    explaining), the Series 1 strings and f-strings episode, the Series 1 errors episode
+    (try/except), the Series 2 context managers episode (with con:).
+    LEAVES OUT: psycopg's %s style (the PostgreSQL episode); isolation levels and locks in depth
+    (Learn SQL's episode about transactions); retrying a failed write (the decorators episode has
+    the retry); security beyond "never build SQL from input" (not covered); ORMs and query
+    builders (not covered).
+
+    THE PLAN:
+      1. A function orders_for(customer_id) built with an f-string. It works: VALLE has 384 orders.
+         Nothing about it looks wrong yet.
+      2. A person types a contact name to search for: O'Brien. Company S has no apostrophe in any
+         file, so the input is the learner's, not the data's. The f-string query dies with
+         OperationalError near "Brien"; the placeholder query answers 0 rows.
+      3. Someone types x' OR '1'='1 as a customer ID: the f-string returns all 120 customers, the
+         placeholder 0.
+      4. The quiet one, and the reason this matters for data work: f"... OrderDate >= {start}"
+         with start = "2024-01-01" sends 2024-01-01, which SQLite computes as 2022. The typed table
+         answers 6,560, the untyped one 10,000, and nothing raises. The placeholder: 2,398.
+      5. Placeholder rules on real values: ("VALLE",) not "VALLE" (the error says 5 bindings
+         because VALLE has 5 letters); :cid and :start by name; an IN list builds "?,?,?" (1,079
+         orders for three customers); a table name cannot be a placeholder; LIKE takes the pattern
+         as the value (4 Alpine customers).
+      6. Transactions: one new order with three lines, the third repeating product 57. The insert
+         raises IntegrityError. Commit anyway: the order exists with 2 of its 3 lines. Roll back:
+         nothing. with con: does the rollback for you.
+      7. Loading the web feed one row per line: committing after every row leaves 546 rows when
+         line 547 breaks; one transaction and a rollback leaves 0. Which one you want is a
+         decision, and the lesson says when each is right.
+      8. One writer at a time: a second connection writing while the first holds an uncommitted
+         insert gets "database is locked".
+
+    THE DATA — WHICH, AND HOW. northwind_co_s:sqlite, the database built in the sqlite3 episode,
+    plus customers (the YOUR TURN of that episode) and a small web_orders table loaded here from
+    web_orders.jsonl. The typed and the untyped orders tables both come back in step 4.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, SQLite 3.46.1) on the learner-built
+    database from the Company S CSVs:
+      - Company S has no apostrophe in any CSV or in web_orders.jsonl (grep over every file).
+      - VALLE (Valley Delicatessen, Rio de Janeiro) has 384 orders; 89 of them from 2024-01-01.
+      - execute(sql, "VALLE") and execute(sql, ("VALLE")) both: ProgrammingError "Incorrect number
+        of bindings supplied. The current statement uses 1, and there are 5 supplied." FJOR4 gives
+        the same 5. An int as the whole parameters: "parameters are of unsupported type".
+      - f-string with O'Brien: OperationalError 'near "Brien": syntax error'. Placeholder: 0.
+      - f-string with x' OR '1'='1: 120 customers. Placeholder: 0.
+      - OrderDate >= {start} unquoted: 6,560 (typed table: the text '2022' compared as text, so
+        2022, 2023 and 2024 pass), 10,000 (untyped table); quoted f-string or placeholder: 2,398.
+      - "SELECT count(*) FROM ?": OperationalError 'near "?": syntax error'.
+      - IN with "?,?,?" for VALLE, FJOR4, ALPI1: 1,079. A list as one parameter: ProgrammingError
+        "Error binding parameter 1: type 'list' is not supported".
+      - LIKE ? with "Alpine%": 4 (Alpine Stores, Alpine Provisions, Alpine Kitchen, Alpine Fine
+        Foods). A number passed as text into a typed column still matches: OrderID = "1" finds 1.
+      - New order 10001 with lines (57, 60, 57): IntegrityError "UNIQUE constraint failed:
+        order_details.OrderID, order_details.ProductID". commit after the error: 1 order, 2 lines.
+        rollback: 0 and 0. with con: 0 and 0, orders still 10,000. Missing CustomerID:
+        "NOT NULL constraint failed: orders.CustomerID".
+      - Web feed, one INSERT per line: commit per row leaves 546 rows (line 547 is the first bad
+        one); one transaction then rollback leaves 0.
+      - Two connections: the second writer (timeout 0.2 s) gets OperationalError "database is
+        locked" while the first holds an uncommitted insert; it reads 0 rows meanwhile.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - The one-value tuple, and other binding errors — 661,328 views over 15 questions.
+          "sqlite3.ProgrammingError: Incorrect number of bindings supplied. The current statement
+           uses 1, and there are 74 supplied" (351,901)
+          "sqlite3.InterfaceError: Error binding parameter 1 - probably unsupported type" (141,493)
+          "pyodbc the sql contains 0 parameter markers but 1 parameters were supplied" (107,680)
+        HERE: "5 supplied" for one customer ID, because a str is a sequence of its 5 letters.
+      - Values glued into SQL instead of passed — 556,427 views over 39 questions.
+          "SQLite parameter substitution problem" (108,452)
+          "Python sqlite3 string variable in execute" (84,454)
+          "Escaping chars in Python and sqlite" (48,814)
+        HERE: O'Brien, the injection string, and the date that became 2022.
+      - What a placeholder cannot hold: a table name or a list — 655,868 views over 15 questions.
+          "Python list in SQL query as parameter" (271,719)
+          "Inserting a table name into a query gives sqlite3.OperationalError: near "?": syntax
+           error" (146,908)
+          "Variable table name in sqlite" (76,788)
+        HERE: "?,?,?" built from the list's length; a table name chosen from a fixed set in code.
+      - Commit and locks — 977,311 views over 11 questions.
+          "OperationalError: database is locked" (378,797)
+          "Python SQLite: database is locked" (217,396)
+          "Why the need to commit explicitly when doing an UPDATE?" (77,168)
+        HERE: half an order committed, 546 rows left behind, and the second writer refused.
+      Left out: SQLAlchemy's flush and commit, Django forms, pre-commit hooks, git commits and
+      dependency injection (the title search caught them; not this subject); pyodbc and MySQL
+      specifics (not covered).
+
+    THE KOANS (koan:predict and koan:diagnose; blanks are what the data did):
+      1. predict — The date that was arithmetic: the f-string with an unquoted start date counts
+         ___ orders (6,560); the placeholder version beside it asserts 2,398.
+      2. predict — Everyone matches: the f-string lookup for x' OR '1'='1 returns ___ customers
+         (120).
+      3. diagnose — Five bindings from one ID: the call fails; the learner fixes the tuple; VALLE's
+         orders = ___ (384).
+      4. diagnose — Half an order: the given code commits after the IntegrityError; lines saved
+         for order 10001 = ___ (2); the learner changes it to roll back and the koan checks 0.
+
+    YOUR TURN: write orders_between(con, customer_id, start, end) with named placeholders and the
+    end excluded (OrderDate < :end, because the dates are text with a time part); VALLE from
+    2024-01-01 to 2025-01-01 gives 89; then call it with O'Brien and with the injection string and
+    see 0 both times.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:predict
+      koan:diagnose
+      dataset: northwind_co_s:sqlite
+      koan file: tests/src/koans/python/series3/_10/test_parameterized_queries.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

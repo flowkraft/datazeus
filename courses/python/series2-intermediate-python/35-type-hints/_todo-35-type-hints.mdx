@@ -1,0 +1,163 @@
+---
+title: "Type Hints — Saying What a Function Takes and Returns, and Checking It"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series2-intermediate-python"
+order: 35
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: write hints on the functions of a small order script, run a type checker on it, and fix
+    the two mistakes it finds before the data does.
+    TEACHES, in this order: hints on parameters, return values and variables; Python stores them
+    and does not check them; a separate checker (mypy) reads the file without running it;
+    built-in generics (list[int], dict[str, Customer]); X | None for "may be missing" and the
+    narrowing "if customer is None" that satisfies the checker; naming the class you are inside
+    ("Order" in quotes, or typing.Self); Iterator[...] for a generator, in one line.
+    BUILDS ON: the functions episode, the dataclasses episode (the field types written there were
+    hints all along, and that episode showed they are not enforced), the generators episode (the
+    reader's return type), the errors and tracebacks episode.
+    LEAVES OUT: generics you write yourself, Protocol, TypedDict beyond a mention, typing a
+    decorator, runtime validation libraries; hints for pandas and NumPy objects; configuring mypy
+    for a whole project (the project structure episode in Python That Ships can take that).
+
+    THE CHECKER, as the curriculum's process step needs it: mypy. It is NOT in the koan image:
+    `python -m mypy` in learnpy-measure:koan gives "No module named mypy", pip list shows neither
+    mypy nor pyright, and tests/python/requirements.txt does not list one. pyright needs Node, so
+    for a Python-only image mypy is the realistic choice. The figures below come from mypy 2.5.0
+    installed with pip into a throwaway container started from the koan image. OPEN, for the
+    owner: add a pinned mypy line to tests/python/requirements.txt (its own rule: every line is
+    required by an episode that declares a koan; this one does), or drop koan:process:tool here.
+
+    THE PLAN:
+      1. line_total(unit_price, quantity, discount) from the objects episode, called with a price
+         read from a file as text, "9.38", and discount 0. Python runs it and returns a string of
+         224 characters: "9.38" repeated 56 times. No error.
+      2. Add hints: unit_price: float, quantity: int, -> float. Run the file again: same
+         224-character string. Show line_total.__annotations__: the hints are stored, not checked.
+      3. Run mypy on the file in the terminal (JupyterLab's terminal, or the koan's process step):
+         it names line 33 and says why, without running anything.
+      4. find_customer(customer_id) -> Customer | None, over a dict of four Company S customers.
+         A learner fresh from Learn SQL types "ALFKI", the first customer of the small Northwind;
+         Company S has no ALFKI (0 rows). .city on the result crashes at run time; mypy had already
+         named the line ([union-attr]). The fix is an if, and the checker accepts it.
+      5. Containers: list[int], dict[str, Customer]. typing.List still works and is the older
+         spelling; the "'type' object is not subscriptable" error from old answers was Python 3.8.
+      6. The class you are inside: "def copy(self) -> Order" inside class Order fails on Python
+         3.13 when the class is created. Quotes or typing.Self fix it. Note for the owner: Python
+         3.14 evaluates annotations lazily (PEP 649), so the plain form runs there; not measured
+         here, the koan image is 3.13.15.
+      7. mypy again on the fixed file: no issues, exit code 0. The exit code is what a script, a
+         koan or a nightly job checks.
+
+    THE DATA — WHICH, AND HOW. Literals: the line Heritage Butter, 9.38 x 56, from order 7657 (the
+    objects episode), and four real Company S customers as a dict:
+        "AMBE2": Customer("AMBE2", "Amber Grocers", "Cologne", "Germany")
+        "BRAM2": Customer("BRAM2", "Bramble Grocers", "Munich", "Germany")
+        "ALPI3": Customer("ALPI3", "Alpine Kitchen", "Madrid", "Spain")
+        "BALT2": Customer("BALT2", "Baltic Market", "Seattle", "USA")
+    Measured 2026-12-29 in the koan image (Python 3.13.15), mypy 2.5.0 in a throwaway container
+    from it, and DuckDB 1.4.5 on the database copy:
+      - line_total(9.38, 56) rounds to 525.28. line_total("9.38", 56, 0) returns a str of length
+        224. With discount left at its default 0.0 the same call fails instead: "can't multiply
+        sequence by non-int of type 'float'" (the dataclasses episode's message).
+      - line_total.__annotations__: {'unit_price': float, 'quantity': int, 'discount': float,
+        'return': float}.
+      - Company S customers with CustomerID 'ALFKI': 0. find_customer("ALFKI").city:
+        "AttributeError: 'NoneType' object has no attribute 'city'".
+      - mypy on the unfixed file, exit code 1:
+          shop.py:33: error: Argument 1 to "line_total" has incompatible type "str"; expected "float"  [arg-type]
+          shop.py:34: error: Item "None" of "Customer | None" has no attribute "city"  [union-attr]
+          Found 2 errors in 1 file (checked 1 source file)
+      - mypy on the fixed file: "Success: no issues found in 1 source file", exit code 0; run, it
+        prints 525.28 and "no customer ALFKI in Company S".
+      - "-> Order" inside class Order on 3.13.15: NameError "name 'Order' is not defined". "-> 'Order'"
+        and "-> Self" both work. list[int] and typing.List[int] both evaluate on 3.13.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - A value that may be None — 696,454 views over 3 questions.
+          "How should I use the Optional type hint?" (635,203)
+          "Optional Union in type hint" (35,197)
+        HERE: step 4, ALFKI, and the if that the checker accepts. Write Customer | None; say that
+        Optional[Customer] means the same and appears in older code.
+      - The class that is not defined yet — 626,694 views over 5 questions.
+          "How do I type hint a method with the type of the enclosing class?" (416,175)
+          "type hint returns NameError: name 'datetime' not defined" (61,315)
+          "putting current class as return type annotation" (56,743)
+        HERE: step 6, the NameError and the two fixes.
+      - list[int] or List[int] — 503,025 views over 6 questions.
+          "Using List/Tuple/etc. from typing vs directly referring type as list/tuple/etc" (297,403)
+          "Static typing in python3: list vs List" (42,123)
+        HERE: step 5, one line each.
+      - Hints are not checked when the code runs — 146,806 views over 6 questions.
+          "Python >=3.5: Checking type annotation at runtime" (38,632)
+          "Python 3 and static typing" (34,520)
+          "How to force static typing in Python?" (27,689)
+        HERE: steps 1 to 3, the episode's core: the 224-character string, then mypy's line 33.
+        Few views, but it is the misunderstanding every other one rests on.
+      Left out: NumPy and pandas typing; matplotlib, seaborn and Django hits for the word
+      "annotation"; coroutine and async typing; generics and Protocol.
+
+    THE KOANS (tests/src/koans/python/series2/_35/test_type_hints.py):
+      1. diagnose — the koan calls line_total with the price as read from a file and shows the
+         learner the result's length (224). The assertion wants 525.28; the learner finds where the
+         text came in and converts it.
+      2. process:tool — run_tool("mypy", "shop.py") on a copy of the unfixed script: the koan
+         asserts the exit code and that the output names line 34 and [union-attr]; after the
+         learner's fix, exit code 0 and "Success". Blocked until mypy is in the image (see THE
+         CHECKER above).
+
+    YOUR TURN: add hints to the read_rows generator from the generators episode (it yields
+    dict[str, str]) and run mypy on it; then change the hint to say it yields OrderLine and read
+    what mypy says.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:diagnose
+      koan:process:tool
+      dataset: literals
+      koan file: tests/src/koans/python/series2/_35/test_type_hints.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

@@ -1,0 +1,155 @@
+---
+title: "Packaging & Hand-Off — Making It Runnable by Someone Else"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "advanced"
+module: "series4-python-that-ships"
+order: 40
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: hand the job to someone who is not you: a wheel with its data files inside, a
+    command name that works from any folder, every dependency declared, and a README that
+    says how to run it, proven by installing it into a clean environment.
+    TEACHES: pyproject.toml's [project] table (name, version, requires-python, dependencies)
+    and [build-system]; [project.scripts] and the command it creates; a wheel is a zip, and
+    what is not in it does not exist on the other machine; data files read with
+    importlib.resources, never with a path from the working folder; the editable install that
+    hides a missing file; dependencies (ranges, what the package needs) against the lock (exact
+    pins, what this deployment runs); uv build, uv tool install (and pipx, its older twin);
+    the hand-off test: a fresh venv, the wheel, a run from another folder; the README's four
+    lines (install, configure, run, what success prints).
+    BUILDS ON: the environments episode (pyproject.toml, uv.lock, uv sync --locked); the project
+    structure episode (src layout, the package); the CLI episode (run(argv) -> int becomes the
+    entry point); the config episode (the README names the variables, never their values).
+    LEAVES OUT: publishing to PyPI or a private index (one paragraph); versioning schemes and
+    changelogs; C extensions and compiled wheels; container images and deployment (Data Ops).
+
+    THE PLAN:
+      1. The package from the project structure episode, with one non-Python file it needs at
+         run time: sql/schema.sql, the CREATE TABLE statements for the series project. The
+         command reads it with importlib.resources and creates the tables.
+      2. [project.scripts] nw-load = "nwjob.cli:main". An editable install, run from /: it
+         works.
+      3. Build a wheel with setuptools and nothing but the [project] table (no MANIFEST.in, no
+         package-data). Open the wheel (it is a zip): no schema.sql. Install it into a fresh
+         venv, run nw-load from /: FileNotFoundError. This is the episode's central moment.
+      4. The same project built by hatchling and by uv_build (uv's default backend, measured
+         below): schema.sql is inside, nw-load prints the table. Then the setuptools fix, one
+         [tool.setuptools.package-data] line, for teams already on setuptools.
+      5. dependencies against the lock: the package says "pandas>=2.2" (what it can work with);
+         the team's uv.lock says pandas==2.2.3 (what runs). Why a library must not pin exactly
+         and a deployment must.
+      6. uv tool install from the wheel: nw-load on the PATH in its own environment, the way
+         pipx does it.
+      7. The README, and the one test that matters: a colleague's clean machine, the README
+         only.
+
+    THE DATA — WHICH, AND HOW. No dataset (dataset: none). The package is the series project's
+    skeleton: nwjob with cli.py and sql/schema.sql holding the shippers table (ShipperID
+    INTEGER PRIMARY KEY, CompanyName TEXT NOT NULL, Phone TEXT), the smallest Company S table.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pip 26.2.1) with uv 0.14.0, each
+    build in a throwaway container with network to PyPI (build backends are downloaded):
+      - setuptools (requires setuptools>=77, no MANIFEST.in, no git): the wheel holds
+        nwjob/__init__.py, nwjob/cli.py and the dist-info, and no sql/schema.sql. Installed into
+        a fresh venv and run from /: FileNotFoundError: [Errno 2] No such file or directory:
+        '/tmp/clean-setuptools/lib/python3.13/site-packages/nwjob/sql/schema.sql', exit 1.
+      - The same project installed editable (pip install -e .) and run from /: "tables:
+        ['shippers']", exit 0. The developer's machine never shows the bug.
+      - hatchling and uv_build: schema.sql is in the wheel; nw-load from / prints "tables:
+        ['shippers']", exit 0.
+      - setuptools with [tool.setuptools.package-data] nwjob = ["sql/*.sql"] added: the wheel
+        holds nwjob/sql/schema.sql; installed fresh and run from /, "tables: ['shippers']",
+        exit 0.
+      - uv init --package in uv 0.14.0 writes build-backend = "uv_build" with requires
+        uv_build>=0.14.0,<0.15.0, and a src/ layout.
+      - uv tool install of the uv_build wheel: exit 0, nw-load on the PATH, prints the table.
+      - The koan image has no setuptools (import fails). Building any wheel there needs PyPI
+        for the backend, so the koans below never build one.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - setup.py, pyproject.toml and requirements.txt: which does what — 1,759,086 views over 4.
+          "What is setup.py?" (1,311,694)
+          "Reference requirements.txt for the install_requires kwarg in setuptools setup.py file" (263,018)
+          "requirements.txt vs setup.py" (134,231)
+        HERE: step 5: pyproject's dependencies say what the package can run with, the lock
+        says what this deployment runs; setup.py is the older way of writing the first.
+      - Data files missing from the installed package — 398,369 views over 5 questions.
+          "Including non-Python files with setup.py" (213,863)
+          "MANIFEST.in ignored on "python setup.py install" - no data files installed?" (51,335)
+          "setup.py not installing data files" (37,350)
+        HERE: step 3, the wheel without schema.sql, and step 4's two ways out.
+      - A command name for the job — 286,537 views over 4 questions.
+          "Specifying command line scripts in pyproject.toml" (92,637)
+          "How do I install a script to run anywhere from the command line?" (84,853)
+        HERE: [project.scripts] and uv tool install.
+      - Editable install against a real one — 442,635 views over 3 questions.
+          "Python setup.py develop vs install" (223,521)
+          "Difference between 'python setup.py install' and 'pip install'" (119,377)
+        HERE: editable worked, the wheel did not, same code. Test the wheel.
+      Left out: building C extensions, Cython and CMake; egg_info and bdist_wheel build
+      failures; hashes in requirements files; private package indexes.
+
+    THE KOANS (process:tool; offline). They check the hand-off without building a wheel.
+      1. The koan copies only src/nwjob/ (what a wheel would carry) into tmp_path and runs
+         python -m nwjob with cwd set to another empty folder. Blank: the tables the job
+         created from its packaged schema (['shippers'], then the learner's full schema).
+      2. The koan reads the learner's pyproject.toml with tomllib, imports the module named in
+         [project.scripts] and checks the function exists. Blank: the command name the learner
+         chose (asserted equal to what the README says, which the koan also reads).
+      3. A provided package that imports pandas and declares dependencies = []. The koan scans
+         its imports (ast) against sys.stdlib_module_names and the declared names. Blank: the
+         module the stranger's machine would be missing ("pandas").
+
+    YOUR TURN: package the series project's skeleton: pyproject with uv_build, nw-load as the
+    command, schema.sql inside the package, a four-line README. Build the wheel, install it with
+    uv tool install, and run nw-load from your home folder.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:process:tool
+      dataset: none
+      koan file: tests/src/koans/python/series4/_40/test_packaging_and_handoff.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

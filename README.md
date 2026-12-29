@@ -35,7 +35,7 @@ green when you get it right.
 | Course | What you learn |
 |---|---|
 | **[Learn SQL](https://datapallas.com/academy/learn-sql)** | Query one table, then join two — `SELECT` through window functions, on five different databases |
-| **Python for Data** · *Planned* <!-- https://datapallas.com/academy/learn-python --> | The half of the job SQL cannot do — read a file nobody cleaned, call an API, reshape it |
+| **Learn Python** · *Planned* <!-- https://datapallas.com/academy/learn-python --> | Python from zero, then the half of the job SQL cannot do — read a file nobody cleaned, query a database, reshape it |
 | **Java & Groovy for Data** · *Planned* <!-- https://datapallas.com/academy/learn-java-groovy --> | The data half of the job, in the language your company already runs |
 | **Data Modeling** · *Planned* <!-- https://datapallas.com/academy/learn-data-modeling --> | Decide what the tables should be, before anyone writes a query against them |
 | **Data Model Patterns** · *Planned* <!-- https://datapallas.com/academy/learn-data-model-patterns --> | The patterns under almost every business schema — Party and roles, effective dating, order to cash |

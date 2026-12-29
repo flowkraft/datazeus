@@ -4,9 +4,10 @@ Tier 3 dataset: a file too big to commit, generated deterministically instead.
     python datasets/generated/make_big_orders.py
 
 WHY GENERATED AND NOT COMMITTED
-Series 3 · 30 (chunking, memory) and Series 3 · 35 (polars lazy evaluation) need a file that
-does not fit comfortably in memory. A million rows is ~60MB of CSV, and a repo that a learner
-clones should not carry that — especially one that gets re-generated whenever the shape changes.
+Learn Python's episodes on generators, on polars lazy queries and on performance and memory
+need a file that does not fit comfortably in memory. A million rows is ~40MB of CSV, and a
+repo that a learner clones should not carry that — especially one that gets re-generated
+whenever the shape changes.
 
 WHY A FIXED SEED, AND WHY IT MATTERS MORE THAN IT LOOKS
 Every learner must get a byte-identical file, because koans assert on exact numbers. A dataset
@@ -15,10 +16,10 @@ the single most demoralising failure a koan can produce. `random.Random(SEED)` w
 seed, never the global `random` module, so nothing else in the process can perturb the stream.
 
 WHY CSV HERE AND NOT PARQUET
-Because Series 3 · 30 is about the cost of reading a big text file — the thing that makes
+Because Learn Python's performance episode is about the cost of reading a big text file — the thing that makes
 chunking necessary in the first place. A Parquet version is generated too (it is smaller and
-typed), so Series 2 · 00 can show the same data both ways and let the reader see the
-difference in size and load time for themselves. That comparison IS that episode.
+typed), so the same data can be shown both ways and the reader sees the difference in size
+and load time for themselves.
 """
 
 import csv
@@ -52,7 +53,7 @@ def main():
             ])
     print(f"wrote {path}  ({ROWS:,} rows, {os.path.getsize(path) / 1e6:.0f} MB)")
 
-    # The Parquet twin, for Series 2 · 00. Written through DuckDB rather than pandas so this
+    # The Parquet twin, for the CSV-against-Parquet comparison. Written through DuckDB rather than pandas so this
     # script needs no pandas — DuckDB is already a dependency of the koan image.
     try:
         import duckdb

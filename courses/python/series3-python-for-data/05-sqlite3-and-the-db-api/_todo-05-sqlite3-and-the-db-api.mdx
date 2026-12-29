@@ -1,0 +1,164 @@
+---
+title: "sqlite3 & the DB-API — Connect, Execute and Fetch With Nothing to Install"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 5
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: build a SQLite database from the Company S CSVs with the standard library alone, and run
+    SQL the learner already knows against it: connect, execute, fetch, commit, close.
+    TEACHES: the DB-API, the one shape every Python database driver shares (connect, cursor,
+    execute, fetchone/fetchmany/fetchall, commit, close); SQLite as one file and no server; CREATE
+    TABLE with types, and why the types matter in SQLite; executemany fed straight from csv.reader,
+    with "" turned into None; commit, and what is lost without it; reading results (description,
+    sqlite3.Row); with con: commits but does not close; connect() on a wrong path makes an empty file.
+    BUILDS ON: the episode about CSV, JSON and Parquet (the files), the Series 1 files episode
+    (csv.reader), the Series 2 generators episode (rows flow into executemany one at a time), the
+    Series 2 context managers episode (with). The SQL itself is Learn SQL's.
+    LEAVES OUT: placeholders for values, rollback and the errors a write raises (the parameters
+    episode, next); PostgreSQL (the PostgreSQL episode: same verbs, one new connect line); pandas'
+    read_sql and to_sql (named once; the pandas episodes); ORMs (not covered, by the curriculum's
+    decision); PRAGMAs, WAL and SQLite tuning (not covered).
+
+    THE PLAN:
+      1. import sqlite3, nothing to install. connect("northwind_co_s.db") creates the file.
+         The DB-API in one sentence: every driver this course meets offers the same verbs.
+      2. CREATE TABLE orders with a type per column and OrderID as the primary key; order_details
+         with the key (OrderID, ProductID). Types are taught as a decision, see step 7.
+      3. Load: csv.reader, skip the header, a generator that turns "" into None, executemany with
+         19 "?" (the "?" is only a slot here; the parameters episode explains it). rowcount 10,000
+         and 25,233; commit; the file is 3,096,576 bytes.
+      4. Ask Learn SQL's questions and get Learn SQL's answers: orders per Status 9,720 / 175 / 105;
+         per year with strftime('%Y', OrderDate); total revenue 15,017,031.1535.
+      5. Fetching: fetchone() is (1, 'VALLE', '2020-01-01 00:00:00', 38.4), the date a str because
+         SQLite has no date type; fetchmany(3); fetchall() returns the 9,996 left; then None.
+         cursor.description gives the names; sqlite3.Row gives row["Freight"].
+      6. Commit: insert 100 lines, a second connection sees 0; close without commit, reopen: 0.
+         with con: commits and the connection stays open; after close(), ProgrammingError.
+      7. The table without types: the same load into CREATE TABLE orders (OrderID, CustomerID, ...)
+         stores every value as text. Freight > 100 returns all 10,000 orders (typed: 1,541),
+         max(Freight) is '99.98' (typed: 726.54), and OrderID = 1 finds nothing.
+      8. The wrong folder: connect() to a path with no database makes a 0-byte file and the first
+         query says "no such table: orders"; the URI form mode=rw refuses instead.
+
+    THE DATA — WHICH, AND HOW. northwind_co_s:sqlite — the learner's own SQLite file built from
+    orders.csv and order_details.csv (customers.csv in YOUR TURN). Nothing is shipped as a .db: the
+    building is the lesson. Table names are the file names (orders, order_details), column names
+    the CSV headers.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, SQLite 3.46.1) on the Company S files:
+      - sqlite3.paramstyle 'qmark', threadsafety 3. con.autocommit -1 (the legacy mode, Python
+        3.12 and later), isolation_level '', so an INSERT opens a transaction implicitly.
+      - executemany rowcount 10,000 (orders) and 25,233 (order_details); total_changes 35,233.
+        The two tables: 3,096,576 bytes on disk.
+      - Typed table: typeof OrderID integer, Freight real, OrderDate text. ShippedDate IS NULL: 468.
+        Freight > 100: 1,541. sum(Freight) 693052.88. Revenue sum(UnitPrice*Quantity*(1-Discount))
+        15017031.1535 (a float; round(..., 2) gives 15,017,031.15, Learn SQL's figure).
+        Status: Shipped 9,720, Cancelled 175, Open 105. Per year: 1,638 / 1,802 / 1,982 / 2,180 /
+        2,398 (2020 to 2024). Germany in 2024 (ShipCountry, OrderDate >= '2024-01-01'): 253.
+      - "" kept as "": ShippedDate IS NULL finds 0 and count(ShippedDate) is 10,000; the 468 empty
+        dates are there as ''. ShipRegion IS NULL also 0 (7,423 are '').
+      - Untyped table (no column types): typeof text for every value; Freight > 100 -> 10,000;
+        max(Freight) '99.98'; ORDER BY Freight DESC puts 1354, 5899, 9552 (all '99.98') first,
+        where the typed table gives 567 (726.54); OrderID = 1 -> 0 rows; sum(Freight) still
+        693052.88, so the total looks right while the filter is wrong.
+      - Commit: 100 rows inserted, in_transaction True, same connection sees 100, a second
+        connection 0; close without commit, reopen: 0. with con: then in_transaction False, the
+        connection still answers (100). After close(): "Cannot operate on a closed database."
+      - connect("/elsewhere/northwind_co_s.db"): a 0-byte file appears, then OperationalError
+        "no such table: orders". connect("file:...?mode=rw", uri=True) on a missing file:
+        OperationalError "unable to open database file".
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - The database that is empty, or not there — 1,104,128 views over 8 questions.
+          "Why do I get "unable to open database file" while it works from a unit test?" (355,799)
+          "sqlite3.OperationalError: unable to open database file" (241,376)
+          "Python sqlite3.OperationalError: no such table:" (212,814)
+        HERE: the notebook started in another folder, connect() made an empty file, and the first
+        query said "no such table". The fix is a full path; mode=rw makes the mistake loud.
+      - Rows back in a usable shape — 991,456 views over 7 questions.
+          "How do I get a list of tables, the schema, a dump, using the sqlite3 API?" (318,080)
+          "How can I get dict from sqlite query?" (206,000)
+          "How do I get a list of column names in SQLite?" (201,448)
+        HERE: cursor.description for the names, sqlite3.Row for row["Freight"], sqlite_master for
+        the tables the learner just made.
+      - Loading a CSV into SQLite — 884,172 views over 9 questions.
+          "Importing a CSV file into a sqlite3 database table using Python" (285,115)
+          "Python and SQLite: insert into table" (199,046)
+          "I can't get Python's executemany for sqlite3 to work properly" (40,776)
+        HERE: the loader is the lesson: executemany from csv.reader, "" to None, typed columns.
+      - Cursor, commit, close: which ones you need — 240,552 views over 3 questions.
+          "Why do you need to create a cursor when querying a sqlite database?" (130,065)
+          "sqlite3.ProgrammingError: Cannot operate on a closed database." (68,389)
+          "In Python with sqlite is it necessary to close a cursor?" (42,098)
+        HERE: con.execute makes the cursor for you; the 100 rows lost without commit.
+      Left out: "No module named _sqlite3" (a Python built without SQLite: the Series 4
+      environments episode); "database is locked", "Incorrect number of bindings" and when to
+      commit (the parameters episode); dates read back as datetime (SQLite stores text; the Series 2
+      dates episode parses it); SQLAlchemy and Django (not covered); threads (the Series 4 threads
+      episode).
+
+    THE KOANS (koan:complete: the learner completes the code; the assertion is on what the data
+    did):
+      1. The load kept every row: complete the executemany line and the "" to None step; orders
+         with no ShippedDate = ___ (468). Skipping the None step gives 0, and the koan says so.
+      2. Nothing happened without commit: 100 lines inserted, connection closed, reopened; rows
+         found = ___ (0). Then complete the commit and the count is 100.
+      3. Types decide the filter: the untyped table answers Freight > 100 with ___ rows (10,000);
+         complete the CREATE TABLE types until it says 1,541.
+      4. Same answer as Learn SQL: cancelled orders from the learner's own database = ___ (175).
+
+    YOUR TURN: add customers.csv (15 columns, CustomerID the key) and answer "customers per
+    country": Germany 9 and Spain 9 at the top, the same as Learn SQL on Company S.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      jupyter
+      dataset: northwind_co_s:sqlite
+      koan file: tests/src/koans/python/series3/_05/test_sqlite3_and_the_db_api.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

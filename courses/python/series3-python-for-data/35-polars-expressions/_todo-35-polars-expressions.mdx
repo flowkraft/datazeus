@@ -1,0 +1,182 @@
+---
+title: "polars Expressions — No Index, Whole-Column Rules, and Why It Spread So Fast"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 35
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: answer the pandas episodes' questions again in polars with expressions, and say from the
+    numbers what changes and what does not.
+    TEACHES: why polars spread (checkable sentences, below); a DataFrame with no index; an
+    expression (pl.col("UnitPrice") * pl.col("Quantity")) as a rule for a whole column, used inside
+    select, with_columns, filter and group_by().agg(); the same answers as pandas; the measured
+    differences: group_by output order is not promised, null is a group of its own, integer
+    columns keep their type when a value is missing, a Python function called per row is still
+    called per row, and types are strict at the border with pandas.
+    BUILDS ON: the episode about dataframes, the groupby-and-merge episode, the
+    missing-data-and-reshaping episode (every number compared here comes from them), the episode
+    about CSV, JSON and Parquet (Arrow and typed columns).
+    LEAVES OUT: lazy queries, explain() and files bigger than memory (the polars lazy-queries
+    episode, next); SQL on DataFrames (the DuckDB episode); window expressions (over), list and
+    struct columns, time series, the full API (the Polars course); plots (the quick plots episode).
+
+    WHY IT SPREAD, checkable (fetched 2026-12-29): the polars repository was created on
+    2020-05-13 and had 40,945 GitHub stars on 2026-12-29 (pandas, public since 2010: 51,007). Its
+    docs say "The core is written in Rust", that it divides the work "among the available CPU cores
+    without any additional configuration", that a query optimizer decides how to run a query, and
+    that it consumes and produces Arrow data, often without copying. That last one is why it reads
+    the files episode's Parquet with its types. Do not claim a speed-up the learner cannot see; the
+    lazy-queries episode shows what the optimizer does.
+
+    THE PLAN:
+      1. pl.read_csv("orders.csv"): the schema prints types per column; OrderDate is String unless
+         try_parse_dates=True (then Datetime). There is no index column, and df[0] is a one-row
+         DataFrame; g.row(0) is a tuple.
+      2. The revenue expression in with_columns; total 15,017,031.15 to the cent, as in pandas and
+         SQL. The same with map_elements and a Python function: called 25,233 times.
+      3. filter with expressions: Germany 1,193, Germany in 2024 253, three countries with is_in
+         1,301; `and` raises "the truth value of an Expr is ambiguous", the pandas error in polars
+         words.
+      4. group_by and agg: orders per Status. Run it three times and the rows come back in three
+         orders; maintain_order=True or a sort makes it fixed. pandas sorted the keys for you.
+      5. Missing values: null counts are the pandas NaN counts (468, 7,423, 9,474); grouped by
+         ShipRegion there are 7 groups adding up to 10,000, the null group 7,423 (pandas: 2,577);
+         employees.ReportsTo stays Int64 [None, 1, 1, 2] (pandas: float64).
+      6. join: the fan-out is the same bug in a new library: 25,233 rows, freight 2,161,332.75;
+         validate="1:1" raises, "1:m" passes; anti join finds YARR5; a second UnitPrice is named
+         UnitPrice_right.
+      7. Reshaping: pivot of order counts by country and year keeps UInt32 with 3 nulls (pandas
+         turned them into floats); unpivot returns 20 rows. Category totals: Condiments rounds to
+         704,461.31 here, matching SQL, where pandas said 704,461.30.
+      8. The border with pandas: to_pandas() and pl.from_pandas(); the web items' qty column (6,645
+         ints and 253 strings) converts in pandas silently and fails in polars with ArrowInvalid.
+
+    THE DATA — WHICH, AND HOW. The same Company S files as the three pandas episodes, on purpose:
+    every number here was already produced by pandas, so the comparison is on figures the learner
+    has. orders.parquet for the Decimal column.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, polars 1.17.1, pandas 2.2.3,
+    pyarrow 18.1.0) on the Company S files:
+      - orders schema: OrderID Int64, Freight Float64, every date String; try_parse_dates:
+        Datetime(us). estimated_size 1,954,895 bytes (pandas deep 9,009,822 in 2.2.3, 3,158,777 in
+        3.0.5). customers.Fax String, all null (pandas: float64).
+      - Revenue sum 15017031.153499998 (pandas 15017031.153500002; exact 15,017,031.1535).
+        map_elements over a struct of three columns: 25,233 calls, same sum; polars 1.17.1 printed
+        no warning for it.
+      - Germany 1,193; Germany and 2024 253; is_in three countries 1,301. `and`: TypeError "the
+        truth value of an Expr is ambiguous". DataFrame has no .loc (AttributeError).
+      - group_by("Status").len() over three runs: [Shipped, Cancelled, Open], [Shipped, Open,
+        Cancelled], [Cancelled, Open, Shipped]; maintain_order=True: [Shipped, Cancelled, Open].
+        Counts 9,720 / 175 / 105.
+      - Nulls: ShippedDate 468, ShipRegion 7,423, DeliveryNotes 9,474 (no empty strings: empty
+        CSV fields are null). group_by ShipRegion: 7 groups, total 10,000, null group 7,423.
+        ReportsTo Int64 with 1 null; from_pandas of the pandas frame gives Float64 (pandas' float
+        travels with it). A Series [1.0, None, nan]: null_count 1, is_nan 1, mean nan.
+      - Per country for Germany: 1,193 orders, freight 88364.09999999998, mean 74.07.
+      - join orders x order_details: 25,233 rows, freight 2,161,332.75 (true 693,052.88).
+        validate="1:1": ComputeError "join keys did not fulfill 1:1 validation"; "1:m": 25,233.
+        Left join customers x orders 10,001 rows; anti join: YARR5, Yarrow Supermarket, Denmark.
+        order_details x products: columns UnitPrice and UnitPrice_right.
+      - Category revenue rounded with .round(2): Condiments 704,461.31, the other seven equal to
+        pandas and SQL.
+      - pivot (Channel x Year revenue) 4 rows, columns 2020 to 2024; order counts by country x
+        year: UInt32, 3 nulls (Poland 2020; United Kingdom 2022, 2024); unpivot 20 rows.
+      - orders.parquet: Freight Decimal(19, 2), sum 693052.88 exact; OrderDate Datetime(us).
+      - Web items in pandas (6,898 rows): qty is object, 6,645 int and 253 str. pl.from_pandas:
+        ArrowInvalid "Could not convert '60' with type str: tried to convert to int64".
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - pandas habits with no polars twin, and "what is the polars equivalent of" — 290,585 views
+        over 31 questions.
+          "What is the equivalent of `DataFrame.drop_duplicates()` from pandas in polars?" (46,338)
+          "Polars looping through the rows in a dataset" (32,342)
+          "What is the recommended way for retrieving row numbers (index) for polars?" (16,720)
+        HERE: no index (row(0), with_row_index when a number is needed); the 25,233 map_elements
+        calls beside one expression; unique() for drop_duplicates in one line.
+      - Adding and changing columns — 183,287 views over 9 questions.
+          "Add a single string value as a new column to polars DataFrame" (57,143)
+          "How to add a column to a polars DataFrame using .with_columns()" (30,135)
+          "Polars: change a value in a dataframe if a condition is met in another column" (24,160)
+        HERE: with_columns for Revenue, pl.lit for a constant, when/then/otherwise for a label.
+      - Types: text to dates and numbers — 141,336 views over 5 questions.
+          "Easily convert string column to pl.datetime in Polars" (52,286)
+          "Polars: Specify dtypes for all columns at once in read_csv" (31,401)
+          "Switching between dtypes within a DataFrame" (30,351)
+        HERE: try_parse_dates or str.to_datetime on OrderDate; ReportsTo staying an integer.
+      - Moving a frame between pandas and polars — 71,754 views over 4 questions.
+          "Error while converting pandas dataframe to polars dataframe (pyarrow.lib.ArrowTypeError:
+           Expected bytes, got a 'int' object)" (47,451)
+          "How to convert polars series to pandas series in python?" (7,961)
+        HERE: the web feed's qty, where 253 values are text: pandas keeps a mixed column, polars
+        refuses it, and the refusal is the useful one.
+      Left out: the row count of a LazyFrame and memory against pandas (the polars lazy-queries
+      episode); plotting, scikit-learn and Spark (not covered); list columns and struct fields
+      (the Polars course).
+
+    THE KOANS (koan:choose and koan:complete):
+      1. choose — An expression or a Python function: both versions of revenue are in the file;
+         the learner keeps one; the koan asserts the total 15,017,031.15 and calls made = ___
+         (25,233 for the function; 0 for the expression).
+      2. complete — null is a group here: complete the group_by on ShipRegion; groups = ___ (7)
+         and the counts add up to 10,000 (pandas' 2,577 is quoted in the docstring).
+      3. complete — Order is not promised: complete the group_by so the Status rows always come
+         back in the same order; the first row's count = ___ (9,720, Shipped, with
+         maintain_order=True or a descending sort on the count).
+      4. choose — The same fan-out: join orders and lines, or aggregate the lines first; the
+         chosen version's freight total = ___ (693,052.88; the joined one gives 2,161,332.75).
+
+    YOUR TURN: redo the groupby-and-merge episode's per-country table in polars (orders, freight,
+    average freight) and put it beside the pandas one; Germany must read 1,193, 88,364.10 and 74.07
+    in both.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:choose
+      koan:complete
+      dataset: northwind_co_s:files
+      koan file: tests/src/koans/python/series3/_35/test_polars_expressions.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

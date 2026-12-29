@@ -1,0 +1,175 @@
+---
+title: "pandas DataFrames — Why It Became the Default, and Working on Whole Columns"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 20
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: load a Company S file into a DataFrame and answer questions with whole-column operations
+    and boolean masks instead of loops, getting the same numbers as SQL.
+    TEACHES: why pandas became the default (two checkable sentences); a DataFrame is columns
+    (Series) sharing an Index; read_csv and a first look (shape, dtypes, value_counts, describe);
+    a computed column in one line; boolean masks with &, | and parentheses; the Index keeps its
+    labels after a filter (loc by label, iloc by position); changing values with .loc[mask, col],
+    and the warning (pandas 2) or the silence (pandas 3) when you do it another way.
+    BUILDS ON: the episode about CSV, JSON and Parquet (the files), the Series 1 lists, dicts and
+    comprehensions episodes (a filter by hand), the Series 2 dunder methods episode (why len(df) and
+    df["Freight"] work), the sqlite3 episode (the same totals from SQL).
+    LEAVES OUT: groupby and merge (the groupby-and-merge episode); NaN, dtypes in depth and
+    reshaping (the missing-data-and-reshaping episode); parsing dates beyond one pd.to_datetime
+    (the Series 2 dates episode); plots (the quick plots episode); Excel (the Excel episode);
+    everything else (the pandas course).
+
+    WHY IT BECAME THE DEFAULT, checkable (fetched 2026-12-29): development began in 2008 at AQR
+    Capital Management and pandas was open source by the end of 2009 (pandas.pydata.org/about).
+    Its own docs say it is "built on top of NumPy" and that "DataFrame provides everything that R's
+    data.frame provides and much more" (pandas docs, Package overview). Add only what the learner
+    can see: read_csv turns a file into a table in one line, and DataPallas's JupyterLab ships it,
+    so an existing notebook at a new job almost always starts with import pandas as pd.
+
+    THE PLAN:
+      1. pd.read_csv("orders.csv"): shape (10000, 19), a RangeIndex 0 to 9,999, and dtypes: 15
+         object, 3 int64, 1 float64. OrderDate is a str: pandas does not guess dates.
+      2. A column is a Series and its values are a NumPy array (float64 for Freight). One line,
+         od["Revenue"] = od["UnitPrice"] * od["Quantity"] * (1 - od["Discount"]), computes 25,233
+         values; the total rounds to 15,017,031.15, the sqlite3 episode's figure.
+      3. The loop beside it, honestly: iterrows visits 25,233 rows and hands OrderID back as 1.0
+         (a row is one Series, so one dtype); apply(axis=1) calls the learner's function 25,233
+         times. The answer is the same to the cent; the column version is the one to keep.
+      4. Masks: o["ShipCountry"] == "Germany" is 10,000 booleans, 1,193 True. Two conditions need
+         & and parentheses (207 German orders with freight over 100); `and` raises "The truth value
+         of a Series is ambiguous"; without parentheses a TypeError. isin for three countries:
+         1,301. Germany in 2024: 253 (ISO date text compares correctly as text).
+      5. The Index: the first German order has label 14 (OrderID 15). g.loc[0] is a KeyError,
+         g.iloc[0] is that order. set_index("OrderID") then .loc[1]; reset_index(drop=True).
+      6. Changing values: g = o[mask]; g["Freight"] = 0 warns in pandas 2.2.3 and leaves o alone;
+         o.loc[mask, "Freight"] = 0 changes o. The pandas 3 difference is stated, see THE DATA.
+      7. A first look a person reads: value_counts of Status and Channel, describe() of Freight,
+         sort_values for the most expensive freight (order 567, BRAM2, 726.54).
+
+    THE DATA — WHICH, AND HOW. orders.csv (10,000 rows), order_details.csv (25,233), customers.csv
+    (120) from the Company S generator. Every total is checked against the sqlite3 episode's SQL on
+    the same files.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pandas 2.2.3, numpy 2.5.2), and with
+    pandas 3.0.5 installed beside it in scratch, on the Company S files:
+      - orders: shape (10000, 19); memory_usage(deep=True) 9,009,822 bytes in pandas 2.2.3 and
+        3,158,777 in pandas 3.0.5 (text columns are object in 2.2.3, str in 3.0.5); shallow
+        1,520,132. len 10,000, size 190,000.
+      - Revenue: column total 15017031.153500002; iterrows loop 15017031.153499914 over 25,233
+        rows; apply(axis=1) 15017031.153500002 with 25,233 calls. All round to 15,017,031.15.
+        A row from iterrows has dtype float64, so OrderID comes back as 1.0.
+      - Germany: 1,193 orders (mask sum), 207 with Freight > 100, 253 in 2024; ShipCountry in
+        Germany, Austria, Switzerland: 1,301. Customers in Germany: 9.
+      - `and` between masks: ValueError "The truth value of a Series is ambiguous. Use a.empty,
+        a.bool(), a.item(), a.any() or a.all()." Without parentheses: TypeError "Cannot perform
+        'rand_' with a dtyped [float64] array and scalar of type [bool]".
+      - First German order: index label 14, OrderID 15; g.loc[0] KeyError 0. set_index("OrderID")
+        .loc[1, "Freight"] 38.4.
+      - Status: Shipped 9,720, Cancelled 175, Open 105. Channel: Sales rep 3,749, Web 2,765, Phone
+        2,485, EDI 1,001. Freight: mean 69.31, median 46.77, max 726.54 (order 567, BRAM2).
+        Orders per year after pd.to_datetime: 1,638 / 1,802 / 1,982 / 2,180 / 2,398.
+      - Setting values, German freight total 88,364.10 before:
+          g = o[mask]; g["Freight"] = 0 -> 2.2.3: SettingWithCopyWarning, o unchanged;
+                                           3.0.5: no warning, o unchanged.
+          o[mask]["Freight"] = 0         -> 2.2.3: SettingWithCopyWarning, unchanged;
+                                           3.0.5: ChainedAssignmentError warning, unchanged.
+          o["Freight"][mask] = 0         -> 2.2.3: FutureWarning and SettingWithCopyWarning, and o
+                                           IS changed (German freight 0.0);
+                                           3.0.5: ChainedAssignmentError warning, o unchanged.
+          o.loc[mask, "Freight"] = 0     -> changed in both.
+        The same line changes the data in one version and not in the other: the owner's choice of
+        pinned version decides which warning the lesson shows. pd.to_datetime gives
+        datetime64[ns] in 2.2.3 and datetime64[us] in 3.0.5.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Looping over rows instead of working on whole columns — 14,570,798 views over 12 questions.
+          "How can I iterate over rows in a Pandas DataFrame?" (8,121,953)
+          "Create a Pandas Dataframe by appending one row at a time" (2,511,083)
+          "Create new column based on values from other columns / apply a function of multiple
+           columns, row-wise in Pandas" (1,428,604)
+        HERE: the revenue column in one line next to 25,233 iterrows rows and 25,233 apply calls.
+      - Picking rows by a condition — 18,792,688 views over 8 questions.
+          "How do I select rows from a DataFrame based on column values?" (6,904,317)
+          "Truth value of a Series is ambiguous. Use a.empty, a.bool(), a.item(), a.any() or
+           a.all()" (2,645,811)
+          "Use a list of values to select rows from a Pandas dataframe" (1,832,376)
+        HERE: Germany, Germany and freight over 100, three countries with isin.
+      - Index, loc and iloc — 14,985,755 views over 10 questions.
+          "How can I get a value from a cell of a dataframe?" (2,813,275)
+          "Get index of rows where column matches certain value in pandas" (2,029,973)
+          "Selecting a row of pandas series/dataframe by integer index" (1,391,245)
+        HERE: label 14 is the first German order, position 0 of the filtered frame.
+      - Changing a filtered frame — 2,590,340 views over 1 question.
+          "How to deal with SettingWithCopyWarning in Pandas" (2,590,340)
+        HERE: .loc[mask, "Freight"], and the pandas 3 behaviour measured above.
+      Left out: figure sizes in matplotlib (the quick plots episode); renaming and dropping columns
+      (one line each in the code beat, no confusion to answer); changing dtypes and NaN (the
+      missing-data-and-reshaping episode); statistics per group (the groupby-and-merge episode);
+      the index column a saved CSV grows (one line: to_csv(index=False)).
+
+    THE KOANS (koan:complete; the blank is what the data did):
+      1. Revenue is one line: complete the column expression; total rounded to cents = ___
+         (15,017,031.15), the sqlite3 episode's number.
+      2. A loop calls you once per row: apply(axis=1) with a counting function; calls = ___
+         (25,233); the column version is asserted to make 0 calls and the same total.
+      3. Two conditions need parentheses: complete the mask; German orders with freight over 100
+         = ___ (207).
+      4. Labels survive the filter: the first German order's index label = ___ (14), while
+         iloc[0] gives OrderID 15.
+
+    YOUR TURN: customers.csv: countries by number of customers with value_counts (Germany and
+    Spain 9 each at the top), then the German customers' names with a mask: 9 rows, the same as
+    the sqlite3 episode's query.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:complete
+      jupyter
+      dataset: northwind_co_s:files
+      koan file: tests/src/koans/python/series3/_20/test_pandas_dataframes.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

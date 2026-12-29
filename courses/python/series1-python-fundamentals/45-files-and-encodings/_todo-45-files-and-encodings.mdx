@@ -1,0 +1,179 @@
+---
+title: "Files, Paths & Encodings — Reading and Writing Text, CSV and JSON Safely"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "beginner"
+module: "series1-python-fundamentals"
+order: 45
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: open the first real file of the course, a CSV a colleague exported from an old system, read
+    it without corrupting a single name, split its rows correctly, and write clean rows back out as
+    CSV and JSON that open anywhere.
+    TEACHES, in this order: a path, and pathlib.Path (exists(), name, suffix, the working folder);
+    open() with an explicit encoding, inside `with`; a file is bytes, and an encoding turns bytes into
+    text; UTF-8 raising on a Latin-1 file is the good case, a wrong encoding that does not raise is
+    the bad one; reading lines and the newline at their end; the csv module: reader with delimiter=";",
+    quoting, newline="", DictReader; the csv module neither drops nor repairs a ragged row; writing CSV
+    with newline=""; the json module: dump and load, ensure_ascii=False, indent.
+    BUILDS ON: the errors episode (UnicodeDecodeError and FileNotFoundError are read the same way),
+    the strings episode (strip, split), the lists and dictionaries episodes (a row as a list, then as
+    a dict), the loops episode (the header row).
+    LEAVES OUT: pandas read_csv and Parquet (the CSV, JSON and Parquet episode in Series 3); the two
+    date formats in this file (the dates episode in Series 2); turning "1.140,51" into a number, and
+    what to do with the duplicate and the ragged row (the Series 1 project; at scale, the text-cleaning
+    and cleaning and validation episodes); how `with` works inside (the context managers episode);
+    copying, moving and deleting files; YAML and config files (the config episode in Series 4).
+
+    THE PLAN
+      1. Open the file in a text editor first. Fourteen lines; the learner can see every defect.
+      2. Find it from Python: Path("orders-export.csv").exists(); the error when the name is wrong
+         (FileNotFoundError names the path it tried); Path.cwd(). On Windows, a path typed with
+         backslashes in a normal string is a SyntaxError before anything runs; use forward slashes, a
+         raw string or Path.
+      3. Read it as UTF-8, the default everyone assumes: UnicodeDecodeError at byte 0xe4, position
+         144, on line 3, the "ä" in Toms Spezialitäten. The error is the file telling you its
+         encoding is not UTF-8.
+      4. Read it as Latin-1: every name right. Then the two wrong encodings: cp437 does not raise and
+         gives "Toms SpezialitΣten"; cp1252 gives exactly the Latin-1 text on this file, because these
+         names use no byte in 0x80 to 0x9F. "It looked fine" is not proof of the right encoding.
+      5. Split the lines. line.split(";") gives order 10251 eight fields, because its Notes field is
+         "contains ; a semicolon" in quotes. csv.reader(f, delimiter=";") gives seven and keeps the note
+         whole. Forget delimiter=";" and the csv module splits on the decimal comma: "32,38" breaks.
+      6. DictReader, rows as dicts. Order 10254 has one field too many: the csv module does not drop
+         it and does not raise; DictReader files the extra under the key None. Count the fields
+         yourself. Order 10253's Qty is "" and 10256's date is "": empty text, not None.
+      7. Write back out. A CSV with csv.writer, encoding="utf-8" and newline="" (without newline=""
+         Windows gets a blank line after every row). Then one row as JSON: json.dumps writes "ä" as
+         \u00e4 unless ensure_ascii=False; json.load gives back the same dict; a date object will not
+         go into JSON at all.
+
+    THE DATA — WHICH, AND HOW. datasets/messy/orders-export.csv (tier 2, committed), the course's
+    first file, with classic Northwind names (Toms Spezialitäten), not Company S's: another system's
+    export, which is the point. Koans read /datasets/messy/orders-export.csv. DataPallas's JupyterLab
+    mounts only work/ (open in the curriculum header), so the learner copies the file there for now.
+    Measured 2026-12-29 in the koan image (Python 3.13.15) on a copy of the committed file:
+      - 864 bytes, 14 lines (header and 13 data rows), LF endings, 0 carriage returns. Non-ASCII
+        bytes: 0xD3, 0xE4, 0xE9, 0xEA (Ó, ä, é, ê). The messy README's "CRLF line endings" defect is
+        not in the stored file (.gitattributes `* text=auto eol=lf`), so the lesson claims no CRLF;
+        its "cp1252 silently mangles Spezialitäten" is wrong too (the existing koan's docstring is right).
+      - UTF-8: 'utf-8' codec can't decode byte 0xe4 in position 144: invalid continuation byte (line 3).
+      - Latin-1 and cp1252: 14 rows, 13 data rows, order 10249's customer 'Toms Spezialitäten'.
+        cp437: 'Toms SpezialitΣten', no error.
+      - csv.reader with ";": header 7 fields; only 10254 differs, with 8. Order 10251's Notes is
+        'contains ; a semicolon' (22 characters); line.split(";") on that line gives 8 parts.
+      - csv.reader with the default comma: the header is 1 field, every data row 2, e.g.
+        ['10248;2026-07-04;Vins et alcools Chevalier;France;32', '38;12;'].
+      - DictReader: 13 rows; for 10254 the extra value 'extra column' sits under the key None.
+        10253 Qty is ''; 10256 OrderDate is ''. Dates come in two forms, '2026-07-04' and
+        '04/07/2026'.
+      - The "duplicate": order 10248 appears twice, but its Notes differ ('' and 'duplicate of row
+        1'), so all 13 rows are distinct as whole rows; by OrderID there are 12.
+      - float("32,38") raises ValueError (the values and types episode's error, now from a file).
+      - csv.writer with newline="": rows end in \r\n. Opened as Windows does without newline="":
+        \r\r\n, which spreadsheet programs show as a blank line.
+      - json.dumps of row 10249: "Toms Spezialit\u00e4ten" (166 characters); with ensure_ascii=False:
+        "Toms Spezialitäten" (161 characters, 162 bytes as UTF-8). Written with indent=2 and read back:
+        equal to the original dict. json.dumps of a datetime.date: TypeError: Object of type date is
+        not JSON serializable.
+      - p = "C:\Users\anna\orders-export.csv" in a script: SyntaxError: (unicode error)
+        'unicodeescape' codec can't decode bytes in position 2-3: truncated \UXXXXXXXX escape.
+      - The whole file re-encoded as UTF-8 is 868 bytes: four characters became two bytes each.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Paths: Windows backslashes, "does the file exist", which folder am I in — 14,039,471 views
+        over 5 questions.
+          "How do I check whether a file exists without exceptions?" (6,123,033)
+          "Error "(unicode error) 'unicodeescape' codec can't decode bytes in position 2-3: truncated
+           \UXXXXXXXX escape"" (3,337,842)
+          "How to set the current working directory?" (1,286,660)
+        HERE: step 2. The unicodeescape error is a Windows path in a normal string, not an encoding
+        problem with the data, though its message says "codec".
+      - Reading and writing lines, and the csv module — 12,643,967 views over 6 questions.
+          "How to read a file line-by-line into a list?" (5,215,909)
+          "Correct way to write line to file?" (2,915,722)
+          "CSV file written with Python has blank lines between each row" (594,801)
+          "How to skip the headers when processing a csv file using Python?" (517,035)
+        HERE: steps 5 to 7; newline="" on both reading and writing.
+      - JSON to and from a file — 8,268,084 views over 4 questions.
+          "How do I write JSON data to a file?" (3,219,879)
+          "How to prettyprint a JSON file?" (2,592,048)
+          "Saving UTF-8 texts with json.dumps as UTF-8, not as a \u escape sequence" (831,772)
+        HERE: step 7, on Toms Spezialitäten.
+      - UnicodeDecodeError, and which encoding a file is in — 3,581,041 views over 4 questions.
+          "Error UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start
+           byte" (1,568,851)
+          "UnicodeDecodeError when reading CSV file in Pandas" (1,128,755)
+          "How to determine the encoding of text" (504,111)
+        HERE: steps 3 and 4. There is no reliable way to detect an encoding from the bytes; cp1252
+        "working" on this file is the proof. Ask the sender, then check a name you know.
+      Left out: shutil copies and moves, requirements files (the environments episode), pandas
+      read_csv (the CSV, JSON and Parquet episode), YAML (the config episode), PDFs and images.
+
+    THE KOANS. The four ideas of the existing koan series1/_45/test_files_and_encodings.py, kept, and
+    rewritten with open() and the csv module: that file uses pandas.read_csv, which this course now
+    teaches only in Series 3 (its TO REWRITE note says so).
+      1. koan:predict. UTF-8 raises (pytest.raises(UnicodeDecodeError)). Read as Latin-1 with
+         csv.reader(delimiter=";"): how many data rows? ___ is 13.
+      2. koan:predict. Order 10249's customer read as cp437: ___ is 'Toms SpezialitΣten'. And is the
+         cp1252 reading equal to the Latin-1 one? ___ is True. Keep the existing docstring's warning.
+      3. koan:diagnose. A script splits each line with .split(";") and finds one row too wide. Which
+         order? ___ is "10251". Read with csv.reader, its Notes field is ___ ('contains ; a semicolon').
+      4. koan:diagnose. Read correctly, which order still has more fields than the header? ___ is
+         "10254". The csv module kept it; deciding is the Series 1 project's job. (The pandas koan's
+         on_bad_lines="skip" has no csv-module twin; say so.)
+
+    YOUR TURN: read the file with DictReader, keep only OrderID, Customer and Country, and write them
+    as a UTF-8 CSV and as a JSON list with ensure_ascii=False. Open both in a text editor and find
+    "Toms Spezialitäten" spelled right in each.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:predict
+      koan:diagnose
+      dataset: messy
+      koan file: tests/src/koans/python/series1/_45/test_files_and_encodings.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

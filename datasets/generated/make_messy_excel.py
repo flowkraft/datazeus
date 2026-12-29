@@ -14,8 +14,8 @@ So the defects are AUTHORED HERE, in reviewable Python, and the binary is built 
 four constants below are the episode's syllabus, in a diff, permanently.
 
 WHY THIS FILE EXISTS AT ALL
-Series 2 · 02 (Excel Files) needs defects that CANNOT be expressed in a CSV, which is exactly
-why that episode is not a footnote on Series 2 · 00. A learner who has done the CSV episodes
+Learn Python's Excel episode needs defects that CANNOT be expressed in a CSV, which is exactly
+why that episode is not a footnote on the file-formats episode. A learner who has done the CSV episodes
 has met none of the four below.
 
 WHY A FIXED SEED

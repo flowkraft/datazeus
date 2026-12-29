@@ -1,0 +1,173 @@
+---
+title: "pandas Missing Data & Reshaping — NaN, dtypes, pivot and melt"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "intermediate"
+module: "series3-python-for-data"
+order: 30
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: find what is missing in Company S, decide per column whether to drop, fill or keep it,
+    see what a missing value does to a column's dtype, and move a table between long and wide.
+    TEACHES: NaN, None, NaT and pd.NA, and which one a column holds; isna, count against size;
+    NaN never equals anything, itself included; what NaN does to a dtype (an ID column becomes
+    float, an empty column becomes float64); astype(int) refusing, and the nullable Int64; sums and
+    means skip NaN, and fillna(0) changes the answer; groupby drops NaN keys; long is what you
+    store, wide is what a person reads: pivot needs unique pairs, pivot_table aggregates (with a
+    default that is the mean), and missing combinations come back as NaN; melt goes back.
+    BUILDS ON: the episode about dataframes, the groupby-and-merge episode, the Series 1 values
+    and types episode (None), the Series 2 dates episode (NaT), Learn SQL's episode about NULL.
+    LEAVES OUT: blank strings and repairable text (the text-cleaning episode); rejecting rows and
+    failing the job (the cleaning-and-validation episode); filling with a model or interpolation
+    (not covered; machine learning is excluded); stack, unstack and MultiIndex columns in depth
+    (the pandas course); charts of the wide table (the quick plots episode for a look; BI & Data
+    Visualization for charts others read).
+
+    THE PLAN:
+      1. What is missing, per file: isna().sum() on orders, customers, employees, suppliers,
+         products. Three kinds of empty show up: not yet (ShippedDate), not applicable
+         (ShipRegion outside a few countries), never collected (Fax, HomePage: every row empty).
+      2. Finding it: o["ShipRegion"] == np.nan finds 0 rows; isna() finds 7,423. count() is 2,577,
+         size is 10,000. value_counts hides NaN until dropna=False.
+      3. What NaN does to a dtype: employees.ReportsTo is float64 ([nan, 1.0, 1.0, 2.0]) because the
+         CEO reports to no one; astype(int) raises; astype("Int64") or read_csv(dtype={"ReportsTo":
+         "Int64"}) keeps 1 as 1 and the gap as <NA>. customers.Fax is float64 with no number in it.
+      4. Arithmetic skips NaN, filling does not: days to ship over the 9,532 shipped orders is 4.83;
+         fillna(0) first makes it 4.60 over 10,000. dropna() on orders keeps 141 rows.
+      5. A missing value is sometimes a question for the business: 468 orders have no ShippedDate:
+         175 Cancelled, 105 Open, and 188 that say "Shipped" (178 of them from 2024). Neither
+         dropna nor fillna answers that; the lesson says who would.
+      6. groupby drops NaN keys: grouped by ShipRegion the counts add up to 2,577, not 10,000, and
+         the freight to 174,780.79 of 693,052.88. dropna=False keeps the rest as a NaN group.
+      7. Long to wide: revenue by Channel and Year, 20 rows long, 4 x 5 wide (Web grows from about
+         227,070 in 2020 to 1,446,497 in 2024; Sales rep falls from 1,429,908 to 799,545). pivot on
+         the 25,233 line rows raises "Index contains duplicate entries"; pivot_table without
+         aggfunc averages (Web 2024: 598.72) where aggfunc="sum" gives 1,446,496.89.
+      8. Missing combinations: orders by ShipCountry and Year, 21 x 5, has 3 empty cells (Poland
+         2020; United Kingdom 2022 and 2024), so every count comes back as a float (51.0);
+         fill_value=0 keeps int64. Whether 0 or empty is right is a statement about the business.
+         melt returns the 20 long rows.
+
+    THE DATA — WHICH, AND HOW. Company S files: orders.csv, customers.csv, employees.csv,
+    suppliers.csv, products.csv, order_details.csv. Missing values here are real gaps in a
+    company's data, not planted typos; the planted defects of the web feed stay with the cleaning
+    episodes.
+    Measured 2026-12-29 in the koan image (Python 3.13.15, pandas 2.2.3, numpy 2.5.2), and the
+    dtype points again with pandas 3.0.5, on the Company S files:
+      - NaN per column: orders ShippedDate 468, ShipRegion 7,423, DeliveryNotes 9,474; customers
+        Region 105, Fax 120 (all); employees Region 29 (all), Notes 27, ReportsTo 1; suppliers
+        Region, Fax, HomePage 20 each (all); products and order_details none. No "NA", "N/A",
+        "NULL", "None", "nan" strings in these files, so read_csv's default NA markers change
+        nothing here.
+      - (o["ShipRegion"] == np.nan).sum() 0; isna 7,423; np.nan == np.nan False. count 2,577,
+        size 10,000, nunique 6 (7 with dropna=False); top regions RJ 956, OR 904, QC 302.
+      - ReportsTo float64 [nan, 1.0, 1.0, 2.0]; astype(int): IntCastingNaNError "Cannot convert
+        non-finite values (NA or inf) to integer" (pandas 3.0.5 appends advice to remove them or cast
+        to an integer type that supports them, naming 'Int64'); astype("Int64") [<NA>, 1, 1].
+      - Days to ship: 9,532 values, mean 4.83; fillna(0) mean 4.604 over 10,000. orders.dropna()
+        keeps 141 rows; customers.dropna() keeps 0.
+      - Unshipped 468: Cancelled 175, Open 105 (all from 2024), Shipped 188 (2020: 3, 2021: 2,
+        2022: 3, 2023: 2, 2024: 178). No Cancelled or Open order has a ShippedDate.
+      - groupby("ShipRegion").size().sum() 2,577; dropna=False 10,000. Freight over regions
+        174,780.79 of 693,052.88.
+      - Channel x Year revenue: long 20 rows, wide 4 x 5, no NaN. pivot on line rows: ValueError
+        "Index contains duplicate entries, cannot reshape". pivot_table default: Web 2024 598.72;
+        aggfunc="sum": 1,446,496.89. melt back: 20 rows. Category x Year: 8 x 5, no NaN; Product x
+        Year: 80 x 5, 5 NaN.
+      - ShipCountry x Year order counts: 21 x 5, 3 NaN (Poland 2020; United Kingdom 2022, 2024),
+        dtype float64; fill_value=0 gives int64. Same in pandas 3.0.5.
+      - pandas 3.0.5: pd.Series(["a", None, "b"]) is dtype str and holds nan (2.2.3: object and
+        None); text columns read as str; the NaN counts, the pivot and groupby figures above do
+        not change.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Changing a column's type, and the NaN that stops it — 6,521,571 views over 8 questions.
+          "Change column type in pandas" (4,258,957)
+          "Pandas: ValueError: cannot convert float NaN to integer" (446,983)
+          "Data type conversion error: ValueError: Cannot convert non-finite values (NA or inf) to
+           integer" (382,454)
+        HERE: ReportsTo, the one employee without a manager, and Int64.
+      - Finding and counting NaN, and the NaN keys groupby drops — 6,698,950 views over 15
+        questions.
+          "How to check if any value is NaN in a Pandas DataFrame" (1,701,643)
+          "How do I count the NaN values in a column in pandas DataFrame?" (1,639,288)
+          "pandas GroupBy columns with NaN (missing) values" (439,335)
+        HERE: isna().sum() per file; == np.nan finding 0; 2,577 of 10,000 after groupby.
+      - Dropping or filling — 5,592,341 views over 7 questions.
+          "How to drop rows of Pandas DataFrame whose value in a certain column is NaN" (2,323,074)
+          "How to replace NaN values in a dataframe column" (1,413,985)
+          "pandas DataFrame: replace nan values with average of columns" (712,539)
+        HERE: dropna() keeping 141 of 10,000; fillna(0) moving 4.83 days to 4.60; the 188.
+      - pivot, pivot_table and melt — 2,822,003 views over 100 questions.
+          "Python pandas groupby aggregate on multiple columns, then pivot" (251,080)
+          "How to pivot a dataframe in Pandas?" (219,560)
+          "Pandas Pivot Table List of Aggfunc" (124,481)
+        HERE: duplicates, the default mean, and the 3 empty cells that turn counts into floats.
+      Left out: NaN against None (1,326,051 views over 4 questions; one line in the code beat);
+      text to datetime (the Series 2 dates episode); blank strings as NaN (the text-cleaning
+      episode); plotly, scikit-learn and categorical encoding (not this course); read_excel (the
+      Excel episode).
+
+    THE KOANS (koan:predict and koan:diagnose):
+      1. predict — groupby counted a quarter: orders grouped by ShipRegion add up to ___ (2,577).
+      2. diagnose — The manager IDs are floats: astype(int) fails; the learner reads ReportsTo as
+         Int64; employees with no manager = ___ (1), and the second employee's manager is 1, an int.
+      3. predict — fillna moved the average: mean days to ship after fillna(0), to one decimal,
+         = ___ (4.6); the koan asserts the honest 4.83 beside it.
+      4. diagnose — pivot_table averaged: the given call reports Web 2024 as 598.72; the learner
+         sets aggfunc; Web revenue 2024 to the cent = ___ (1,446,496.89).
+
+    YOUR TURN: orders by country and year as the wide table a person reads; find the 3 empty
+    cells; decide for each whether 0 or empty is the true statement, and write the reason in one
+    sentence per cell.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:predict
+      koan:diagnose
+      dataset: northwind_co_s:files
+      koan file: tests/src/koans/python/series3/_30/test_pandas_missing_data_and_reshaping.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

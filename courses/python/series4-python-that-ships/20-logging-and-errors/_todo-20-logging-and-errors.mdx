@@ -1,0 +1,152 @@
+---
+title: "Logging & Error Handling — What to Log When a Job Fails"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "advanced"
+module: "series4-python-that-ships"
+order: 20
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: make a failed run readable by someone who was not there: which row, which stage,
+    what was wrong, the traceback once, a count at the end, and no secret anywhere.
+    TEACHES: logging instead of print, and why (levels, a timestamp, a destination chosen by
+    whoever runs the job); a logger per module with getLogger(__name__); configure once, in
+    main, never in a library module; levels and why the default shows only WARNING and above;
+    a format with time, level, logger name; context in the message (line number, OrderID,
+    stage); a rejected row is a WARNING and the job goes on; an unexpected failure is
+    log.exception once and the job stops with exit 1; never log.exception and re-raise; a
+    summary line (read, parsed, rejected) that a person and a scheduler can both read; stderr
+    for logs, stdout for results.
+    BUILDS ON: the errors and tracebacks episode in Series 1 (reading a traceback, catching,
+    raising); the Series 2 project (errors that name the row); the CLI episode (exit codes,
+    stderr); the config episode (the config object that is safe to log).
+    LEAVES OUT: log files that rotate, syslog, JSON logs and log shipping (Data Ops); logging
+    from several processes (named once); alerting (Data Ops); warnings.warn (one line).
+
+    THE PLAN:
+      1. The CLI episode's job, made strict: every row parsed into an OrderID, a date, a freight
+         and a quantity. Run it with print() calls. The run dies on the third line with a
+         traceback and no idea how many rows were fine.
+      2. Decide per failure: a bad row is the data's problem (reject it, say which and why,
+         continue); a missing file or a broken database is the job's problem (stop).
+      3. logging.basicConfig() with no arguments: the INFO lines vanish. Set the level, add a
+         format. Same run, six lines, the last one a count.
+      4. getLogger(__name__) in the parsing module, configuration only in main. Add a second
+         handler by mistake: every line twice.
+      5. log.exception inside except, then raise: the traceback twice. Keep one: log it and
+         return 1, or let it propagate and do not log it.
+      6. What must never be in a log: the config episode's password. The safe Config repr.
+      7. In a notebook the same logger prints under the cell; in a scheduled run it goes to
+         stderr and the scheduler keeps it. One sentence each.
+
+    THE DATA — WHICH, AND HOW. datasets/messy/orders-export.csv (dataset: messy), 13 data rows
+    whose defects make natural failures with known OrderIDs, read with the csv module (latin-1,
+    ";"). The strict parse: date.fromisoformat for OrderDate, int for Qty, exactly 7 fields.
+    Measured 2026-12-29 in the koan image (Python 3.13.15) by running a prototype job as a
+    subprocess and counting its stderr lines:
+      - 4 rows rejected: line 3 OrderID 10249 "Invalid isoformat string: '04/07/2026'"; line 7
+        OrderID 10253 "invalid literal for int() with base 10: ''"; line 8 OrderID 10254
+        "8 fields, expected 7"; line 10 OrderID 10256 "Invalid isoformat string: ''". Parsed:
+        9 of 13. Exit 1 (some rows rejected), by the prototype's own rule.
+      - logging.basicConfig() with no level: 4 stderr lines (the WARNINGs); the "read 13 rows"
+        and "parsed 9 of 13" INFO lines are not shown.
+      - With level=INFO and a format: 6 lines, 0 tracebacks.
+      - log.exception then raise, stopping at the first bad row: 21 stderr lines and 2
+        tracebacks (the logged one and the uncaught one).
+      - One extra StreamHandler on the job's logger: 12 lines for 6 messages, each message
+        once in each format.
+      - The password from the config episode: 0 occurrences in every run above.
+      - Inside pytest, the root logger already has 4 handlers (pytest's logging plugin), so a
+        plain logging.basicConfig() in the code under test does nothing and capsys captured ''.
+        With basicConfig(..., force=True) capsys captured the WARNING line.
+
+    WHAT PEOPLE GET WRONG (Stack Overflow, surveyed 2026-12-29, views summed per confusion).
+    Answer each on this lesson's own data, a line where a line does it, never as a quiz.
+      - Logging an exception with its traceback — 1,529,732 views over 5 questions.
+          "How do I log a Python error with debug information?" (781,516)
+          "Log exception with traceback in Python" (285,426)
+          "How to log error to file, and not fail on exception" (160,403)
+        HERE: log.exception once, with the line and OrderID in the message; 2 tracebacks
+        when it is also re-raised, 1 when it is not.
+      - Nothing comes out; how levels work — 952,101 views over 4 questions.
+          "Python logging not outputting anything" (410,841)
+          "Set logging levels" (334,818)
+          "logging setLevel, how it works" (104,388)
+        HERE: 4 lines with the default, 6 with level=INFO, same run.
+      - Every line twice; configuring once for many modules — 701,755 views over 3 questions.
+          "Using logging in multiple modules" (416,182)
+          "Duplicate log output when using Python logging module" (148,666)
+          "log messages appearing twice with Python Logging" (136,907)
+        HERE: 12 lines for 6 messages, and getLogger(__name__) with configuration in main.
+      - To the console and a file at once — 2,462,921 views over 4 questions.
+          "Making Python loggers output all messages to stdout in addition to log file" (850,050)
+          "logger configuration to log to file and print to stdout" (764,741)
+        HERE: one line: a job writes to stderr and lets whoever runs it keep the file; a
+        FileHandler is two lines if a file is really needed.
+      Left out: natural logarithms and log scales (the word "log"); logging in Django, Flask,
+      Spark and AWS Lambda; colouring output; rotating files (Data Ops).
+
+    THE KOANS (capture). The job runs as a subprocess through run_tool, whose combined output
+    is the captured stream. That sidesteps the basicConfig trap above; if a koan uses capsys
+    instead, the job's setup must use force=True. Say so in the koan file.
+      1. The strict job on the file. Blank: how many of the 13 rows did it parse? (9) The koan
+         asserts that 10249, 10253, 10254 and 10256 each appear in the output.
+      2. A provided copy with logging.basicConfig() and no level. Blank: how many lines did it
+         print? (4)
+      3. A provided copy that logs and re-raises. Blank: how many tracebacks? (2) The learner's
+         job: exactly 1 on a file that is missing, 0 on the messy file.
+      4. A provided copy with a second handler. Blank: lines printed for 6 messages. (12)
+      The password the koan sets in the environment must appear 0 times in every capture.
+
+    YOUR TURN: give the freight command from the CLI episode a log: one INFO line per stage,
+    a WARNING per rejected row naming the line, the OrderID and the reason, and a last line
+    with read, parsed and rejected counts that add up.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:capture
+      dataset: messy
+      koan file: tests/src/koans/python/series4/_20/test_logging_and_errors.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO

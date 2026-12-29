@@ -1,0 +1,169 @@
+---
+title: "Project — A Tested Python Job That Loads Northwind Company End to End"
+description: "TODO — one plain sentence saying what the reader will be able to do. Same rules as the title: no rhetorical devices, no jargon, about data."
+topic: "learn-python"
+tags: []
+level: "advanced"
+module: "series4-python-that-ships"
+order: 45
+published: false
+---
+
+{/* ==========================================================================
+    TODO — NOT A LESSON YET. A brief for whoever writes it, not teaching
+    material. Named _todo-* so it stays out of the site build. Drop the prefix
+    when it becomes real.
+
+    READ FIRST
+      courses/python/curriculum.yaml       the course's decisions: who is reading, the data, the libraries
+      datasets/README.md                   the three dataset tiers, and why
+      tests/src/koans/python/conftest.py   the koan rules and helpers
+
+    HOW THIS COURSE IS HANDS-ON
+      Jupyter is the EXPLORE surface, koans are the GRADED surface. DataPallas
+      ships JupyterLab; the koans run in Docker (zeus koans python), so nobody
+      installs anything to be graded.
+
+    ── WHY THIS EPISODE, SPECIFICALLY ──────────────────────────────────────
+    GOAL: build nw-load, a command that loads Company S from the generator's files into a
+    database with declared types, rejects what it cannot load and says why, checks that every
+    row read was either loaded or rejected, reconciles the web feed against the orders, and
+    exits non-zero when anything does not add up; configured, logged, tested and packaged so
+    someone else can run it.
+    TEACHES: nothing new on purpose. The series, in the order a real job needs it: a locked
+    environment, a package, a command with exit codes, config from the environment, logs a
+    stranger can read, tests on the transform, counters instead of hope, a wheel. What is new
+    is deciding: what counts as "it worked", written down as numbers the job checks itself.
+    BUILDS ON: every episode of this series, each by its subject; the Series 3 episodes on
+    sqlite3 and the DB-API (executemany, transactions, parameters) and on cleaning and
+    validation (the feed's defects); the Series 3 project, which answered one question from
+    three sources; this one loads everything and proves the load.
+    LEAVES OUT: running it every night, incremental loads, watermarks, backfills and
+    orchestration (ETL & Data Pipelines); scheduling and monitoring (Data Ops); designing the
+    target schema (Data Modeling: here the tables mirror the files); charts and dashboards
+    (BI & Data Visualization).
+
+    THE PLAN:
+      1. What "worked" means, before any code, as a table the job will print: for each of the
+         eight files, rows read, rows loaded, rows rejected, and read = loaded + rejected; for
+         the feed, the same plus two reconciliations: every Web-channel order in orders.csv is
+         in the feed or named as rejected, and each loaded web order's lines match
+         order_details. Revenue from order_details must equal Learn SQL's figure.
+      2. schema.sql inside the package (the packaging episode), with declared column types and
+         primary keys. Show why: loading every CSV value as text gives the right sum and the
+         wrong max price.
+      3. The CSV loaders: csv.DictReader, "" turned into None, one executemany per table in one
+         transaction, rowcount checked against the rows read.
+      4. The feed: the pytest episode's transform, unchanged, called line by line; rejects
+         logged with line number and order_ref; the 6 orders with no items flagged as
+         WARNINGs, loaded, and counted.
+      5. The run: a new database file written under a temporary name and renamed at the end,
+         so a failed run leaves the old file and a second run gives the same counts.
+      6. Config: NW_SOURCE_DIR and NW_TARGET from the environment (the config episode), with
+         --source and --target on the command line taking precedence; missing ones named
+         together, exit 2.
+      7. Tests: the transform tests from the pytest episode, plus a loader test on a three-row
+         copy of each file in tmp_path with sqlite3, plus one test that runs the command as a
+         process on the real files.
+      8. Package it, install the wheel into a fresh venv, run it from another folder. Same
+         counts. That is the hand-off.
+      Optional, for learners with DataPallas's academy PostgreSQL: the same job with a psycopg
+      connection; only the connect line and the placeholder style change (the Series 3
+      PostgreSQL episode), and the same counts decide whether it worked.
+
+    THE DATA — WHICH, AND HOW. The Company S files (dataset: northwind_co_s:files), written by
+    datasets/generated/make_northwind_co_s_files.py: eight CSVs and web_orders.jsonl. The
+    Parquet copies are not needed. The target is a SQLite file, standard library only, so the
+    koans need no server.
+    Measured 2026-12-29 in the koan image (Python 3.13.15) with a prototype loader (csv module,
+    sqlite3, executemany per table) on the generator's files, and the DuckDB copy of Company S
+    opened read-only for the reference figures:
+      - Rows per file, read = loaded: categories 8, suppliers 20, shippers 4, employees 29,
+        customers 120, products 80, orders 10,000, order_details 25,233.
+      - order_details revenue, sum(UnitPrice * Quantity * (1 - Discount)): 15,017,031.15 in the
+        DuckDB copy, in the untyped SQLite load and in the typed one. Freight total 693,052.88.
+      - Untyped load (every column as given by csv): typeof(UnitPrice) is 'text' on all 25,233
+        rows; max(UnitPrice) is '9.92' (text order); typed (UnitPrice REAL) it is 81.0, real.
+      - orders.csv empty strings: ShippedDate 468, ShipRegion 7,423, DeliveryNotes 9,474.
+        Loaded as "", ShippedDate IS NULL counts 0; with "" turned into None, 468. Of those
+        468, 188 have Status 'Shipped' (the rest: 175 Cancelled, 105 Open). The job reports
+        that, it does not fix it. employees.csv: 1 empty ReportsTo.
+      - The same 100 order_details rows inserted twice: plain INSERT raises IntegrityError
+        "UNIQUE constraint failed: od.OrderID, od.ProductID"; INSERT OR IGNORE reports rowcount
+        0 and no error, the table count unchanged. A job that uses OR IGNORE can lose rows
+        without a word; the count check is what notices.
+      - orders.csv Channel: Sales rep 3,749, Web 2,765, Phone 2,485, EDI 1,001. Status:
+        Shipped 9,720, Cancelled 175, Open 105.
+      - web_orders.jsonl: 2,765 lines, 2,763 valid; rejected lines 547 (WEB-3652) and 2180
+        (WEB-8535). Every order_ref is WEB-<OrderID> of a Web-channel order; the two rejected
+        are the only Web orders missing (3 and 1 lines in order_details). 6,898 item rows.
+      - Per order, feed against order_details: 2,757 of 2,763 have the same line count and
+        exactly the same revenue in Decimal; the 6 that differ are the empty-items orders
+        (WEB-1211, 5001, 6601, 6683, 7700, 8202). Every feed customer equals the order's
+        CustomerID; ship_to country equals ShipCountry on all 2,618 orders that have one.
+      - Feed revenue, valid orders, discount applied: 4,109,593.57.
+
+    THE CONFUSIONS IT MEETS AGAIN (projects have no survey of their own):
+      - "pip install -r requirements.txt" and pinning (the environments episode): the job ships
+        with uv.lock, and the hand-off run proves it.
+      - Relative imports and "No module named nwjob" (the project structure episode): the
+        command runs from another folder.
+      - Boolean flags (the CLI episode): --dry-run as a real flag, not type=bool.
+      - Environment variables that are None (the config episode): NW_TARGET missing is exit 2.
+      - Logging that prints nothing, or twice (the logging episode): the summary line must be
+        there exactly once.
+      - pytest cannot import the module (the pytest episode).
+      - Data files missing from the package (the packaging episode): schema.sql.
+      - Reading a big file (the performance episode): order_details fits; the job still streams
+        the feed line by line and never holds it whole.
+
+    THE KOANS (author and process:tool). The learner's package is installed in the koan run;
+    the koan runs it with run_tool and reads the database it wrote.
+      1. process: the job on /datasets/generated/northwind_co_s with NW_TARGET in tmp_path.
+         Exit 0 expected; the koan checks all eight table counts. Blanks: web orders rejected
+         (2), and how many orders in the database have no ShippedDate (468: the blank is what
+         "" against None did).
+      2. process: the same command run twice into the same target. Blank: orders after the
+         second run (10000).
+      3. process: the koan copies the source to tmp_path and appends one duplicate
+         order_details line. Blank: the exit code (1); the koan asserts the output names
+         order_details and the line.
+      4. author: the koan runs the learner's own tests, then runs them again against a provided
+         loader that keeps "" instead of None. At least one learner test must fail there.
+      5. process: NW_TARGET unset. Exit 2, and the message names it.
+
+    YOUR TURN: this project is the exercise: build nw-load to the plan, then give the wheel and
+    the README to someone else (or to a fresh venv on your machine) and compare their summary
+    table with yours, line by line.
+
+    ── HANDS-ON (from curriculum.yaml) ─────────────────────────────────────
+      koan:author
+      koan:process:tool
+      dataset: northwind_co_s:files
+      koan file: tests/src/koans/python/series4/_45/test_project_python_pipeline.py
+   ========================================================================== */}
+
+## The situation this lesson prepares you for
+
+{/* BEAT 1 — the concrete moment at work. Never a definition. */}
+
+TODO
+
+## TODO — the code
+
+{/* BEAT 2 — the libraries, one at a time, each with something the reader types.
+    Show it in a notebook cell where a notebook is the honest place for it. */}
+
+TODO
+
+## TODO — see it for yourself
+
+{/* BEAT 3 — NON-NEGOTIABLE. The koans above, or the reason there isn't one. */}
+
+TODO
+
+## What goes wrong
+
+{/* BEAT 4 — the wrong number this prevents, and how you would notice it. */}
+
+TODO
