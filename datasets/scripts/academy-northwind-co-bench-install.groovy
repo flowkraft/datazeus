@@ -41,7 +41,7 @@ int WEB_SESSIONS_PER_WEB_ORDER = 6
 // The benchmark's own tables (bench.sh, in benchmark/ of this repo): what a food wholesaler keeps besides its orders,
 // so that one benchmark can measure several kinds of work on one company's data. Built from Northwind Company, never
 // on its own: every row points at real customers, orders and products of the same scale.
-// NO LESSON OF LEARN SQL SERIES 1–3 READS IT: they use northwind_co_s, its warehouse and its change log. Series 3 · 30
+// NO LESSON OF LEARN SQL SERIES 1–3 READS IT: they use northwind_co_s, its warehouse and its change log. Series 3's project
 // and Series 4 reach it through bench.sh. So it is FREE TO EXTEND AND TO CHANGE (the owner's wish, 2026-12-26): add,
 // change or remove tables when a benchmark needs it; a table freezes only once a published episode quotes a figure
 // from it. Kept from datasets/README.md, "Rules for changing a relational dataset":

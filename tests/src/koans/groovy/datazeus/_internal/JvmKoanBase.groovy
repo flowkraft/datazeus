@@ -20,7 +20,7 @@ package datazeus._internal
  *     captured     stdout/stderr, or the log after a failure    (see capturing{})
  *     a process    exit code and output of a real jar           (see runJar())
  *
- * That is 29 of this track's 30 episodes. The thirtieth (3/05 project-structure) is marked
+ * That is every episode of this track but one. The exception (project-structure) is marked
  * `eyes` in curriculum.yaml and has no automated check ON PURPOSE — "where the data code
  * goes" is judged by a person, and a test bolted onto it would be theatre.
  *

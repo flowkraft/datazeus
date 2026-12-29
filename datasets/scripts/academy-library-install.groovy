@@ -14,7 +14,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
-// SCALE — 'S' is the only scale. There is no M: no Series 2 episode asks for more than S (S2 · 40 asks for
+// SCALE — 'S' is the only scale. There is no M: no Series 2 episode asks for more than S (indexing asks for
 // at least 10,000 loans). params.SCALE, when the Seed Data tab passes one, wins over this line.
 // ═════════════════════════════════════════════════════════════════════════════════════════════
 String SCALE = (params?.SCALE ?: 'S').toString().toUpperCase()
@@ -39,8 +39,8 @@ Map<String, Map<String, Object>> SIZES = [
 // WHY NO normalised tables (members, titles, copies, loans …): in Series 2 the learner DESIGNS that model, in
 // practice.*, and loads this spreadsheet into it. Shipping ours would be the answer key the brief forbids
 // ("seeing our answer first costs you the entire exercise"), and LibraryChecks goes through the learner's four
-// views, never through tables of ours. Branches, ebooks and reservations are S2 · 60's change requests — the
-// learner designs them; the checks bring their own rows.
+// views, never through tables of ours. Branches, ebooks and reservations are the Series 2 project's change requests —
+// the learner designs them; the checks bring their own rows.
 // The rules every change to this file must follow are Northwind Company's (academy-northwind-co-install.groovy):
 // what a published lesson shows never moves; ONE RANDOM STREAM PER TABLE; no faker libraries, every name comes from
 // the word lists here; money is BigDecimal; every install writes row counts and checksums to _dataset_info.
@@ -57,19 +57,20 @@ Map<String, Map<String, Object>> SIZES = [
 // The generated rows carry no defects of their own: the defects to design around are the brief's, in its rows.
 //
 // WHO NEEDS WHAT — an index, so nothing here is removed as "unused" (search the tag to find the code):
-//   FIXTURE   S2 · 00–30, 42, 50   lending_log: the brief's 26 rows, verbatim (FITS, REFUSES, ANSWERS in 05; the
-//                                  author2 group, blank returned, notes, Jonah who left, the lent reference book)
-//   PLANTED   S2 · 40               lending_log_full: ~14,000 loans over seven years, so CloudBeaver's EXPLAIN on
-//                                  PostgreSQL shows an index paying off for "copies currently out per title",
-//                                  "fines owed per member" and "overdue today"
-//   PLANTED   S2 · 40               overdue today: loans still out past their 21 days, and a few lost books out
-//                                  for years
-//   PLANTED   S2 · 35 (and 10)      titles whose copies are of two editions (Dune and The Pragmatic Programmer
-//                                  among them): isbn → title while (title, copy) is the key — the library's own
-//                                  BCNF-but-not-3NF case, visible wherever a model keeps isbn next to title on a copy
-//   (natural) S2 · 30               members who lapsed or left, with years of loans behind them
-//   (natural) S2 · 40               skew: a few titles are always out, most sit on the shelf
-// NO SECONDARY INDEXES, on purpose: S2 · 40 starts from sequential scans and adds them.
+//   FIXTURE   most of Series 2       lending_log: the brief's 26 rows, verbatim (FITS, REFUSES, ANSWERS in the design
+//                                    episode; the author2 group, blank returned, notes, Jonah who left, the lent
+//                                    reference book)
+//   PLANTED   indexes                lending_log_full: ~14,000 loans over seven years, so CloudBeaver's EXPLAIN on
+//                                    PostgreSQL shows an index paying off for "copies currently out per title",
+//                                    "fines owed per member" and "overdue today"
+//   PLANTED   indexes                overdue today: loans still out past their 21 days, and a few lost books out
+//                                    for years
+//   PLANTED   BCNF (and keys)        titles whose copies are of two editions (Dune and The Pragmatic Programmer
+//                                    among them): isbn → title while (title, copy) is the key — the library's own
+//                                    BCNF-but-not-3NF case, visible wherever a model keeps isbn next to title on a copy
+//   (natural) soft deletes           members who lapsed or left, with years of loans behind them
+//   (natural) indexes                skew: a few titles are always out, most sit on the shelf
+// NO SECONDARY INDEXES, on purpose: the indexing episode starts from sequential scans and adds them.
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
 if (!SIZES.containsKey(SCALE)) throw new IllegalArgumentException("SCALE must be S, the library's only scale (got ${SCALE}).")
@@ -111,7 +112,7 @@ class Cumulative {
 }
 
 // ── the brief's spreadsheet, byte for byte (courses/datamodeling/brief/lending-log.csv) ───────
-// FIXTURE — S2 · 00–30, 42, 50. Change it only together with the brief's CSV: they are the same 26 rows.
+// FIXTURE — most of Series 2. Change it only together with the brief's CSV: they are the same 26 rows.
 String LENDING_LOG_CSV = '''\
 member,email,joined,member_status,title,author,author2,isbn,category,copy_note,notes,borrowed,returned,fine_paid,last_edited,edited_by
 Sarah Okonkwo,sarah.ok@example.com,2019-03-04,active,Dune,Frank Herbert,,9780441013593,Science Fiction,copy 1,,2026-06-02,2026-06-20,,2026-06-20,TB
@@ -228,7 +229,7 @@ List<String> ORD = ['1st', '2nd', '3rd', '4th', '5th', '6th']
 List<String> STAFF = ['TB', 'HP']                          // the two staff: their initials, as edited_by holds them
 
 // Categories as the spreadsheet writes them: adult subjects, one sub-subject the brief names (Local History, under
-// History), and the children's age bands. No sub-subject the brief does not name — the tree is the learner's (S2 · 20).
+// History), and the children's age bands. No sub-subject the brief does not name — the tree is the learner's (hierarchies).
 // [category, weight in the stock, kind] — kind picks the title patterns.
 List<List> CATEGORIES = [
     ['Fiction', 20, 'fiction'], ['Crime', 11, 'crime'], ['Science Fiction', 5, 'sf'], ['Fantasy', 5, 'fantasy'],
@@ -407,7 +408,7 @@ while (authors.size() < 1800) {
 Cumulative authorPick = new Cumulative((0..<authors.size()).collect { 1.0d / Math.pow(it + 8, 0.7) })
 Cumulative categoryPick = new Cumulative(CATEGORIES.collect { (it[1] as Number).doubleValue() })
 Set<String> titles = works.collect { it.title as String } as Set
-// Notes, as the spreadsheet has them: free text, different for almost every row that has one (S2 · 42).
+// Notes, as the spreadsheet has them: free text, different for almost every row that has one (JSON columns).
 def editionNote = { Random r, String kind ->
     List<String> notes = ["trans. from the ${pick(r, LANG)}", "orig. ${pick(r, LANG)}; trans. ${pick(r, FIRST)[0]}. ${pick(r, LAST)}", 'large print',
                           'abridged', 'illustrated edition', 'revised edition']
@@ -438,7 +439,7 @@ while (copies.size() < COPIES) {
     String isbnA = acquired == OLD_STOCK && e < 0.04 ? null : acquired == OLD_STOCK && e < 0.14 ? isbn10() : isbn13()
     String noteA = rB.nextDouble() < 0.06 ? editionNote(rB, kind) : null
     if (isbnA == null) noteA = rB.nextDouble() < 0.5 ? 'no ISBN' : noteA
-    // PLANTED — S2 · 35 (and 10): about 1 in 4 multi-copy works has later copies of a second edition (a reprint or a new
+    // PLANTED — BCNF (and keys): about 1 in 4 multi-copy works has later copies of a second edition (a reprint or a new
     // edition, its own ISBN): copy numbers run on across editions, as Dune's copy 5 does. ISBN → title, (title, copy) → ISBN.
     boolean twoEditions = n > 1 && rB.nextDouble() < 0.25
     String isbnB = twoEditions ? isbn13() : null

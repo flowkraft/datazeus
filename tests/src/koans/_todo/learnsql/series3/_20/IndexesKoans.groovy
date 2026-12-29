@@ -36,7 +36,7 @@ import spock.lang.Stepwise
  * GOAL: make a specific slow query fast, and know what it costs.
  * SQL: CREATE INDEX, composite indexes and column order, covering indexes, why an index is not
  * used, and the write cost.
- * seed: bulk. BOUNDARY: Data Modeling Series 2 · 40 owns indexing as a DESIGN decision made
+ * seed: bulk. BOUNDARY: Data Modeling's indexing episode owns indexing as a DESIGN decision made
  * before the query exists; this is the mechanics on a query that already exists.
  *
  * ── PLACE IN THE SERIES ─────────────────────────────────────────────────

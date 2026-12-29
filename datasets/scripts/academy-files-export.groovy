@@ -208,18 +208,18 @@ String ICEBERG_LOCATION = (params?.ICEBERG_LOCATION ?: '').toString()
 // line it would be summed once per line.
 //
 // WHO NEEDS WHAT — an index, so nothing here is removed as "unused" (search the tag to find the code):
-//   FIXTURE   ETL S1 · 05    orders/ days 1–10 (v1, clean): load the daily files, reconcile to Orders by OrderID
-//   PLANTED   ETL S1 · 10    order-summary.xlsx: header on row 4; the 2024-12 sheet moves a column
-//   FIXTURE   ETL S1 · 10    api/: a paginated API with a next-page cursor, the payload untouched
-//   FIXTURE   ETL S1 · 50    orders/: the files of the nightly load
-//   PLANTED   ETL S2 · 07    orders/: the four layout changes (ADDED, RENAMED, RETYPED, REORDERED); daily volumes
-//                            that swing; DeliveryNotes with a comma (a quoted field) on days without a change
-//   FIXTURE   ETL S3 · 40    order_lines/ and order_lines_csv/: the same 60 months as Parquet and as CSV
-//   FIXTURE   Data Warehousing S2 · 02   order_lines_sorted/_unsorted.parquet (row groups of 10,240; pruning
-//                            evidence in manifest.json) and web_orders.parquet (nested types)
-//   FIXTURE   Data Warehousing S2 · 17   order_lines/ (60 files) vs order_lines_daily/ (~1,800) on MinIO
-//   FIXTURE   Data Warehousing S2 · 50   order_lines/ as the lake's fact files
-//   FIXTURE   Data Warehousing S3 · 20   iceberg/order_lines: two snapshots, time travel, the metadata tree
+//   FIXTURE   ETL first load          orders/ days 1–10 (v1, clean): load the daily files, reconcile to Orders by OrderID
+//   PLANTED   ETL sources             order-summary.xlsx: header on row 4; the 2024-12 sheet moves a column
+//   FIXTURE   ETL sources             api/: a paginated API with a next-page cursor, the payload untouched
+//   FIXTURE   ETL project             orders/: the files of the nightly load
+//   PLANTED   ETL schema drift        orders/: the four layout changes (ADDED, RENAMED, RETYPED, REORDERED); daily volumes
+//                                     that swing; DeliveryNotes with a comma (a quoted field) on days without a change
+//   FIXTURE   ETL bulk loading        order_lines/ and order_lines_csv/: the same 60 months as Parquet and as CSV
+//   FIXTURE   Warehousing Parquet     order_lines_sorted/_unsorted.parquet (row groups of 10,240; pruning
+//                                     evidence in manifest.json) and web_orders.parquet (nested types)
+//   FIXTURE   Warehousing compute     order_lines/ (60 files) vs order_lines_daily/ (~1,800) on MinIO
+//   FIXTURE   Warehousing project     order_lines/ as the lake's fact files
+//   FIXTURE   Warehousing lakehouse   iceberg/order_lines: two snapshots, time travel, the metadata tree
 // NOT HERE: the CRM export (academy-crm-export-install, EXPORT_DIR), Company's other tables, anything after day 1
 // of the change log.
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -437,7 +437,7 @@ List<Map> dailyFiles = []
     String rel = "orders/orders_${day}.csv"
     File f = new File(root, rel); f.parentFile.mkdirs()
     List rows = rowsOf("SELECT * FROM day_orders WHERE KeyedOn = DATE '${day}' ORDER BY OrderID")
-    // Text the ERP's users typed that needs quoting (a comma in DeliveryNotes, say) — the natural noise of ETL S2 · 07.
+    // Text the ERP's users typed that needs quoting (a comma in DeliveryNotes, say) — the natural noise for ETL schema drift.
     int quoted = rows.count { r -> ['ShipName', 'ShipCity', 'ShipCountry', 'DeliveryNotes'].any { c -> r[c] != null && r[c].toString() =~ /[,"\r\n]/ } }
     f.withWriter('UTF-8') { w ->
         w.write(cols.join(',') + '\n')
@@ -468,7 +468,7 @@ List<Map> dailyFiles = []
 }
 List<Integer> changeDays = LAYOUTS.collect { it.day as int }.drop(1)
 List quotedQuietDays = dailyFiles.findAll { it.quoted_text_fields > 0 && !(it.day in changeDays) }.collect { it.date }
-if (!quotedQuietDays) log.warn("no day without a layout change has a quoted text field at scale {}: the quoted-comma noise of ETL S2 · 07 is missing", SCALE)
+if (!quotedQuietDays) log.warn("no day without a layout change has a quoted text field at scale {}: the quoted-comma noise for ETL schema drift is missing", SCALE)
 log.info("  daily orders: {} files, {}–{} orders a day, {} keyed after their OrderDate; quoted text fields on {}", DAILY_DAYS,
          dailyFiles.min { it.orders }.orders, dailyFiles.max { it.orders }.orders, dailyFiles.sum { it.keyed_after_order_date }, quotedQuietDays ?: 'no quiet day')
 

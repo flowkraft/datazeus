@@ -122,7 +122,7 @@ abstract class KoanBase extends Specification {
     }
 
     /**
-     * A WRITE KOAN (Learn SQL Series 2 · 55 on): run the learner's INSERT, UPDATE or DELETE inside a
+     * A WRITE KOAN (from Learn SQL's INSERT, UPDATE and DELETE lesson on): run the learner's INSERT, UPDATE or DELETE inside a
      * transaction on the koans' copy, read the koan's own `check` query while the change is still
      * there, then ROLLBACK. So every koan after it starts from the same data, and the shipped
      * database is never touched (the copy is thrown away at the end anyway). `setup` runs first,

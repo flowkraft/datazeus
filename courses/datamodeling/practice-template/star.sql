@@ -30,7 +30,7 @@
 -- ============================================================================
 
 -- ── PART 0 · THE SERIES 3 SEED — ours, not yours: leave this part exactly as it is ────────
--- Northwind ships ONE business process: orders. Three Series 3 lessons need data it does not
+-- Northwind ships ONE business process: orders. Some Series 3 lessons need data it does not
 -- have, so it is generated here — deterministically, from the Northwind rows themselves, into
 -- its own schema `seed`. main.* is never touched, so every Learn SQL number stays the same.
 --

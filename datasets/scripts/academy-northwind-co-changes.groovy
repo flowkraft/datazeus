@@ -106,15 +106,15 @@ String FIGURES_FILE = (params?.FIGURES_FILE ?: '').toString()
 //   Status        an order cancelled and reinstated, then shipped.
 //
 // WHO NEEDS WHAT
-//   ETL S2 · 10, S3 · 15, S4 · 00–45    the log itself: CDC, event time, dedup, poison records, replay, reconciling
-//   ETL S2 (gates), dbt S2 · 50          day 45
-//   dbt S1 · 10                          the stopped WebOrders feed (through the raw copy's _loaded_at)
+//   ETL (gates, CDC, streaming)          the log itself: CDC, event time, dedup, poison records, replay, reconciling
+//   ETL (quality gates), dbt (tests)     day 45
+//   dbt (source freshness)               the stopped WebOrders feed (through the raw copy's _loaded_at)
 //   dbt S2 (snapshots, incremental), S3  the customer/price changes and order updates, applied day by day
-//   dbt S3 · 20                          the duplicate inside the last day: unique over a window vs over all history
-//   Data Warehousing S1 · 35, S3 · 25    incremental loads and streaming ingestion
+//   dbt (testing a big table)            the duplicate inside the last day: unique over a window vs over all history
+//   Data Warehousing                     incremental loads and streaming ingestion
 // ENGINES: PostgreSQL, DuckDB and ClickHouse, the engine the source was installed on. The same source gives the same
 // log on all three: ClickHouse is asked for its dates and times as text, in the form the JSON uses.
-// NOT HERE: the transform bug of ETL S4 · 05/40, which is the lesson's own code, not the data.
+// NOT HERE: the transform bug of ETL's streaming staging and replay lessons, which is the lesson's own code, not the data.
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
 if (!(SCALE in ['S', 'M', 'L', 'XL'])) throw new IllegalArgumentException("SCALE must be S, M, L or XL (got ${SCALE}).")
@@ -300,7 +300,7 @@ dbSql.rows("""SELECT d."ProductID" AS "ProductID", COUNT(*) AS n FROM ${S('Order
               WHERE o."OrderDate" >= ${ts('2024-01-01')} GROUP BY 1 ORDER BY 1""".toString()).each { popularity[it.ProductID as int] = it.n as int }
 List<Integer> onSale = products.values().findAll { !(it.Discontinued as boolean) && popularity[it.ProductID as int] }.collect { it.ProductID as int }
 
-// Still open on 2024-12-31 (placed in December; older 'Open' orders are the phantom sales of Learn SQL S2 · 60 and stay
+// Still open on 2024-12-31 (placed in December; older 'Open' orders are the phantom sales of Learn SQL's project and stay
 // as they are), and invoices not yet paid.
 List<Map> carryOrders = dbSql.rows("SELECT ${selectAll('Orders', 'x')} FROM ${S('Orders')} x WHERE x.\"Status\" = 'Open' AND x.\"OrderDate\" >= ${ts('2024-12-01')} ORDER BY x.\"OrderID\"${CH_READ}".toString()).collect { rowOf(it) }
 Map<Integer, List<Map>> carryLines = [:].withDefault { [] }
@@ -344,7 +344,7 @@ N_CUSTOMER_CHANGES.times {
     String attr = pick(rCC, ['Segment', 'Segment', 'City', 'ContactName'])
     dimChanges << [t, 'customer', [id: who, attr: attr, r1: rCC.nextInt(1 << 20), r2: rCC.nextInt(1 << 20)]]
 }
-// PLANTED — ETL S4 · 25, Data Warehousing S3 · 10: the biggest buyer moves segment on 12 February; one of its orders
+// PLANTED — ETL stream lookups, Warehousing SCD: the biggest buyer moves segment on 12 February; one of its orders
 // keyed on the 11th reaches the log on the 13th, after the change.
 String bigBuyer = buyers.max { a, b -> orders2024[a] <=> orders2024[b] ?: b <=> a }
 LocalDateTime SEGMENT_CHANGE_AT = LocalDateTime.of(2025, 2, 12, 10, 5)
@@ -393,7 +393,7 @@ N_PRICE_CHANGES.times {
     LocalDate d = FIRST.plusDays(rPC.nextInt(DAYS))
     dimChanges << [at(d, 8 + rPC.nextInt(10), rPC.nextInt(60)), 'price', [id: pick(rPC, onSale), up: 0.02 + rPC.nextDouble() * 0.10]]
 }
-// PLANTED — ETL S4 · 25, Data Warehousing S3 · 10: the most popular product's price goes up on 19 February; an order
+// PLANTED — ETL stream lookups, Warehousing SCD: the most popular product's price goes up on 19 February; an order
 // for it keyed on the 18th arrives on the 20th.
 int hotProduct = onSale.max { a, b -> popularity[a] <=> popularity[b] ?: b <=> a }
 LocalDateTime PRICE_CHANGE_AT = LocalDateTime.of(2025, 2, 19, 9, 10)
@@ -501,7 +501,7 @@ def plan = { LocalDate orderDate, Map force = [:] ->
     int n = (int) Math.round(ORDERS_PER_DAY * (0.75 + 0.5 * rO.nextDouble()))
     n.times { plan(d) }
 }
-// Sessions (ETL S4 · 00): now and then a web customer comes back minutes later for something forgotten.
+// Sessions (ETL event time): now and then a web customer comes back minutes later for something forgotten.
 plans.findAll { it.session && it.channel == 'Web' && !(it.created as LocalDateTime).isAfter(at(LAST, 17, 0)) }.each { Map p ->
     plan(p.orderDate as LocalDate, [created: (p.created as LocalDateTime).plusMinutes(p.sessionGap as int), customer: p.customer, channel: 'Web',
                                     session: false, cancel: false, note: -1, followUp: true])
@@ -630,7 +630,7 @@ plans.each { Map p ->
     }
     p.createTx = createTx
 
-    // PLANTED — ETL S3 · 15: an order keyed in error, deleted 25 minutes later with its lines and status row.
+    // PLANTED — ETL CDC: an order keyed in error, deleted 25 minutes later with its lines and status row.
     if (p.role == 'keyed-in-error') {
         List<Map> del = lines.collect { l -> ev('Order Details', 'd', [OrderID: orderId, ProductID: l.ProductID], l, null) }
         del << ev('OrderStatusHistory', 'd', [StatusChangeID: openStatusId], [StatusChangeID: openStatusId, OrderID: orderId, Status: 'Open', ChangedAt: tsv(created)], null)
@@ -638,7 +638,7 @@ plans.each { Map p ->
         p.deleteTx = addTx(created.plusMinutes(25), 'order-deleted', del)
         return
     }
-    // PLANTED — ETL S3 · 15: a line removed the next morning. Order Details has no UpdatedAt and Orders is not touched.
+    // PLANTED — ETL CDC: a line removed the next morning. Order Details has no UpdatedAt and Orders is not touched.
     if (p.role == 'line-deleted') {
         Map gone = lines.remove(lines.size() - 1)
         goods -= (new BigDecimal(gone.UnitPrice.toString()) * (gone.Quantity as int) * (BigDecimal.ONE - new BigDecimal(gone.Discount.toString()))).setScale(2, RoundingMode.HALF_UP)
@@ -791,12 +791,12 @@ N_RESEND.times {
     deliveries << [again, tx.tx, 2, tx.lines, tx.kind]
     resent << tx
 }
-// PLANTED — ETL S4 · 10: a truncated line on day 52, just before the intact one.
+// PLANTED — ETL bad records: a truncated line on day 52, just before the intact one.
 List poisonOf = deliveries.findAll { dayNo(it[0] as LocalDateTime) == POISON_DAY && it[4] == 'order' && (it[0] as LocalDateTime).hour >= 12 }
                           .min { a, b -> (a[0] as LocalDateTime) <=> (b[0] as LocalDateTime) ?: (a[1] as int) <=> (b[1] as int) }
 String poisonLine = (poisonOf[3] as List<String>)[0]
 deliveries << [(poisonOf[0] as LocalDateTime).minusSeconds(1), poisonOf[1], -1, [poisonLine.substring(0, (int) (poisonLine.length() * 0.6))], 'poison']
-// PLANTED — ETL S4 · 10: 20 minutes of records the apply step cannot use (no key, an unknown op, an unknown table,
+// PLANTED — ETL bad records: 20 minutes of records the apply step cannot use (no key, an unknown op, an unknown table,
 // a create with no row), about a third of a normal day's volume.
 int eventsPerDay = (int) (txs.sum { (it.events as List).size() } as long) / DAYS
 int N_REJECTS = Math.max(12, (int) (eventsPerDay * 0.3))
@@ -814,7 +814,7 @@ List<String> rejectLines = (1..N_REJECTS).collect { int i ->
     JSON.writeValueAsString(line)
 }
 rejectLines.eachWithIndex { String l, int i -> deliveries << [rejectFrom.plusSeconds((long) (i * 1200L).intdiv(N_REJECTS) + 2), 0, 3 + i, [l], 'reject'] }
-// PLANTED — dbt S3 · 20: one order create delivered twice INSIDE the last arrival day, so both copies land in the
+// PLANTED — dbt big-table testing: one order create delivered twice INSIDE the last arrival day, so both copies land in the
 // same daily partition. Duplicate OrderIDs already exist earlier in the quarter — the redelivered stretch (days
 // 59/60), the three resends 8–10 days on, the day-45 bad load, the random sent-twice — but every one of them
 // either straddles two batches or sits far back in history. Without this, a `unique` test scoped to "yesterday's
@@ -842,7 +842,7 @@ deliveries.each { List d ->
     boolean webStopped = dayNo(d[0] as LocalDateTime) > WEB_FEED_LAST_DAY
     (d[3] as List<String>).each { String l -> if (!(webStopped && l.contains('"table":"WebOrders"'))) feed << [++offset, d[0], l] }
 }
-// PLANTED — ETL S4 · 30: a consumer restart on day 60 at 00:30 receives the last quarter of day 59's records again —
+// PLANTED — ETL idempotent sinks: a consumer restart on day 60 at 00:30 receives the last quarter of day 59's records again —
 // the same offsets, the same lines.
 List<List> day59 = feed.findAll { dayNo(it[1] as LocalDateTime) == REDELIVERY_DAY - 1 }
 List<List> again = day59.drop(day59.size() - day59.size().intdiv(4))

@@ -14,8 +14,8 @@ about exercises.
 ── WHY THIS EPISODE GOT THE WORKED EXAMPLE ──────────────────────────────
 Because it is the same bug three times, and saying so is worth more than any new content:
 
-    Learn SQL      Series 2 · 06   join fan-out, where the database at least has row counts
-    Java & Groovy  Series 1 · 40   the same, in memory, where nothing warns you
+    Learn SQL      JOIN and grain  join fan-out, where the database at least has row counts
+    Java & Groovy  joining data    the same, in memory, where nothing warns you
     HERE                           the same again, in pandas, where it is easiest of all to
                                    miss because `.merge()` looks like a spreadsheet operation
 

@@ -419,12 +419,12 @@ class CurriculumSpec extends Specification {
                   "koan:process:tool", "koan:process:jar", "eyes"]
         },
         // Learn SQL opted in LAST, on 2026-08-24, because the field did not exist when it was
-        // written — not because it lacked exercises. It has koans for 34 of its 35 episodes,
+        // written — not because it lacked exercises. It already had koans for nearly every episode,
         // three of them written and green. The field was the only thing missing, and while it
         // was missing this track alone could not fail the "an episode with no hands_on has
         // quietly become a lecture" tripwire.
         // Two of its rungs are ones invented for the roadmap tracks, which is the strongest
-        // evidence those were real and not decoration: Series 3 · 18/20 (EXPLAIN, indexes) is
+        // evidence those were real and not decoration: Series 3's EXPLAIN and index lessons are
         // `count:scanned` — the only honest way to grade "make it faster" without a stopwatch —
         // and Series 4 is `equivalent`, because "the same query on five engines" IS that assertion.
         learnsql:        { String h -> koan(h) || h in SURFACES || h == "eyes" },
@@ -871,13 +871,10 @@ class CurriculumSpec extends Specification {
      * being planned, and each is cleaned the next time someone works on it. The list can only
      * shrink: a course that becomes clean fails until its entry is removed, and a course not on
      * the list fails as soon as it adds a pointer.
+     * Empty since 2026-12-29: the owner asked for every hard-coded episode pointer to go, and all
+     * thirty were cleaned that day.
      */
-    static final Set<String> EPISODE_POINTERS_STILL_TO_REMOVE = [
-            "airflow", "beam", "bi", "cassandra", "clickhouse", "cockroachdb", "continuousdelivery",
-            "dataops", "distributedsql", "duckdb", "elasticsearch", "erpcrm", "flink", "iceberg",
-            "javagroovy", "kafka", "kubernetes", "mongodb", "neo4j", "nosql", "oracle", "postgresql",
-            "redis", "spark", "sqlite", "storage", "terraform", "trino", "virtualization",
-    ] as Set
+    static final Set<String> EPISODE_POINTERS_STILL_TO_REMOVE = [] as Set
 
     @Unroll
     def "#track: a written lesson points at another series or course by name, never by episode"() {

@@ -94,12 +94,12 @@ class DatasetsSpec extends Specification {
      * CHANGED 2026-12-11 (owner): Data Modeling Series 1 is no longer here; it runs on Northwind
      * Company S. It was here for the classic file's missing keys and empty tables, but measured
      * side by side the classic file could not carry several of its episodes: 3 employees and one
-     * manager (1 · 10), an empty EmployeeTerritories (1 · 20), every order line at the product's
-     * current price (1 · 30, whose own minimum is a price change after an order), no history, and
+     * manager (relationships), an empty EmployeeTerritories (many-to-many), every order line at the product's
+     * current price (copy or reference, whose own minimum is a price change after an order), no history, and
      * 2 to 5 orders per customer, so the load proofs caught almost nothing. Company S has all of
      * them, Learn SQL Series 2 teaches it, and Data Modeling Series 3 already ran on it, so the
      * learner's Series 1 model and Series 3 star now stand on the same rows. Company S declares its
-     * primary keys (no foreign key, UNIQUE or CHECK), so 1 · 57 judges a schema that declares its
+     * primary keys (no foreign key, UNIQUE or CHECK), so the schema-reading lesson judges a schema that declares its
      * keys but not its relationships, and each key decision is committed before its DDL is opened.
      * The full reasoning: courses/datamodeling/curriculum.yaml, "THE DATA".
      */
@@ -413,7 +413,7 @@ class DatasetsSpec extends Specification {
             if (rows != want) problems << "main.\"${t}\" has ${rows} rows, not ${want}. ${CLASSIC_SERIES['learnsql/series1']}"
         }
 
-        // (Data Modeling Series 3 · 25 and · 30 judged this file's random star, its 28-day dim_time and its
+        // (Data Modeling's date and degenerate dimension lessons judged this file's random star, its 28-day dim_time and its
         // fact_sales with no order number, until 2026-12-29. They now judge their_star, built from Company S.)
 
         when:

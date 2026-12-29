@@ -47,9 +47,8 @@ Know its limits before you build a lesson on it:
   random dataset for DataPallas's pivot demos. It is **not** built from the order tables and does
   not reconcile with them. Never use it as a reference answer.
 
-Used by: Learn SQL Series 1 and 4 · Java & Groovy. Data Modeling Series 3 · 25
-and · 30 judge its separate star only. (Data Modeling Series 1 moved to Northwind Company S on
-2026-12-11.)
+Used by: Learn SQL Series 1 and 4 · Java & Groovy. (Data Modeling moved to Northwind Company S: Series 1
+on 2026-12-11, its star-schema lessons on 2026-12-29.)
 
 ### Northwind Company (`northwind_co_*`) — scale S BUILT (v1, 2026-09-17); M and L built on DuckDB (2026-09-19)
 
@@ -89,7 +88,7 @@ PriceChanges 255 · Shippers 4 · Employees 29 · EmployeeTerritories 45 · Cust
 Orders 10,000 · Order Details 25,233 · Invoices 9,532 · StockMovements 29,264 · SalesTargets 488 ·
 CourierConfirmations 173 · WebOrders 2,765. Identical on PostgreSQL and DuckDB (every table's checksum).
 "Employees" went from 12 to 29 on 2026-09-26, before any lesson was published on it: operations and finance
-staff (six levels deep, for Learn SQL Series 3 · 10) and a planted reporting loop, added after the sales tree and on
+staff (six levels deep, for Learn SQL's recursive CTEs) and a planted reporting loop, added after the sales tree and on
 their own random streams, so employees 1 to 12 and every other table are unchanged. M and L
 are for timing, plans and volume: lessons quote figures from S only. **Until a lesson's spec asserts a figure on both PostgreSQL and DuckDB, do not
 quote it.**
@@ -101,7 +100,7 @@ by running the install script, never by hand, and only with every published figu
 prove it).
 - **The file is not called `northwind_co_s.duckdb` on purpose:** DuckDB names a database after its file, and a
   catalog called `northwind_co_s` beside a schema called `northwind_co_s` makes every qualified name ambiguous.
-- **Lessons use Northwind's plain table names** and tell the learner, once (Learn SQL Series 2 · 00), to run
+- **Lessons use Northwind's plain table names** and tell the learner, once (when Learn SQL Series 2 starts), to run
   `SET search_path TO northwind_co_s;` in the editor. PostgreSQL keeps Northwind in `public` and Northwind Company
   in its own schema, side by side.
 
@@ -258,8 +257,8 @@ python datasets/generated/make_messy_excel.py           # Learn Python: the Exce
 python datasets/generated/make_northwind_co_s_files.py  # Learn Python: Series 3 and 4
 ```
 
-Episode numbers repeat across courses (every course has a Series 2 · 00), so **always name the
-course** next to an episode number in this folder.
+Episode numbers repeat across courses (every course has a Series 2 · 00) and move when a course is
+replanned, so in this folder **name the course and the subject**, never an episode number.
 
 `generated/` is git-ignored apart from the scripts themselves.
 

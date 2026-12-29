@@ -36,7 +36,7 @@ import spock.lang.Stepwise
  * GOAL: query semi-structured data without leaving the database.
  * SQL: JSON/JSONB columns, -> and ->>, path expressions, indexing a JSON field, and where the
  * vendors diverge.
- * BOUNDARY: Data Modeling Series 2 · 42 owns the DECISION to store JSON at all. This owns
+ * BOUNDARY: Data Modeling's JSON-columns episode owns the DECISION to store JSON at all. This owns
  * querying it once that decision is made. Same word, two questions.
  *
  * ── PLACE IN THE SERIES ─────────────────────────────────────────────────

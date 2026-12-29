@@ -30,7 +30,7 @@ String PREFIX = (params?.PREFIX ?: 'academy-northwind-co').toString()
 //
 // The product ships five sample cubes in config/samples-cubes, built on the frozen `northwind`
 // sample: Sales, Inventory, Customers, HR and Sales Warehouse. They are good cube DEFINITIONS and
-// they are what Data Warehousing Series 2 - 25 asks a learner to read. What they are not is good
+// they are what Data Warehousing's cube-reading episode asks a learner to read. They are not good
 // to RUN: that sample holds 3 employees, 7 orders and 13 order lines, its Territories, Region and
 // EmployeeTerritories tables are empty, and its vw_sales_detail is a synthetic star that shares no
 // keys with the tables beside it. Slice, dice, roll up and drill down all terminate immediately.
@@ -85,7 +85,7 @@ String PREFIX = (params?.PREFIX ?: 'academy-northwind-co').toString()
 //     star is fact_order_line with six dimensions, two of them SCD Type 2, so it is written fresh.
 //
 // Design: kraft-src-company-biz/.docs/plan-academy-datasets.md (D1, D5) and the Data Warehousing
-// curriculum, Series 2 - 25.
+// curriculum (reading cubes somebody else built).
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
 String VENDOR = (vendor ?: '').toString().toUpperCase()
@@ -1200,7 +1200,7 @@ String WAREHOUSE_DSL = '''// ═════════════════
 // THIS ONE IS NOT A COPY OF THE SAMPLE. The product's Sales Warehouse cube reads
 // one flat denormalised view (vw_sales_detail) and needs no joins at all. The
 // academy warehouse is a real star, so this cube is written against the fact and
-// its dimensions — which is the point of Data Warehousing Series 2 - 25: reading
+// its dimensions — which is the point of reading cubes in Data Warehousing: reading
 // a cube built over a star, not over a wide view.
 //
 // The star:

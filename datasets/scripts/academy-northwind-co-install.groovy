@@ -106,27 +106,27 @@ Map<String, Map<String, Object>> SIZES = [
 // memory would not fit.
 //
 // WHO NEEDS WHAT — an index, so nothing here is removed as "unused" (search the tag to find the code):
-//   PLANTED   Learn SQL S2 · 00–60   the Speedy Express recording outage, invoices only for recorded ship dates,
+//   PLANTED   Learn SQL Series 2     the Speedy Express recording outage, invoices only for recorded ship dates,
 //                                    courier confirmations (+ noise), phantom sales (cancelled, never updated)
-//   PLANTED   Learn SQL S2 · 35      a price tie (products 4 and 12)
-//   PLANTED   Learn SQL S2 · 40      messy phones, stray spaces and case variants in cities and contact names
-//   PLANTED   Learn SQL S2 · 48      courier confirmations re-sent after a failed hand-over (UNION drops them,
+//   PLANTED   Learn SQL windows      a price tie (products 4 and 12)
+//   PLANTED   Learn SQL strings      messy phones, stray spaces and case variants in cities and contact names
+//   PLANTED   Learn SQL UNION        courier confirmations re-sent after a failed hand-over (UNION drops them,
 //                                    UNION ALL does not)
-//   PLANTED   Learn SQL S2 · 50      "Region" filled only for USA, Canada and Brazil (a real NULL beside ROLLUP's)
-//   PLANTED   Learn SQL S2 · 58      a heavy tail in "Freight" (pallets, islands, re-deliveries) and in days to pay
+//   PLANTED   Learn SQL ROLLUP       "Region" filled only for USA, Canada and Brazil (a real NULL beside ROLLUP's)
+//   PLANTED   Learn SQL percentiles  a heavy tail in "Freight" (pallets, islands, re-deliveries) and in days to pay
 //                                    (a few invoices sit for months), so AVG sits well above the typical bill
-//   (natural) Learn SQL S2 · 45      months with no orders for small countries (LAG is the previous ROW)
-//   EXTENSION Learn SQL S3 · 05      "WebOrders"."Payload": raw JSON with defects (missing key, number as text,
+//   (natural) Learn SQL LAG          months with no orders for small countries (LAG is the previous ROW)
+//   EXTENSION Learn SQL JSON         "WebOrders"."Payload": raw JSON with defects (missing key, number as text,
 //                                    decimal comma; rarer: ship_to sent as null, an empty items list, a payload
 //                                    cut off in transit, which is not valid JSON)
-//   EXTENSION Learn SQL S3 · 15      customers who join and customers who stop (cohorts)
-//   PLANTED   Learn SQL S3 · 10      "Employees" six levels deep at S (operations and finance beside sales, which is
+//   EXTENSION Learn SQL cohorts      customers who join and customers who stop (cohorts)
+//   PLANTED   Learn SQL recursion    "Employees" six levels deep at S (operations and finance beside sales, which is
 //                                    three), and at S and L a reporting loop (a recursive CTE that must stop)
 //   EXTENSION Data Modeling S3       "StockMovements", "SalesTargets" (January 2025 budgeted, no sales yet),
 //                                    "EmployeeTerritories" (a bridge), dated "CustomerChanges"/"PriceChanges" (SCD)
 //   EXTENSION Data Warehousing S1    "Orders"."CreatedAt" (~1.5% keyed in late: late-arriving facts), cancelled
 //                                    orders, the order number on every line
-//   PLANTED   Data Warehousing S1·22 "OrderStatusHistory": one order in 10,000 cancelled and then reinstated late in
+//   PLANTED   Warehousing reconciling "OrderStatusHistory": one order in 10,000 cancelled and then reinstated late in
 //                                    2024 (a reconciliation cause both sides can show)
 //   EXTENSION Data Warehousing S3    dated customer and price history (SCD2 as-of joins): each customer's changes
 //                                    dated in the order they chain in; "Orders"."ShipCity" as of the order date;
@@ -135,7 +135,7 @@ Map<String, Map<String, Object>> SIZES = [
 //                                    "WebOrders" (a JSON source); names, emails, phones (personal data), and the ones
 //                                    people miss: "Orders"."DeliveryNotes" (free text, some with a name or phone),
 //                                    "WebOrders"."ClientIP"
-//   PLANTED   ETL S2 · 20            "Customers"."CreatedAt": a few web-shop customers created 1–3 days after their
+//   PLANTED   ETL late data          "Customers"."CreatedAt": a few web-shop customers created 1–3 days after their
 //                                    first order (a late dimension, an inferred member)
 //   EXTENSION dbt S1–S2              "CreatedAt"/"UpdatedAt" (freshness, incremental models); "Customers" and
 //                                    "Products"."UpdatedAt" and the history tables (snapshots); ordered vs invoiced
@@ -150,7 +150,7 @@ Map<String, Map<String, Object>> SIZES = [
 // which pair: _datazeus/tests DatasetsSpec, the engine-pair checks). On ClickHouse the schema is a database and every
 // table a MergeTree ordered by its primary key; the rows and the checksums are meant to be the same as on the other two.
 // KEYS AND INDEXES: a primary key on every table at every scale; at S, an index on each column the lessons join on
-// (JOIN INDEXES, below; none on DuckDB); at M and L, primary keys only, on purpose: the performance lessons (Learn SQL S3 · 18–30) start
+// (JOIN INDEXES, below; none on DuckDB); at M and L, primary keys only, on purpose: the performance lessons (Learn SQL Series 3) start
 // from sequential scans and add every index themselves, on L or on M where L is too large for a laptop, and the same
 // indexes sit there commented, each with what it would change. NO FOREIGN KEYS: they would fix a load order and a drop
 // order.
@@ -179,7 +179,7 @@ int[] ORDERS_PER_YEAR = (0..4).collect { Math.round(ORDERS * Math.pow(1.1, it) /
 ORDERS_PER_YEAR[4] = ORDERS - (ORDERS_PER_YEAR[0..3].sum() as int)
 if (SCALE == 'S') assert ORDERS_PER_YEAR as List == [1638, 1802, 1982, 2180, 2398]
 double QTY_BUDGET = 1100                                   // tunes the average order value (target ≈ €1,500)
-double PHANTOM_RATE = 0.024                                // ≈ 40 cancelled-but-still-open orders in 2024 at S (S2 · 60)
+double PHANTOM_RATE = 0.024                                // ≈ 40 cancelled-but-still-open orders in 2024 at S (the project)
 
 log.info("=== Academy dataset {} scale {} → schema {} on {}: {} orders, {} customers, {} products ===",
          DATASET, SCALE, SCHEMA, vendor, ORDERS, CUSTOMERS, PRODUCTS)
@@ -326,12 +326,12 @@ String postal(Random r, String pattern) {
     sb.toString()
 }
 String phone(Random r, String prefix) { "${prefix} ${100 + r.nextInt(900)} ${1000 + r.nextInt(9000)}".toString() }
-// PLANTED — Learn SQL S2 · 50: "Region" is filled only where the country uses one, so a real NULL region sits beside
+// PLANTED — Learn SQL ROLLUP: "Region" is filled only where the country uses one, so a real NULL region sits beside
 // the subtotal NULL that ROLLUP makes. Everywhere else it is NULL.
 Map<String, String> REGION_OF_CITY = ['Seattle': 'WA', 'Portland': 'OR', 'Boston': 'MA', 'Montreal': 'QC', 'Vancouver': 'BC',
                                       'Sao Paulo': 'SP', 'Rio de Janeiro': 'RJ']
-// The city a row carries may be untidy (S2 · 40 below plants that), so Region is looked up on a tidied key.
-// Without this, SHOUTED city would silently lose its region and the S2 · 50 trap would stop being about real NULLs.
+// The city a row carries may be untidy (Learn SQL strings below plants that), so Region is looked up on a tidied key.
+// Without this, SHOUTED city would silently lose its region and the ROLLUP trap would stop being about real NULLs.
 Map<String, String> REGION_OF_CITY_KEY = REGION_OF_CITY.collectEntries { k, v -> [(k.toLowerCase()): v] }
 def regionOfCity = { String city -> city == null ? null : REGION_OF_CITY_KEY[city.trim().toLowerCase()] }
 // The cities of a country OTHER than the one a customer is in — the candidates when they relocate. Matched on a
@@ -342,7 +342,7 @@ def otherCities = { String country, String current ->
     String key = current == null ? '' : current.trim().toLowerCase()
     row == null ? [] : row.subList(1, row.size() - 2).findAll { (it as String).toLowerCase() != key }
 }
-// PLANTED — Learn SQL S2 · 40: phone numbers arrive in the formats people actually type.
+// PLANTED — Learn SQL strings: phone numbers arrive in the formats people actually type.
 String messyPhone(Random r, String prefix) {
     String a = String.valueOf(100 + r.nextInt(900)), b = String.valueOf(1000 + r.nextInt(9000))
     String bare = prefix.replace('+', '')
@@ -563,9 +563,9 @@ ORG.eachWithIndex { int count, int level ->
     levelIds << ids
 }
 List<Integer> reps = levelIds.last()
-// PLANTED — Learn SQL S3 · 10 (recursive CTEs), scale S: the people who are not in sales. Sales is three levels, so
+// PLANTED — Learn SQL recursion (recursive CTEs), scale S: the people who are not in sales. Sales is three levels, so
 // on its own a walk from the CEO ends at the second step; operations goes six deep and finance four, so the depth of
-// the chart differs by branch and no fixed chain of self-joins (Series 2 · 30) reaches every row. From a warehouse
+// the chart differs by branch and no fixed chain of self-joins reaches every row. From a warehouse
 // operative the walk to the top is five steps. They take no orders and cover no territory, so "Orders" and
 // "EmployeeTerritories" do not move, and all were hired from 2016, as the business grew past a sales office. On their
 // own stream, after the sales tree, so employees 1 to 12 are the rows they always were. M and L take their depth from
@@ -591,7 +591,7 @@ if (STAFF) {
                       phone(rD, '+44'), String.valueOf(100 + rD.nextInt(900)), null, s[2] == null ? 1 : staffId[s[2] as String], null, 0.0]
     }
 }
-// PLANTED — Learn SQL S3 · 10 (recursive CTEs), scales S and L: two interim managers entered as reporting to each other.
+// PLANTED — Learn SQL recursion (recursive CTEs), scales S and L: two interim managers entered as reporting to each other.
 // No sales and outside the tree, so a walk down from the CEO never meets them; a walk UP from either of them never
 // ends unless the query stops it. On its own stream, so nothing above moves.
 if (REPORTING_LOOP) {
@@ -662,7 +662,7 @@ products.each { p ->
     p.currentPrice = price
     priceTimeline[p.id as int] = timeline
 }
-// PLANTED — Learn SQL S2 · 35: two products in the same category end at the same price, so ROW_NUMBER() <= N picks one
+// PLANTED — Learn SQL windows: two products in the same category end at the same price, so ROW_NUMBER() <= N picks one
 // arbitrarily where RANK() keeps both. Done as one more dated price change, so the history stays consistent.
 Map tieA = products[3], tieB = products[11]                // products 4 and 12, both category 4
 if ((tieA.currentPrice as BigDecimal) != (tieB.currentPrice as BigDecimal)) {
@@ -697,7 +697,7 @@ Map<String, Integer> nextIdSuffix = [:]           // per 4-letter stem, the firs
     List<String> c = COUNTRIES[n <= 21 ? n - 1 : rC.nextInt(COUNTRIES.size())]   // every country has at least one customer
     // SKEW: a few large customers bring about half the revenue.
     double weight = Math.pow(rC.nextDouble(), 5) * 40 + 0.3
-    // CHURN AND JOINERS: the last JOINERS join after the start (S: 25), one in eight stop before the end (S: 15) — cohorts, Learn SQL S3.
+    // CHURN AND JOINERS: the last JOINERS join after the start (S: 25), one in eight stop before the end (S: 15) — cohorts, Learn SQL Series 3.
     LocalDate joined = n <= CUSTOMERS - JOINERS ? FIRST_DAY : FIRST_DAY.plusDays(200 + rC.nextInt(1400))
     LocalDate left = (n % 8 == 3) ? FIRST_DAY.plusDays(500 + rC.nextInt(1100)) : null
     customers << [id: id, name: name, contact: "${pick(rC, FIRST)} ${pick(rC, LAST)}".toString(), title: pick(rC, TITLES),
@@ -707,7 +707,7 @@ Map<String, Integer> nextIdSuffix = [:]           // per 4-letter stem, the firs
 }
 assert customers.count { it.left != null } == (1..CUSTOMERS).count { it % 8 == 3 }   // S: exactly 15
 assert customers.every { (it.id as String).length() <= CUSTOMER_ID_LENGTH } : "a customer id is longer than ${CUSTOMER_ID_LENGTH} characters: too many CUSTOMERS for the 4-letter stems"
-// PLANTED — Learn SQL S2 · 40: the text nobody cleaned. Roughly one customer in six has a city that needs
+// PLANTED — Learn SQL strings: the text nobody cleaned. Roughly one customer in six has a city that needs
 // tidying and one in six a contact name that does. FOUR DEFECTS EACH, BUT NOT THE SAME FOUR: City gets a
 // leading space, a trailing space, SHOUTING and whispering; ContactName gets a trailing space, a DOUBLED INNER
 // space, SHOUTING and whispering. A doubled inner space is a ContactName defect ONLY — a lesson that promises
@@ -753,7 +753,7 @@ customers.each { cu ->
         mine << [customerChanges.size() + mine.size() + 1, cu.id, d, attr, oldV, newV]
         if (attr == 'Segment') cu.segment = newV else if (attr == 'City') cu.city = newV else cu.contact = newV
     }
-    // FIXED (2026-09-19) — Data Warehousing S3 · 10, dbt S2 (snapshots): a customer's changes happen in the order
+    // FIXED (2026-09-19) — Warehousing SCD, dbt S2 (snapshots): a customer's changes happen in the order
     // they chain in (each OldValue is the previous NewValue), so their dates ascend in that order too. The same
     // draws as before; only the dates are handed out sorted. Before this, 28 of the 53 customers with two changes had
     // the second dated before the first.
@@ -778,13 +778,13 @@ def asOf = { Object first, List<List> history, LocalDate d ->
 
 // ── 6. orders, lines, shipping, invoices, stock ─────────────────────────────────────────────
 Random rO = rnd('Orders'), rL = rnd('Order Details'), rI = rnd('Invoices'), rM = rnd('StockMovements'), rCF = rnd('CourierConfirmations')
-// EXTENSIONS (2026-09-17) for the courses after Learn SQL S2 — each on its OWN stream, so no earlier row moved:
+// EXTENSIONS (2026-09-17) for the courses after Learn SQL Series 2 — each on its OWN stream, so no earlier row moved:
 Random rCreated = rnd('Orders.CreatedAt'), rChannel = rnd('Orders.Channel'), rW = rnd('WebOrders')
-// PLANTED — Learn SQL S2 · 58 (freight) and · 58 (days to pay). Both live on streams of their own, so a tail
+// PLANTED — Learn SQL percentiles (freight, and days to pay). Both live on streams of their own, so a tail
 // added here can never move an order, a line or an invoice that was drawn before it.
 Random rFS = rnd('Orders.FreightSurcharge'), rLP = rnd('Invoices.LatePayers')
 double[] MONTH_WEIGHT = [1, 1, 1, 1, 1, 1, 1, 0.8, 1, 1, 1.35, 1.35]
-// PLANTED — Learn SQL S2. DECIDED AT GATE 2 (owner, 2026-09-17): a PARTIAL outage — 20% of Speedy Express ship dates
+// PLANTED — Learn SQL Series 2. DECIDED AT GATE 2 (owner, 2026-09-17): a PARTIAL outage — 20% of Speedy Express ship dates
 // lost for 26 weeks, orders placed 2024-03-04 .. 2024-08-30. The 86% versions (13 and 8 weeks) halved monthly invoicing,
 // which any finance team would notice at the first month-end close; 20% stays inside normal monthly variation.
 // Figures: kraft-src-company-biz/.docs/plan-academy-figures-northwind-co-s.md. The two settings stay parameters only so a
@@ -804,14 +804,14 @@ Map historyOut = openSink('OrderStatusHistory', ['StatusChangeID', 'OrderID', 'S
 long historyCount = 0
 
 // EXTENSIONS (2026-09-19), each on its own stream again:
-// DELIVERY NOTES — ETL S1 · 27 (personal data): free text typed by whoever took the order, ~5% of orders. Some carry
+// DELIVERY NOTES — ETL (personal data): free text typed by whoever took the order, ~5% of orders. Some carry
 // the contact's name or phone number, the personal data a column-by-column masking plan misses.
 Random rDN = rnd('Orders.DeliveryNotes')
 List<String> NOTES = ['Deliver to the back entrance.', 'Loading bay closes at 15:00.', 'Leave with reception if nobody answers.',
                       'Pallets only, no loose boxes.', 'Cold chain: straight to the chiller, please.', 'Invoice to head office, goods to the shop.',
                       'Please call ahead: {contact}, {phone}.', 'Ask for {first} at goods-in.', 'Phone {phone} on arrival.',
                       'If late, tell {contact} before noon.']
-// CLIENT IPs — ETL S1 · 27: the web shop logs the address each web order came from. Each customer mostly orders from
+// CLIENT IPs — ETL (personal data): the web shop logs the address each web order came from. Each customer mostly orders from
 // one office address, sometimes from a phone. Only documentation address blocks (RFC 5737, RFC 3849), never a
 // real one.
 Random rIP = rnd('WebOrders.ClientIP')
@@ -822,7 +822,7 @@ def ipAddress = { Random r ->
                : String.format('2001:db8:%x:%x::%x', b, c, a)
 }
 customers.each { cu -> cu.officeIp = ipAddress(rIP) }
-// PLANTED — Data Warehousing S1 · 22 (reconciliation): orders cancelled and then reinstated, one per 10,000 (S: one),
+// PLANTED — Data Warehousing (reconciliation): orders cancelled and then reinstated, one per 10,000 (S: one),
 // near the end of 2024. OrderStatusHistory holds Open → Cancelled → Open → Shipped for it, so a warehouse loaded
 // while it was Cancelled disagrees with the source for a reason both sides can show.
 Random rSH = rnd('OrderStatusHistory')
@@ -881,7 +881,7 @@ ORDERS_PER_YEAR.eachWithIndex { int count, int yi ->
             goods += (price * qty * (BigDecimal.ONE - disc)).setScale(2, RoundingMode.HALF_UP)
         }
         BigDecimal freight = money((goods as double) * (0.02 + rO.nextDouble() * 0.03))
-        // PLANTED — Learn SQL S2 · 58: freight is normally 2-5% of the goods, but about one delivery in twenty needs
+        // PLANTED — Learn SQL percentiles: freight is normally 2-5% of the goods, but about one delivery in twenty needs
         // a pallet, a ferry or an express re-delivery, and the courier bills a flat surcharge for it — 120 to 600,
         // whatever the order was worth. A FLAT fee, because that is how couriers really bill, and because it keeps the
         // biggest bill believable: the tail is long, not absurd. The effect is that the AVERAGE freight bill sits well
@@ -906,13 +906,13 @@ ORDERS_PER_YEAR.eachWithIndex { int count, int yi ->
         if (!actualShip.isBefore(LAST_DAY.minusDays(1)) || od.isAfter(LAST_DAY.minusDays(6))) { status = 'Open'; actualShip = null; recordedShip = null }
         else if (cancelRoll < 0.015) { status = 'Cancelled'; actualShip = null; recordedShip = null }
         else if (year == 2024 && od.isBefore(LocalDate.of(2024, 10, 1)) && phantomRoll < PHANTOM_RATE) {
-            // PLANTED — Learn SQL S2 · 60: cancelled by the customer, never updated: still 'Open', counted as a sale.
+            // PLANTED — Learn SQL project: cancelled by the customer, never updated: still 'Open', counted as a sale.
             status = 'Open'; actualShip = null; recordedShip = null
         }
         else if (lapseRoll < 0.002) { recordedShip = null }                                   // ~0.2% data-entry lapses (noise)
-        // PLANTED — Learn SQL S2: for Speedy Express orders placed from 2024-03-04 for OUTAGE_WEEKS weeks, ship dates
+        // PLANTED — Learn SQL Series 2: for Speedy Express orders placed from 2024-03-04 for OUTAGE_WEEKS weeks, ship dates
         // stop being recorded (20% of them, the default). Keyed on the ORDER date on purpose: it is the only date a learner can see on
-        // such an order, so "it starts the week of 4 March" (S2 · 10) is what the query shows.
+        // such an order, so "it starts the week of 4 March" (dates) is what the query shows.
         boolean inOutageWindow = shipVia == 1 && !od.isBefore(OUTAGE_FROM) && !od.isAfter(OUTAGE_TO)
         boolean outage = inOutageWindow && actualShip != null && outageRoll < OUTAGE_RATE
         if (outage) recordedShip = null
@@ -928,7 +928,7 @@ ORDERS_PER_YEAR.eachWithIndex { int count, int yi ->
         double webShare = 0.10 + 0.08 * yi
         double roll = rChannel.nextDouble()
         String channel = roll < webShare ? 'Web' : roll < webShare + 0.10 ? 'EDI' : roll < webShare + 0.35 ? 'Phone' : 'Sales rep'
-        // FIXED (2026-09-19) — Data Warehousing S3 · 10: an order ships to where the customer was ON THE ORDER DATE,
+        // FIXED (2026-09-19) — Data Warehousing (SCD): an order ships to where the customer was ON THE ORDER DATE,
         // not where it is now, so an order placed before a City change keeps the old city.
         String shipCity = asOf(cu.firstCity, cu.cityHistory as List<List>, od)
         String contactThen = asOf(cu.firstContact, cu.contactHistory as List<List>, od)
@@ -940,7 +940,7 @@ ORDERS_PER_YEAR.eachWithIndex { int count, int yi ->
                         cu.name, cu.address, shipCity, regionOfCity(shipCity), cu.postal, cu.country, status, Timestamp.valueOf(updated),
                         Timestamp.valueOf(created), channel, note])
         if (cu.firstCreated == null) { cu.firstCreated = created; cu.firstChannel = channel }
-        // EXTENSION — Data Warehousing S1 · 22, ETL S1 · 35: every status an order has been in, and when. The last
+        // EXTENSION — Warehousing reconciling, ETL watermarks: every status an order has been in, and when. The last
         // row is the order's Status at its UpdatedAt.
         List<List> steps = [['Open', created]]
         if (!reinstate.isEmpty() && orderId >= reinstate[0] && status == 'Shipped' && recordedShip != null && updated.isAfter(created.plusDays(3))) {
@@ -953,7 +953,7 @@ ORDERS_PER_YEAR.eachWithIndex { int count, int yi ->
         // EXTENSION — THE WEB SHOP'S RAW JSON for web orders, as it arrived. Planted defects, ~1 in 25 each: a missing
         // key, a quantity sent as text, a price with a comma. For Learn SQL S3 (JSON in SQL), ETL (a JSON/API
         // source) and dbt (parsing a raw source). The order tables above are the cleaned truth.
-        // Rarer, about 1 web order in 100 / 300 / 1,000 (added 2026-12-26, Learn SQL S3 · 05): ship_to sent as null
+        // Rarer, about 1 web order in 100 / 300 / 1,000 (added 2026-12-26, Learn SQL JSON): ship_to sent as null
         // beside the missing key (a key present with a JSON null is not a missing key); an empty items list (the order
         // still has its lines, and an unnest drops it); a payload cut off in transit (not valid JSON, so one such row
         // stops a query that parses every payload).
@@ -981,9 +981,9 @@ ORDERS_PER_YEAR.eachWithIndex { int count, int yi ->
 
         // ERP rule: an invoice is created when a ship date is recorded.
         if (recordedShip != null) {
-            // PLANTED — Learn SQL S2 · 58: most invoices are settled in 10-49 days, but about one in twenty sits for
+            // PLANTED — Learn SQL percentiles: most invoices are settled in 10-49 days, but about one in twenty sits for
             // months. AVG(days to pay) is dragged up by those few; MEDIAN says what actually happens and a percentile
-            // says what to promise. Some of the slowest run past the last day and stay unpaid (a real NULL, S2 · 25).
+            // says what to promise. Some of the slowest run past the last day and stay unpaid (a real NULL).
             double slowRoll = rLP.nextDouble()
             int slowExtra = 45 + rLP.nextInt(200)
             LocalDate paid = recordedShip.plusDays(10 + rI.nextInt(40) + (slowRoll < 0.08 ? slowExtra : 0))
@@ -998,7 +998,7 @@ ORDERS_PER_YEAR.eachWithIndex { int count, int yi ->
 [ordersOut, webOut, linesOut, invoicesOut, historyOut].each { closeSink(it) }
 
 // Customers go in after the orders: when each account was created depends on its first order.
-// EXTENSION — ETL S2 · 20 (late dimensions), Data Warehousing S1 (inferred members), dbt S2 (snapshots):
+// EXTENSION — ETL late data (late dimensions), Data Warehousing S1 (inferred members), dbt S2 (snapshots):
 //   CreatedAt — the customers of 2020 were created in 2015–2019; a joiner up to a month before its first order.
 //   PLANTED   — one joiner in eight whose first order came through the web shop was created 1–3 days AFTER that
 //               order (credit control approves web accounts later; S: 3), so a load that looks the customer up when
@@ -1025,14 +1025,14 @@ insert('Customers', ['CustomerID', 'CompanyName', 'ContactName', 'ContactTitle',
            [cu.id, cu.name, cu.contact, cu.title, cu.address, cu.city, regionOfCity(cu.city as String), cu.postal, cu.country, cu.phone, null,
             "buying@${(cu.name as String).toLowerCase().replaceAll('[^a-z]', '')}.example".toString(), cu.segment, Timestamp.valueOf(created), Timestamp.valueOf(updated)] })
 
-// PLANTED — Learn SQL S2 · 48: Speedy Express confirms ~95% of the un-dated outage orders; the rest (~5%) were lost.
+// PLANTED — Learn SQL UNION: Speedy Express confirms ~95% of the un-dated outage orders; the rest (~5%) were lost.
 List<List> confirmations = []
 outageOrders.each { o ->
     if (rCF.nextDouble() < 0.95) confirmations << [0, 1, o.orderId, java.sql.Date.valueOf((o.shipped as LocalDate).plusDays(1 + rCF.nextInt(3))), java.sql.Date.valueOf(LocalDate.of(2024, 12, 16))]
 }
 // Noise: a few confirmations for orders that already have a ship date (S: 8), and one sent twice.
 Math.max(8, ORDERS.intdiv(1250)).times { List o = datedInOutage[rCF.nextInt(datedInOutage.size())]; confirmations << [0, 1, o[0], java.sql.Date.valueOf((o[1] as LocalDate).plusDays(2)), java.sql.Date.valueOf(LocalDate.of(2024, 12, 16))] }
-// PLANTED — Learn SQL S2 · 48: the courier's hand-over failed once and its system re-sent a batch, so some orders
+// PLANTED — Learn SQL UNION: the courier's hand-over failed once and its system re-sent a batch, so some orders
 // were confirmed twice and a few three times (S: about 15 orders, 18 extra rows, two days later). Counting the
 // confirmations with UNION quietly removes them; UNION ALL does not — and the two numbers differ by enough to notice.
 // A stream of its own, so the confirmations above never move.
@@ -1083,7 +1083,7 @@ def sortMovements = {
     Arrays.sort(order)
 }
 sortMovements()
-// THE LEDGER BALANCES (Data Warehousing's stock snapshot, Data Modeling S3 · 20): the stock starts at 0 on 2020-01-01,
+// THE LEDGER BALANCES (Data Warehousing's stock snapshot, Data Modeling's fact types): the stock starts at 0 on 2020-01-01,
 // never goes negative, and ends on Products.UnitsInStock. Only the receipts are touched, so every row count, date,
 // sale, return and adjustment stays as it was. Each receipt covers the stock the product will need until the next
 // one, plus its reorder level, plus 0–30% more (from the quantity drawn above), in cases of 6; the last one is sized
@@ -1207,16 +1207,16 @@ if (SCALE == 'S') {
     joinIndex('Order Details', ['ProductID'])                    // Products ⋈ order lines (OrderID already leads the key)
     joinIndex('Invoices', ['OrderID'])                           // orders with and without an invoice
     joinIndex('OrderStatusHistory', ['OrderID', 'ChangedAt'])    // the join, and an order's status at a moment
-    joinIndex('CourierConfirmations', ['OrderID'])               // not unique: re-sent confirmations (Learn SQL S2 · 48)
+    joinIndex('CourierConfirmations', ['OrderID'])               // not unique: re-sent confirmations (Learn SQL UNION)
     joinIndex('WebOrders', ['OrderID'])                          // the web shop's payload behind an order
     joinIndex('StockMovements', ['ProductID'])                   // a product's stock ledger
     joinIndex('StockMovements', ['OrderID'])                     // the movements an order caused
     joinIndex('CustomerChanges', ['CustomerID', 'ChangedDate'])  // a customer's version as of a date
     joinIndex('PriceChanges', ['ProductID', 'ChangedDate'])      // a product's price as of a date
 } else {
-    // M AND L — PRIMARY KEYS ONLY, ON PURPOSE. L is the dataset of the performance lessons, Learn SQL S3 · 18–30, and
+    // M AND L — PRIMARY KEYS ONLY, ON PURPOSE. L is the dataset of the performance lessons, Learn SQL Series 3, and
     // the curriculum has them run on primary keys only: the sequential scans they read are real, and every index they
-    // add (S3 · 25, S3 · 30) is the learner's own, measured from a clean start. M is where those lessons run when L is
+    // add (rewrites, query tuning) is the learner's own, measured from a clean start. M is where those lessons run when L is
     // too large for a laptop, so M starts the same way. The indexes S gets are below, commented, each with what L does
     // without it (Off) and what uncommenting it changes (On). Uncommenting one builds it at M and L on PostgreSQL and
     // DuckDB, and takes the "before" away from the lesson that adds it.

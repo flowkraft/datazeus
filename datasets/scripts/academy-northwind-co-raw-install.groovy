@@ -84,8 +84,8 @@ boolean REBUILD = (params?.REBUILD ?: 'false').toString().toBoolean()
 //   _dataset_info row counts and checksums for the day it has got to (academy-verify.groovy leaves _loaded_at out)
 //
 // WHO NEEDS WHAT
-//   dbt S1 · 10 (sources, freshness: WebOrders stops landing after day 70), S1 · 20–45 (staging), S2 (snapshots,
-//   incremental: run THROUGH_DAY forward and rebuild), Data Warehousing S1 · 35, ETL S3 (incremental loads)
+//   dbt (sources, freshness: WebOrders stops landing after day 70; staging), dbt S2 (snapshots,
+//   incremental: run THROUGH_DAY forward and rebuild), Data Warehousing, ETL S3 (incremental loads)
 //
 // ENGINES: PostgreSQL, DuckDB and ClickHouse, the engine the source and the change log were installed on. On
 // ClickHouse every text column is Nullable(String), the snapshot's text is made by toString (prices keep their

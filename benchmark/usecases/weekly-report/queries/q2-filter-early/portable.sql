@@ -1,4 +1,4 @@
--- Filter early: the same condition in WHERE, before the grouping (lesson 25). The column is still inside a function.
+-- Filter early: the same condition in WHERE, before the grouping. The column is still inside a function.
 SELECT CAST("OrderDate" AS DATE) AS "Day",
        COUNT(*) AS "Orders",
        SUM("Freight") AS "Freight"

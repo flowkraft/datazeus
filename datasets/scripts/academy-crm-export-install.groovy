@@ -85,26 +85,26 @@ String EXPORT_DIR = (params?.EXPORT_DIR ?: '').toString()
 //     3  prospects: companies that are in the CRM and not (yet) customers — no ERP account, no credit limit
 //
 // WHO NEEDS WHAT — an index, so nothing here is removed as "unused" (search the tag to find the code):
-//   PLANTED   ETL S1 · 20    active in four spellings; created_on in two formats, with dd/mm dates whose day is 12
-//                            or less (they parse as mm/dd without an error, into the wrong date); credit_limit as
-//                            text with thousands separators
-//   PLANTED   ETL S2 · 15    the 12 duplicates, each told apart by something different: a legal suffix added,
-//                            capitals, stray spaces, a leading "The", the same name with the phone in another
-//                            format, one still on the City the customer left (CustomerChanges), one under the
-//                            contact the customer had before (CustomerChanges). Four of them carry the ERP account
-//                            (an exact-key match finds those), eight do not.
-//   PLANTED   ETL S2 · 15    the near-name pair: two DIFFERENT customers, same first word, one "… Foods" and one
-//                            "… Food Hall". A loose fuzzy match merges them; it must not.
-//   PLANTED   ETL S2 · 15    8 of the 120 records carry no ERP account (created before anyone linked them): the
-//                            key join misses them, matching by name and phone finds them
-//   PLANTED   ETL S2 · 15    email as '' , as NULL and as 'n/a' — three ways of saying "none"
-//   (natural) ETL S2 · 15    phone formats: the ERP's own (already mixed), +CC NNN NNNN, 00CC NNNNNNN, NNN-NNNN —
-//                            the last seven digits always match the ERP's
-//   (natural) ETL S2 · 15    country as an ISO code (DE) or a name (Germany)
-//   FIXTURE   ETL S1 · 50    the CRM source of the nightly load (with EXPORT_DIR, the file it arrives as)
-//   FIXTURE   Data Warehousing S3 · 22   the small table to federate: install it on a second connection and join it
-//                            to Company M's Orders on erp_account
-//   FIXTURE   dbt (sources)  a second source to conform
+//   PLANTED   ETL types        active in four spellings; created_on in two formats, with dd/mm dates whose day is 12
+//                              or less (they parse as mm/dd without an error, into the wrong date); credit_limit as
+//                              text with thousands separators
+//   PLANTED   ETL dedup        the 12 duplicates, each told apart by something different: a legal suffix added,
+//                              capitals, stray spaces, a leading "The", the same name with the phone in another
+//                              format, one still on the City the customer left (CustomerChanges), one under the
+//                              contact the customer had before (CustomerChanges). Four of them carry the ERP account
+//                              (an exact-key match finds those), eight do not.
+//   PLANTED   ETL dedup        the near-name pair: two DIFFERENT customers, same first word, one "… Foods" and one
+//                              "… Food Hall". A loose fuzzy match merges them; it must not.
+//   PLANTED   ETL dedup        8 of the 120 records carry no ERP account (created before anyone linked them): the
+//                              key join misses them, matching by name and phone finds them
+//   PLANTED   ETL dedup        email as '' , as NULL and as 'n/a' — three ways of saying "none"
+//   (natural) ETL dedup        phone formats: the ERP's own (already mixed), +CC NNN NNNN, 00CC NNNNNNN, NNN-NNNN —
+//                              the last seven digits always match the ERP's
+//   (natural) ETL dedup        country as an ISO code (DE) or a name (Germany)
+//   FIXTURE   ETL project      the CRM source of the nightly load (with EXPORT_DIR, the file it arrives as)
+//   FIXTURE   Warehousing      the small table to federate: install it on a second connection and join it
+//                              to Company M's Orders on erp_account
+//   FIXTURE   dbt (sources)    a second source to conform
 // NOT HERE: addresses, postal codes and anything no lesson reads.
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -164,7 +164,7 @@ dbSql.eachRow("""SELECT "CustomerID", "ChangedDate", "Attribute", "OldValue", "N
 if (customers.size() < MATCHING) throw new IllegalStateException("${SRC} has ${customers.size()} customers; the CRM export needs ${MATCHING}.")
 
 // ── 2. which 120 ─────────────────────────────────────────────────────────────────────────────
-// PLANTED — ETL S2 · 15: the near-name pair. Company's names are "<word> <kind>", so "Golden Foods" and "Golden Food
+// PLANTED — ETL dedup: the near-name pair. Company's names are "<word> <kind>", so "Golden Foods" and "Golden Food
 // Hall" can both exist; the pair taken is the one whose smaller customer bought the most in 2024.
 Map<String, Map> byName = customers.collectEntries { [(it.name as String): it] }
 List<List<Map>> pairs = customers.findAll { (it.name as String).endsWith(' Foods') && !(it.name as String).endsWith(' Fine Foods') }
@@ -260,7 +260,7 @@ chosen.each { Map c ->
 }
 
 // ── 5. the duplicates ────────────────────────────────────────────────────────────────────────
-// PLANTED — ETL S2 · 15. Twelve customers get a second record, each different from its first in one documented way.
+// PLANTED — ETL dedup. Twelve customers get a second record, each different from its first in one documented way.
 // Eligible: not the near-name pair (it must stay two clean records).
 Random rD = rnd('crm_customers/duplicates')
 List<Map> eligible = records.findAll { !(it.src in nearPair) }
@@ -351,13 +351,13 @@ all.each { Map r ->
     formatCounts["created_on as ${migrated ? 'dd/mm/yyyy' : 'yyyy-mm-dd'}".toString()]++
     if (migrated && d.dayOfMonth <= 12 && d.dayOfMonth != d.monthValue) formatCounts['created_on dd/mm with day <= 12 (reads as a valid mm/dd, the wrong date)']++
 }
-// PLANTED — ETL S2 · 15: three ways of saying "no email", on the 120 (a duplicate's missing email is its own plant)
+// PLANTED — ETL dedup: three ways of saying "no email", on the 120 (a duplicate's missing email is its own plant)
 List<Map> withEmail = all.findAll { it.kind == 'customer' && !(it.src in nearPair) }
 Collections.shuffle(withEmail, rF)
 withEmail.take(6).each { it.email = ''; it.notes << "email is '' (an empty string)" }
 withEmail.drop(6).take(4).each { it.email = null; it.notes << 'email is NULL' }
 withEmail.drop(10).take(2).each { it.email = 'n/a'; it.notes << "email is 'n/a'" }
-// PLANTED — ETL S2 · 15: eight of the 120 were never linked to the ERP. Not a duplicate's original: those stay
+// PLANTED — ETL dedup: eight of the 120 were never linked to the ERP. Not a duplicate's original: those stay
 // findable by key, so each duplicate teaches one thing.
 List<Map> linkable = all.findAll { it.kind == 'customer' && !(it.src in nearPair) && !(it in originals) }
 Collections.shuffle(linkable, rF)

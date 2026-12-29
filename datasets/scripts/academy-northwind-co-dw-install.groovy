@@ -20,7 +20,7 @@ import java.time.temporal.IsoFields
 String SCALE = (params?.SCALE ?: 'S').toString().toUpperCase()
 // THE NIGHTLY LOAD this warehouse is the result of. The company's day ends on 2024-12-31; the load ran at 02:00 that
 // morning, so what was keyed, shipped or changed after it is in the source and not here. That gap is Data
-// Warehousing S1 · 22's first reason a warehouse and its source legitimately differ (timing, and late arrivals).
+// Warehousing's first reason a warehouse and its source legitimately differ (timing, and late arrivals).
 String LOAD_CUTOFF = (params?.LOAD_CUTOFF ?: '2024-12-31 02:00:00').toString()
 // ═════════════════════════════════════════════════════════════════════════════════════════════
 
@@ -49,12 +49,12 @@ String LOAD_CUTOFF = (params?.LOAD_CUTOFF ?: '2024-12-31 02:00:00').toString()
 //                            the price on its row (a check below proves it)
 //   dim_category, dim_employee, dim_shipper, bridge_employee_territory (each rep's five territories, weight 0.2)
 //   fact_order_line_wide     M, L and XL only: the same lines as ONE BIG TABLE, every dimension copied in (Data
-//                            Warehousing S2 · 40, star vs one big table)
+//                            Warehousing, star vs one big table)
 //   _load_audit              the load's cutoff and what it left behind
 //   _dataset_info            row counts and checksums, as in every academy schema (academy-verify.groovy reads it)
 //
 // KEYS AND INDEXES: a primary key on every dimension and on every fact whose grain gives it one. fact_order_line has
-// none, on purpose: Data Warehousing S2 · 35 and S3 · 05 load D2's days into it, nine orders delivered twice among
+// none, on purpose: Data Warehousing's materialized-view lessons load D2's days into it, nine orders delivered twice among
 // them, and a key would reject the second copy those lessons count. At S, an index on each key the lessons join the
 // facts on (JOIN INDEXES, below; none on DuckDB); at M and L, primary keys only, on purpose (M stands in for L where L is too large for
 // a laptop), with the same indexes there commented, each with what it would change. NO FOREIGN KEYS: they would fix a
@@ -64,12 +64,12 @@ String LOAD_CUTOFF = (params?.LOAD_CUTOFF ?: '2024-12-31 02:00:00').toString()
 // cutoff (from OrderStatusHistory), and its ship date only if it was recorded by then.
 //
 // WHO NEEDS WHAT
-//   Data Warehousing S1 · 10–45   the star, grain, drill paths, ROLLUP's real NULL region, pre-aggregation, the date
-//                                 dimension, the answer key a learner's own load is compared with (S1 · 20, · 45)
-//   Data Warehousing S1 · 22      the cutoff, cancelled orders on the fact, the reinstated order
+//   Data Warehousing S1           the star, grain, drill paths, ROLLUP's real NULL region, pre-aggregation, the date
+//                                 dimension, the answer key a learner's own load is compared with (loading, project)
+//   Warehousing reconciling       the cutoff, cancelled orders on the fact, the reinstated order
 //   Data Warehousing S2           M: partitioning, one big table, compression, rows read
-//   Data Warehousing S3 · 10      SCD2 as-of joins (customer segment and city, product price)
-//   ETL S3 · 05                   the target star someone else designed, loaded and checked row for row
+//   Warehousing SCD               SCD2 as-of joins (customer segment and city, product price)
+//   ETL star load                 the target star someone else designed, loaded and checked row for row
 // ENGINES: PostgreSQL, DuckDB and ClickHouse, the same engine the source was installed on (the ClickHouse
 // differences are listed where its helpers are, below).
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -486,11 +486,11 @@ if (SCALE == 'S') {
     joinIndex('dim_customer', ['customer_id', 'valid_from'])    // a customer's version as of a date (SCD2)
     joinIndex('dim_product', ['product_id', 'valid_from'])      // a product's price as of a date (SCD2)
 } else {
-    // M AND L — PRIMARY KEYS ONLY, ON PURPOSE. D5-L is where Data Warehousing S2 · 15, S2 · 40, S2 · 50 and S3 · 00
-    // measure how much a query reads (graded on rows scanned, never on time), and where S3 · 35 races DuckDB against
+    // M AND L — PRIMARY KEYS ONLY, ON PURPOSE. D5-L is where Data Warehousing's columnar lessons
+    // measure how much a query reads (graded on rows scanned, never on time), and where its benchmark races DuckDB against
     // ClickHouse, which has no secondary indexes. An index would let PostgreSQL skip what partitioning, sort keys and
-    // pre-aggregation are there to skip, and would add bytes to one side only of star vs one big table (S2 · 40) and of
-    // DuckDB vs ClickHouse (S3 · 35). D5-M is where those lessons run when L is too large for a laptop, so M starts the
+    // pre-aggregation are there to skip, and would add bytes to one side only of star vs one big table and of
+    // DuckDB vs ClickHouse. D5-M is where those lessons run when L is too large for a laptop, so M starts the
     // same way. The indexes S gets are below, commented, each with what L does without it (Off) and what uncommenting it
     // changes (On). Uncommenting one builds it at M and L on PostgreSQL and DuckDB.
     // Measured at L on PostgreSQL 16, warm, the best of five runs from a client; On is the plan PostgreSQL chose once
