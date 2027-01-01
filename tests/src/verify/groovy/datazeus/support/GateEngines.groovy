@@ -17,7 +17,7 @@ import java.sql.Blob
  *   - duckdb   — a throwaway copy of the file, so the gate can't lock or change it: the SAME rows
  *                the koans run on.
  *   - postgres — PGHOST set: the learner's own PostgreSQL, where DataPallas installed the dataset
- *                (nothing is copied). Otherwise ONE Testcontainers postgres:16.2 for the whole run,
+ *                (nothing is copied). Otherwise ONE Testcontainers postgres:17.11 for the whole run,
  *                into which each dataset's tables are copied with their declared types
  *                (DECIMAL(19,4) stays numeric(19,4), SMALLINT stays smallint, …), so rounding and
  *                division behave as they do after a real install. Each dataset lives in its own
@@ -33,7 +33,7 @@ import java.sql.Blob
 class GateEngines {
 
     // Pin to the version the DataPallas compose ships, so query semantics match CloudBeaver.
-    static final String PG_IMAGE = "postgres:16.2"
+    static final String PG_IMAGE = "postgres:17.11"
 
     private static final Map<String, GateEngines> OPEN = [:]
     private static PostgreSQLContainer pgc   // null when asserting against a live PG (PGHOST set)

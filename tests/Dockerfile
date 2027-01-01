@@ -20,7 +20,7 @@
 #   ... datazeus-tests -B test -Pkoans                                        # the koans instead
 #
 #   -v datazeus-m2       the dependency cache, so only the first run downloads
-#   docker.sock          the PostgreSQL half of the gate: Testcontainers starts postgres:16.2 as a
+#   docker.sock          the PostgreSQL half of the gate: Testcontainers starts postgres:17.11 as a
 #   --network host       SIBLING container, seeded from the DuckDB file, and reaches it on localhost
 #   -e PGHOST=localhost  check against a Northwind PostgreSQL that is ALREADY RUNNING (e.g. the one
 #                        DataPallas starts, the one you see in CloudBeaver) instead of the throwaway
